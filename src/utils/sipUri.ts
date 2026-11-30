@@ -1,6 +1,13 @@
 import { parsePhoneNumber, type CountryCode } from "libphonenumber-js";
 import type { SipAccount } from "../types/sip";
 
+/** An account provisioned from, or tied to, an Aria PBX (not a generic SIP account). */
+export function isAriaAccount(
+  account?: Pick<SipAccount, "pbxApiUrl" | "provisionedFrom"> | null,
+): boolean {
+  return Boolean(account?.pbxApiUrl || account?.provisionedFrom);
+}
+
 /**
  * Apply the account's dialing rules to what the user typed or picked, before
  * it is turned into a SIP URI:
@@ -13,21 +20,25 @@ import type { SipAccount } from "../types/sip";
  * 3. Feature codes -- anything starting with `*` or `#` -- are PBX commands,
  *    not phone numbers. No rule applies: a prefix must never turn `*97` into
  *    `9*97`.
- * 4. With autoCountryCode on, the number is parsed against `defaultCountry`
- *    and sent as E.164 with its `+`: the PBX applies the company's numbering
- *    plan, under which bare country-code digits (`442079460958`) are a
- *    malformed national number. A number that does not parse as valid, and an
- *    emergency number, is left alone.
+ * 4. With autoCountryCode on, the number is parsed against `defaultCountry`.
+ *    On an Aria account (see `isAriaAccount`) it is sent as E.164 with its
+ *    `+`: the Aria PBX applies the company's numbering plan, under which bare
+ *    country-code digits (`442079460958`) are a malformed national number. On
+ *    any other SIP account it is sent as bare E.164 digits, no `+`, as
+ *    generic dial-pattern PBXs expect. A number that does not parse as valid,
+ *    and an emergency number, is left alone.
  * 5. stripPrefix is removed from the front of the number, matched with or
  *    without a leading `+` (so a rule of `1` turns `+13035551234` into
  *    `3035551234`, the plus going with it).
  * 6. prependPrefix is added, unless the number still starts with `+`: an
  *    international number already has its full form, and an outside-line
- *    prefix in front of it would be dialled as digits.
+ *    prefix in front of it would be dialled as digits. Only Aria accounts end
+ *    up with a `+` from rule 4, so a generic account's auto-country number
+ *    still gets its outside-line prefix.
  */
 export function formatDialNumber(
   input: string,
-  account?: Pick<SipAccount, "autoCountryCode" | "stripPrefix" | "prependPrefix"> | null,
+  account?: Pick<SipAccount, "autoCountryCode" | "stripPrefix" | "prependPrefix" | "pbxApiUrl" | "provisionedFrom"> | null,
   defaultCountry?: string,
 ): string {
   const trimmed = input.trim();
@@ -50,7 +61,7 @@ export function formatDialNumber(
     try {
       const parsed = parsePhoneNumber(number, defaultCountry as CountryCode);
       if (parsed?.isValid()) {
-        number = parsed.number;
+        number = isAriaAccount(account) ? parsed.number : parsed.number.replace("+", "");
       }
     } catch {
       // Keep input as-is if parsing fails
@@ -96,7 +107,7 @@ export function formatDialNumber(
  */
 export function dialUri(
   input: string,
-  account: Pick<SipAccount, "domain" | "autoCountryCode" | "stripPrefix" | "prependPrefix"> | null | undefined,
+  account: Pick<SipAccount, "domain" | "autoCountryCode" | "stripPrefix" | "prependPrefix" | "pbxApiUrl" | "provisionedFrom"> | null | undefined,
   defaultCountry?: string,
 ): string {
   return toSipUri(formatDialNumber(input, account, defaultCountry), account?.domain ?? "");
