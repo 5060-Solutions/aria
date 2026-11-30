@@ -14,10 +14,13 @@ import type { SipAccount } from "../types/sip";
  *    not phone numbers. No rule applies: a prefix must never turn `*97` into
  *    `9*97`.
  * 4. With autoCountryCode on, the number is parsed against `defaultCountry`
- *    and sent as E.164 digits (no `+`). A number that does not parse as valid
- *    is left alone.
+ *    and sent as E.164 with its `+`: the PBX applies the company's numbering
+ *    plan, under which bare country-code digits (`442079460958`) are a
+ *    malformed national number. A number that does not parse as valid, and an
+ *    emergency number, is left alone.
  * 5. stripPrefix is removed from the front of the number, matched with or
- *    without a leading `+`.
+ *    without a leading `+` (so a rule of `1` turns `+13035551234` into
+ *    `3035551234`, the plus going with it).
  * 6. prependPrefix is added, unless the number still starts with `+`: an
  *    international number already has its full form, and an outside-line
  *    prefix in front of it would be dialled as digits.
@@ -43,11 +46,11 @@ export function formatDialNumber(
   number = number.replace(/[\s\-()]/g, "");
 
   // Auto-add the country code only if explicitly enabled (rule 4).
-  if (account?.autoCountryCode && defaultCountry) {
+  if (account?.autoCountryCode && defaultCountry && !isEmergencyNumber(number)) {
     try {
       const parsed = parsePhoneNumber(number, defaultCountry as CountryCode);
       if (parsed?.isValid()) {
-        number = parsed.number.replace("+", "");
+        number = parsed.number;
       }
     } catch {
       // Keep input as-is if parsing fails

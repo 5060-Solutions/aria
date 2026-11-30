@@ -38,8 +38,39 @@ describe("formatDialNumber", () => {
   });
 
   it("adds the country code when autoCountryCode is on", () => {
-    expect(formatDialNumber("(303) 555-1234", { autoCountryCode: true }, us)).toBe("13035551234");
-    expect(formatDialNumber("+44 20 7946 0958", { autoCountryCode: true }, us)).toBe("442079460958");
+    expect(formatDialNumber("(303) 555-1234", { autoCountryCode: true }, us)).toBe("+13035551234");
+    expect(formatDialNumber("+44 20 7946 0958", { autoCountryCode: true }, us)).toBe("+442079460958");
+  });
+
+  it("keeps the + on E.164 for US, GB and DE picks", () => {
+    const on = { autoCountryCode: true };
+    expect(formatDialNumber("020 7946 0958", on, "GB")).toBe("+442079460958");
+    expect(formatDialNumber("+44 20 7946 0958", on, "GB")).toBe("+442079460958");
+    expect(formatDialNumber("030 901820", on, "DE")).toBe("+4930901820");
+    expect(formatDialNumber("+49 30 901820", on, "DE")).toBe("+4930901820");
+    expect(formatDialNumber("(303) 555-1234", on, "US")).toBe("+13035551234");
+  });
+
+  it("never rewrites an emergency number with autoCountryCode on", () => {
+    const on = { autoCountryCode: true };
+    for (const country of ["US", "GB", "DE"]) {
+      for (const n of ["911", "112", "999", "000"]) {
+        expect(formatDialNumber(n, on, country)).toBe(n);
+      }
+    }
+    expect(formatDialNumber("9911", { ...on, prependPrefix: "9" }, "US")).toBe("911");
+  });
+
+  it("strips a digit prefix from E.164 and drops the +", () => {
+    const rules = { autoCountryCode: true, stripPrefix: "1" };
+    expect(formatDialNumber("(303) 555-1234", rules, us)).toBe("3035551234");
+    expect(formatDialNumber("(303) 555-1234", { ...rules, prependPrefix: "9" }, us)).toBe("93035551234");
+  });
+
+  it("does not put an outside-line prefix before an E.164 number", () => {
+    expect(
+      formatDialNumber("020 7946 0958", { autoCountryCode: true, prependPrefix: "9" }, "GB"),
+    ).toBe("+442079460958");
   });
 
   it("leaves an invalid number alone with autoCountryCode on", () => {
@@ -72,10 +103,11 @@ describe("formatDialNumber", () => {
     expect(formatDialNumber("+13035551234", { stripPrefix: "1", prependPrefix: "9" })).toBe("93035551234");
   });
 
-  it("prepends after the country code was added", () => {
+  it("does not prepend once the country code was added", () => {
+    // The number is E.164 with its +, so no outside-line prefix goes in front.
     expect(
       formatDialNumber("(303) 555-1234", { autoCountryCode: true, prependPrefix: "9" }, us),
-    ).toBe("913035551234");
+    ).toBe("+13035551234");
   });
 
   it("leaves feature codes untouched", () => {
