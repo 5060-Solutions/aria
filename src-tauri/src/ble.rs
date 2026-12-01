@@ -12,6 +12,7 @@
 //! decide which advertisement carries it.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -55,6 +56,11 @@ impl SightingBuffer {
             self.held.pop_front();
         }
         true
+    }
+
+    /// Forget every token heard.
+    pub fn clear(&mut self) {
+        self.held.clear();
     }
 
     /// The tokens heard within [`SIGHTING_TTL`] of `now`, as lowercase hex,
@@ -111,9 +117,14 @@ impl Scanner for NoScanner {
 }
 
 /// What the app holds: the scanner, whether it runs, and what it has heard.
+///
+/// `listening` says whether reports are kept. It is only changed while the
+/// `sightings` lock is held, and a report is only recorded under that lock, so
+/// a report that arrives as scanning stops is dropped and never offered.
 pub struct BleState {
     scanner: Box<dyn Scanner>,
     sightings: Arc<Mutex<SightingBuffer>>,
+    listening: Arc<AtomicBool>,
     scanning: Mutex<bool>,
 }
 
@@ -122,6 +133,7 @@ impl BleState {
         Self {
             scanner,
             sightings: Arc::default(),
+            listening: Arc::default(),
             scanning: Mutex::new(false),
         }
     }
@@ -138,28 +150,48 @@ impl BleState {
             return Ok(());
         }
         if on {
+            self.set_listening(true);
             let sightings = Arc::clone(&self.sightings);
-            self.scanner.start(Box::new(move |payload| {
+            let listening = Arc::clone(&self.listening);
+            let started = self.scanner.start(Box::new(move |payload| {
                 let now = Instant::now();
-                sightings
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .record(payload, now);
-            }))?;
+                let mut buf = sightings.lock().unwrap_or_else(|p| p.into_inner());
+                if listening.load(Ordering::SeqCst) {
+                    buf.record(payload, now);
+                }
+            }));
+            if let Err(e) = started {
+                self.set_listening(false);
+                return Err(e);
+            }
             *scanning = true;
         } else {
+            // Stop keeping reports and forget what was heard before the
+            // scanner is told to stop, so nothing heard lingers past opt-out.
+            self.set_listening(false);
             self.scanner.stop();
             *scanning = false;
         }
         Ok(())
     }
 
-    /// The tokens heard lately, as the proximity report carries them.
+    /// Turn report-keeping on or off. Turning it off also empties the buffer.
+    fn set_listening(&self, on: bool) {
+        let mut buf = self.sightings.lock().unwrap_or_else(|p| p.into_inner());
+        self.listening.store(on, Ordering::SeqCst);
+        if !on {
+            buf.clear();
+        }
+    }
+
+    /// The tokens heard lately, as the proximity report carries them. Nothing
+    /// is offered unless scanning is on.
     pub fn sightings(&self) -> Vec<String> {
-        self.sightings
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .current(Instant::now())
+        let mut buf = self.sightings.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.listening.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        buf.current(Instant::now())
     }
 }
 
@@ -302,5 +334,42 @@ mod tests {
         state.set_scanning(false).unwrap();
         assert_eq!(*fake.starts.lock().unwrap(), 1);
         assert_eq!(*fake.stops.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn nothing_is_offered_once_scanning_is_off() {
+        let fake = Arc::new(FakeScanner::new());
+        let state = BleState::new(Box::new(Arc::clone(&fake)));
+        state.set_scanning(true).unwrap();
+        let cb = fake.callback.lock().unwrap().take().expect("a callback was registered");
+        cb(&token(7));
+        assert_eq!(state.sightings(), vec![hex(7)]);
+        state.set_scanning(false).unwrap();
+        assert!(state.sightings().is_empty(), "a report after opting out carries no token");
+    }
+
+    #[test]
+    fn stopping_clears_what_was_heard() {
+        let fake = Arc::new(FakeScanner::new());
+        let state = BleState::new(Box::new(Arc::clone(&fake)));
+        state.set_scanning(true).unwrap();
+        let cb = fake.callback.lock().unwrap().take().expect("a callback was registered");
+        cb(&token(7));
+        state.set_scanning(false).unwrap();
+        assert!(state.sightings.lock().unwrap().held.is_empty(), "the buffer is emptied on stop");
+        state.set_scanning(true).unwrap();
+        assert!(state.sightings().is_empty(), "a token heard before the stop is not offered after a restart");
+    }
+
+    #[test]
+    fn a_late_advertisement_after_stop_is_not_kept() {
+        let fake = Arc::new(FakeScanner::new());
+        let state = BleState::new(Box::new(Arc::clone(&fake)));
+        state.set_scanning(true).unwrap();
+        let cb = fake.callback.lock().unwrap().take().expect("a callback was registered");
+        state.set_scanning(false).unwrap();
+        cb(&token(9));
+        assert!(state.sightings.lock().unwrap().held.is_empty(), "a scanner that reports after stop is ignored");
+        assert!(state.sightings().is_empty());
     }
 }
