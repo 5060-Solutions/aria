@@ -1,6 +1,7 @@
 mod ai;
 mod audio_test;
 mod ble;
+mod calendar_file;
 mod commands;
 mod desktop_context;
 mod diagnostics_window;
@@ -439,6 +440,9 @@ pub fn run() {
             commands::voicemail_mark_read,
             commands::voicemail_delete,
             commands::voicemail_audio,
+            commands::voicemail_transcribe_local,
+            commands::voicemail_stored_transcript,
+            commands::open_calendar_file,
             commands::messaging_inboxes,
             commands::messaging_conversations,
             commands::messaging_thread,

@@ -1,4 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchUiStore } from "../../stores/searchStore";
+import {
+  canTranscribeHere,
+  localTranscriptKey,
+  storedTranscriptHere,
+  transcribeHere,
+} from "../../utils/voicemailLocal";
 import {
   Avatar,
   Box,
@@ -25,6 +32,7 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import PhoneIcon from "@mui/icons-material/Phone";
 import DeleteIcon from "@mui/icons-material/Delete";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
@@ -71,6 +79,18 @@ export function Voicemail() {
   const markRead = useVoicemailStore((s) => s.markRead);
   const remove = useVoicemailStore((s) => s.remove);
   const loadAudio = useVoicemailStore((s) => s.loadAudio);
+  const localTranscripts = useVoicemailStore((s) => s.localTranscripts);
+  const setLocalTranscript = useVoicemailStore((s) => s.setLocalTranscript);
+  // Whether this build has the speech model, so the button is offered at all.
+  const [canLocal, setCanLocal] = useState(false);
+  const [transcribing, setTranscribing] = useState<string | null>(null);
+  const [localFailed, setLocalFailed] = useState(false);
+  const focus = useSearchUiStore((s) => s.focus);
+  const clearFocus = useSearchUiStore((s) => s.clearFocus);
+
+  useEffect(() => {
+    void canTranscribeHere().then(setCanLocal);
+  }, []);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [audio, setAudio] = useState<AudioState | null>(null);
@@ -93,6 +113,12 @@ export function Voicemail() {
   const messages = useMemo(() => sortNewestFirst(entry?.messages ?? []), [entry?.messages]);
   const selected = messages.find((m) => m.id === selectedId) ?? null;
   const unread = unreadCount(messages);
+  const deviceText =
+    selected && mailbox ? localTranscripts[localTranscriptKey(mailbox.accountId, selected.id)] : undefined;
+  const shownText =
+    selected?.transcription?.trim() ||
+    (deviceText === "" ? t("transcription.noSpeech") : deviceText?.trim()) ||
+    null;
 
   const releaseAudio = () => {
     if (audioUrl.current) URL.revokeObjectURL(audioUrl.current);
@@ -104,6 +130,11 @@ export function Voicemail() {
     releaseAudio();
     setSelectedId(message.id);
     setAudio({ messageId: message.id, url: null, loading: true, failed: false });
+    // A transcript made here earlier is shown without transcribing again.
+    // An empty result is a stored "no speech", which is shown as such.
+    void storedTranscriptHere(mailbox, message.id).then((text) => {
+      if (text !== null) setLocalTranscript(mailbox.accountId, message.id, text);
+    });
     if (!message.read) {
       markRead(mailbox, message.id).catch((e) => log.warn("[voicemail] mark read failed:", errorText(e)));
     }
@@ -122,6 +153,43 @@ export function Voicemail() {
     releaseAudio();
     setAudio(null);
     setSelectedId(null);
+  };
+
+  // A message the search palette chose is selected here once its list is
+  // loaded. Its audio is not fetched by the focus itself: the detail pane's
+  // Play button does that, as a click does in the list.
+  const focusedId =
+    focus?.view === "voicemail" &&
+    mailbox?.accountId === focus.accountId &&
+    entry?.messages.some((m) => m.id === focus.messageId)
+      ? focus.messageId
+      : null;
+  if (focusedId && focusedId !== selectedId) {
+    setSelectedId(focusedId);
+    setAudio(null);
+  }
+  useEffect(() => {
+    if (focus?.view !== "voicemail") return;
+    // Cleared once it is applied, or once it can no longer be (another
+    // account, or a loaded list without that message).
+    const settled = focusedId !== null || mailbox?.accountId !== focus.accountId || entry?.loaded === true;
+    if (settled) clearFocus();
+  }, [focus, focusedId, mailbox, entry, clearFocus]);
+
+  const transcribeLocally = async (message: VoicemailMessage) => {
+    if (!mailbox) return;
+    setLocalFailed(false);
+    setTranscribing(message.id);
+    try {
+      const text = await transcribeHere(mailbox, message.id);
+      // An empty transcript is kept as "" so the UI says no speech was found.
+      setLocalTranscript(mailbox.accountId, message.id, text ?? "");
+    } catch (e) {
+      log.warn("[voicemail] local transcription failed:", errorText(e));
+      setLocalFailed(true);
+    } finally {
+      setTranscribing(null);
+    }
   };
 
   const callBack = (message: VoicemailMessage) => {
@@ -244,6 +312,19 @@ export function Voicemail() {
             </Box>
           </Box>
 
+          {!audio && (
+            // Selected from search, not opened from the list: the audio is
+            // fetched on the same path a click takes.
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<PlayArrowIcon />}
+              onClick={() => void open(selected)}
+              sx={{ alignSelf: "flex-start" }}
+            >
+              {t("voicemail.loadAudio")}
+            </Button>
+          )}
           {audio?.loading && (
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, color: "text.secondary" }}>
               <CircularProgress size={16} />
@@ -264,9 +345,30 @@ export function Voicemail() {
             <Typography variant="overline" sx={{ color: "text.secondary" }}>
               {t("voicemail.transcription")}
             </Typography>
-            <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", color: selected.transcription ? "text.primary" : "text.disabled" }}>
-              {selected.transcription?.trim() || t("voicemail.noTranscription")}
+            <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", color: shownText ? "text.primary" : "text.disabled" }}>
+              {shownText ?? t("voicemail.noTranscription")}
             </Typography>
+            {!selected.transcription && !!deviceText && (
+              <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>
+                {t("voicemail.transcribedHere")}
+              </Typography>
+            )}
+            {!selected.transcription && !deviceText && canLocal && (
+              <Button
+                size="small"
+                sx={{ mt: 0.5, ml: -1, textTransform: "none" }}
+                disabled={transcribing === selected.id}
+                startIcon={transcribing === selected.id ? <CircularProgress size={14} /> : undefined}
+                onClick={() => void transcribeLocally(selected)}
+              >
+                {transcribing === selected.id ? t("voicemail.transcribing") : t("voicemail.transcribeHere")}
+              </Button>
+            )}
+            {localFailed && (
+              <Typography variant="caption" sx={{ color: "error.main", display: "block" }}>
+                {t("voicemail.transcribeFailed")}
+              </Typography>
+            )}
           </Box>
 
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
