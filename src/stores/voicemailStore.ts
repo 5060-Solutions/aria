@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { errorText } from "./toastStore";
 import { log } from "../utils/log";
 import { ensureBound } from "../utils/pbxBinding";
+import { localTranscriptKey } from "../utils/voicemailLocal";
 import { isVoicemailError, type Mailbox, type VoicemailError, type VoicemailMessage } from "../utils/voicemail";
 
 export interface MailboxState {
@@ -19,12 +20,13 @@ export interface MailboxState {
 interface VoicemailStoreState {
   byAccount: Record<string, MailboxState>;
   /**
-   * Transcripts made on this device, by message id, for the messages the user
-   * has opened. Only these are searchable: the rest are not read out of the
-   * encrypted store just to be searched.
+   * Transcripts made on this device, keyed by `localTranscriptKey` (account and
+   * message id), for the messages the user has opened. Only these are
+   * searchable: the rest are not read out of the encrypted store just to be
+   * searched.
    */
   localTranscripts: Record<string, string>;
-  setLocalTranscript: (messageId: string, text: string) => void;
+  setLocalTranscript: (accountId: string, messageId: string, text: string) => void;
   /** Load (or reload) the mailbox. Errors land in the entry, not a toast. */
   refresh: (mailbox: Mailbox) => Promise<void>;
   /** Mark a message read on the PBX and locally. */
@@ -48,8 +50,10 @@ function asVoicemailError(e: unknown): VoicemailError {
 export const useVoicemailStore = create<VoicemailStoreState>((set, get) => ({
   byAccount: {},
   localTranscripts: {},
-  setLocalTranscript: (messageId, text) =>
-    set((s) => ({ localTranscripts: { ...s.localTranscripts, [messageId]: text } })),
+  setLocalTranscript: (accountId, messageId, text) =>
+    set((s) => ({
+      localTranscripts: { ...s.localTranscripts, [localTranscriptKey(accountId, messageId)]: text },
+    })),
 
   refresh: async (mailbox) => {
     const id = mailbox.accountId;
@@ -97,9 +101,16 @@ export const useVoicemailStore = create<VoicemailStoreState>((set, get) => ({
   remove: async (mailbox, messageId) => {
     await invoke("voicemail_delete", { mailbox, messageId });
     set((s) => {
+      // The deleted message's on-device transcript goes with it, so a later
+      // message with the same id cannot inherit it.
+      const gone = localTranscriptKey(mailbox.accountId, messageId);
+      const localTranscripts = Object.fromEntries(
+        Object.entries(s.localTranscripts).filter(([key]) => key !== gone),
+      );
       const entry = s.byAccount[mailbox.accountId];
-      if (!entry) return s;
+      if (!entry) return { localTranscripts };
       return {
+        localTranscripts,
         byAccount: {
           ...s.byAccount,
           [mailbox.accountId]: { ...entry, messages: entry.messages.filter((m) => m.id !== messageId) },

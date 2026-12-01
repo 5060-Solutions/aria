@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchUiStore } from "../../stores/searchStore";
-import { canTranscribeHere, storedTranscriptHere, transcribeHere } from "../../utils/voicemailLocal";
+import {
+  canTranscribeHere,
+  localTranscriptKey,
+  storedTranscriptHere,
+  transcribeHere,
+} from "../../utils/voicemailLocal";
 import {
   Avatar,
   Box,
@@ -108,7 +113,8 @@ export function Voicemail() {
   const messages = useMemo(() => sortNewestFirst(entry?.messages ?? []), [entry?.messages]);
   const selected = messages.find((m) => m.id === selectedId) ?? null;
   const unread = unreadCount(messages);
-  const deviceText = selected ? localTranscripts[selected.id] : undefined;
+  const deviceText =
+    selected && mailbox ? localTranscripts[localTranscriptKey(mailbox.accountId, selected.id)] : undefined;
   const shownText =
     selected?.transcription?.trim() ||
     (deviceText === "" ? t("transcription.noSpeech") : deviceText?.trim()) ||
@@ -125,8 +131,9 @@ export function Voicemail() {
     setSelectedId(message.id);
     setAudio({ messageId: message.id, url: null, loading: true, failed: false });
     // A transcript made here earlier is shown without transcribing again.
-    void storedTranscriptHere(message.id).then((text) => {
-      if (text) setLocalTranscript(message.id, text);
+    // An empty result is a stored "no speech", which is shown as such.
+    void storedTranscriptHere(mailbox, message.id).then((text) => {
+      if (text !== null) setLocalTranscript(mailbox.accountId, message.id, text);
     });
     if (!message.read) {
       markRead(mailbox, message.id).catch((e) => log.warn("[voicemail] mark read failed:", errorText(e)));
@@ -176,7 +183,7 @@ export function Voicemail() {
     try {
       const text = await transcribeHere(mailbox, message.id);
       // An empty transcript is kept as "" so the UI says no speech was found.
-      setLocalTranscript(message.id, text ?? "");
+      setLocalTranscript(mailbox.accountId, message.id, text ?? "");
     } catch (e) {
       log.warn("[voicemail] local transcription failed:", errorText(e));
       setLocalFailed(true);

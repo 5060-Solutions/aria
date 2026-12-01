@@ -9,6 +9,7 @@ import { callerLabel } from "./voicemail";
 import type { CallSource, SearchSources, ThreadSource, VoicemailSource } from "./search";
 import { MAX_CALLS_SCANNED } from "./search";
 import { numberFromUri } from "./insights";
+import { localTranscriptKey } from "./voicemailLocal";
 
 /** Loaded text of one thread is capped so one long thread cannot dominate the scan. */
 const MAX_THREAD_TEXT = 4000;
@@ -77,7 +78,7 @@ export function searchSourcesFrom(input: SourceInputs): SearchSources {
         accountId,
         messageId: m.id,
         callerLabel: callerLabel(m.callerId, input.contacts) ?? input.unknownCaller,
-        transcription: m.transcription ?? input.localTranscripts[m.id] ?? null,
+        transcription: m.transcription ?? input.localTranscripts[localTranscriptKey(accountId, m.id)] ?? null,
         createdAt: m.createdAt,
       });
     }

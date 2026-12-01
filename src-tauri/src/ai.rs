@@ -67,6 +67,10 @@ pub struct AiInsightDto {
     /// not parse as structured. The UI says so rather than presenting it as
     /// checked.
     pub degraded: bool,
+    /// A transcription finished and was stored, even when it found no speech
+    /// and `segments` is empty. Tells "no speech" apart from "not transcribed".
+    #[serde(default)]
+    pub has_transcript: bool,
 }
 
 /// One follow-up the summary model extracted from the call.
@@ -85,8 +89,29 @@ pub struct AiActionItemDto {
 /// cannot collide with a SIP Call-ID in practice, which never starts with it.
 pub const VOICEMAIL_PREFIX: &str = "voicemail:";
 
-pub fn voicemail_call_id(message_id: &str) -> String {
-    format!("{VOICEMAIL_PREFIX}{message_id}")
+/// The insight row for one voicemail. Message ids are only unique within a
+/// mailbox, so the account is part of the key. The pair is encoded as a JSON
+/// array, which keeps a colon in either part from making two keys collide.
+pub fn voicemail_call_id(account_id: &str, message_id: &str) -> String {
+    let pair = serde_json::to_string(&(account_id, message_id))
+        .unwrap_or_else(|_| format!("{account_id}\u{0}{message_id}"));
+    format!("{VOICEMAIL_PREFIX}{pair}")
+}
+
+/// Whether a stored voicemail transcript is final and can be shown without
+/// transcribing again. A no-speech result is final too, so it counts.
+pub fn is_voicemail_transcript_cached(insight: &AiInsightDto) -> bool {
+    insight.has_transcript
+}
+
+/// Remove the stored transcript for a voicemail that was just deleted. `delete`
+/// is the store's delete, passed in so the key that is removed can be checked.
+pub fn forget_voicemail_transcript(
+    account_id: &str,
+    message_id: &str,
+    delete: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<bool, String> {
+    delete(&voicemail_call_id(account_id, message_id))
 }
 
 // Only the insight list filters with it, and that exists when the store does.
@@ -555,12 +580,17 @@ mod enabled {
     /// The recording reader takes a path, so the bytes go through a file, and
     /// the file is removed whether or not transcription works. The file holds
     /// the caller's audio, so it gets owner-only permissions while it exists.
-    pub fn transcribe_voicemail(message_id: &str, wav: &[u8]) -> Result<AiInsightDto, String> {
+    pub fn transcribe_voicemail(
+        account_id: &str,
+        message_id: &str,
+        wav: &[u8],
+    ) -> Result<AiInsightDto, String> {
         let root = storage_root()?;
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let path = root.join(format!("voicemail-{}.wav", safe_file_stem(message_id)));
+        let stem = safe_file_stem(&format!("{account_id}-{message_id}"));
+        let path = root.join(format!("voicemail-{stem}.wav"));
         write_private(&path, wav)?;
-        let result = transcribe_recording(&voicemail_call_id(message_id), &path, "");
+        let result = transcribe_recording(&voicemail_call_id(account_id, message_id), &path, "");
         if let Err(e) = std::fs::remove_file(&path) {
             log::warn!("could not remove voicemail audio after transcribing: {e}");
         }
@@ -709,6 +739,7 @@ mod enabled {
             narrowband,
             action_items,
             degraded,
+            has_transcript: i.transcript.is_some(),
         }
     }
 }
@@ -764,7 +795,11 @@ mod disabled {
         Err(OFF.to_string())
     }
 
-    pub fn transcribe_voicemail(_message_id: &str, _wav: &[u8]) -> Result<AiInsightDto, String> {
+    pub fn transcribe_voicemail(
+        _account_id: &str,
+        _message_id: &str,
+        _wav: &[u8],
+    ) -> Result<AiInsightDto, String> {
         Err(OFF.to_string())
     }
 
@@ -805,15 +840,68 @@ pub fn date_label(unix_secs: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{date_label, is_voicemail_call_id, safe_file_stem, voicemail_call_id};
+    use super::{
+        date_label, forget_voicemail_transcript, is_voicemail_call_id,
+        is_voicemail_transcript_cached, safe_file_stem, voicemail_call_id, AiInsightDto,
+    };
 
     #[test]
-    fn a_voicemail_call_id_is_recognised_and_a_call_id_is_not() {
-        let id = voicemail_call_id("m42");
-        assert_eq!(id, "voicemail:m42");
+    fn a_voicemail_call_id_is_recognized_and_a_call_id_is_not() {
+        let id = voicemail_call_id("acct-a", "m42");
         assert!(is_voicemail_call_id(&id));
         assert!(!is_voicemail_call_id("a1b2c3@192.0.2.10"));
         assert!(!is_voicemail_call_id("call-voicemail:m1"));
+    }
+
+    /// Message ids are per mailbox, so the same id on two accounts is two
+    /// transcripts. The account is part of the key on both sides.
+    #[test]
+    fn the_same_message_id_on_two_accounts_is_two_transcripts() {
+        assert_ne!(
+            voicemail_call_id("acct-a", "m1"),
+            voicemail_call_id("acct-b", "m1")
+        );
+        // A colon in either part must not let two pairs collide.
+        assert_ne!(voicemail_call_id("a:b", "c"), voicemail_call_id("a", "b:c"));
+    }
+
+    fn dto(has_transcript: bool) -> AiInsightDto {
+        AiInsightDto {
+            call_id: "voicemail:x".to_string(),
+            created_at: 0,
+            duration_secs: 3,
+            segments: Vec::new(),
+            language: None,
+            summary_headline: None,
+            summary_points: Vec::new(),
+            status: "complete".to_string(),
+            narrowband: false,
+            action_items: Vec::new(),
+            degraded: false,
+            has_transcript,
+        }
+    }
+
+    /// A voicemail with no speech is a finished transcription with no
+    /// segments. It must count as cached, or every open re-downloads and
+    /// re-runs the model for nothing.
+    #[test]
+    fn a_stored_no_speech_result_counts_as_cached() {
+        assert!(is_voicemail_transcript_cached(&dto(true)));
+        assert!(!is_voicemail_transcript_cached(&dto(false)));
+    }
+
+    /// Deleting a voicemail removes the transcript stored under that
+    /// account's key, and no other account's.
+    #[test]
+    fn deleting_a_voicemail_forgets_its_own_transcript() {
+        let mut removed = Vec::new();
+        let result = forget_voicemail_transcript("acct-a", "m1", |key| {
+            removed.push(key.to_string());
+            Ok(true)
+        });
+        assert_eq!(result, Ok(true));
+        assert_eq!(removed, vec![voicemail_call_id("acct-a", "m1")]);
     }
 
     /// A PBX id is joined into a path, so separators and dots must not survive.
