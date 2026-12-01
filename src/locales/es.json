@@ -636,6 +636,7 @@
     "autoMoveOnLockHint": "Si bloqueas este equipo durante una llamada, la llamada pasa a tu teléfono.",
     "ble": "Proximidad por Bluetooth",
     "bleUnavailable": "Aún no está disponible en la aplicación de escritorio.",
+    "bleHint": "Permite que este equipo detecte tus otros dispositivos cercanos por Bluetooth. Desactivado por defecto.",
     "devicesUnavailable": "No se pudieron leer tus otros dispositivos desde la PBX. Comprueba la conexión e inténtalo de nuevo."
   },
   "ergonomics": {

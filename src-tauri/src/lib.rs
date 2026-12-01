@@ -1,5 +1,6 @@
 mod ai;
 mod audio_test;
+mod ble;
 mod commands;
 mod desktop_context;
 mod diagnostics_window;
@@ -159,6 +160,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(voicemail::VoicemailState::new()))
         .manage(messaging::MessagingLive::default())
         .manage(headset::HeadsetControl::default())
+        .manage(std::sync::Arc::new(ble::BleState::new(Box::new(ble::NoScanner))))
         .manage(std::sync::Arc::new(pbx_binding::PbxBindings::load(
             app_data_root().map(|d| d.join("pbx_bindings.json")),
         )))
@@ -450,6 +452,9 @@ pub fn run() {
             commands::sip_instance_urn,
             commands::desktop_context,
             commands::network_fingerprint,
+            commands::ble_available,
+            commands::ble_set_scanning,
+            commands::ble_sightings,
             commands::pbx_bind,
             mcp::mcp_get_config,
             mcp::mcp_set_config,

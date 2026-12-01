@@ -2304,6 +2304,25 @@ pub async fn pbx_me_extension_id(
     crate::pbx_me::extension_id(&state, &mailbox, &password).await
 }
 
+/// Whether this build and machine can hear Bluetooth proximity tokens.
+#[tauri::command]
+pub fn ble_available(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> bool {
+    ble.available()
+}
+
+/// Start or stop hearing nearby devices' tokens (only while the person has
+/// opted in to Bluetooth proximity).
+#[tauri::command]
+pub fn ble_set_scanning(on: bool, ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Result<(), String> {
+    ble.set_scanning(on).map_err(|e| e.to_string())
+}
+
+/// The tokens heard lately, for the next proximity report.
+#[tauri::command]
+pub fn ble_sightings(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Vec<String> {
+    ble.sightings()
+}
+
 // ── Which PBX API an account's password may go to ───────────────────────────
 
 /// Record the PBX API address for an account (from its Settings), after which

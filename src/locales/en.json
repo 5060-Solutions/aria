@@ -636,6 +636,7 @@
     "autoMoveOnLockHint": "If you lock this computer during a call, the call moves to your phone.",
     "ble": "Bluetooth proximity",
     "bleUnavailable": "Not available in the desktop app yet.",
+    "bleHint": "Lets this computer notice your other devices nearby over Bluetooth. Off by default.",
     "devicesUnavailable": "Your other devices could not be read from the PBX. Check the connection and try again."
   },
   "ergonomics": {
