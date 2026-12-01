@@ -289,10 +289,10 @@ pub async fn provision_from_qr(
     payload: QrProvisionPayload,
     manager: State<'_, SipManager>,
 ) -> Result<String, String> {
+    // The server only: the user name and password stay out of the log.
     log::info!(
-        "provision_from_qr: server={}, username={}, port={}, transport={:?}",
+        "provision_from_qr: server={}, port={}, transport={:?}",
         payload.server,
-        payload.username,
         payload.port,
         payload.transport
     );
