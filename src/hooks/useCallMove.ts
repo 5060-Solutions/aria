@@ -36,6 +36,19 @@ export async function reportProximity(mailbox: Mailbox): Promise<void> {
 }
 
 /**
+ * Hear nearby devices' Bluetooth tokens only while the person has opted in and
+ * this computer can. Off whenever there is no account to report for.
+ */
+export async function syncBleScanning(mailbox: Mailbox | null, bleOn: boolean, bleAvailable: boolean): Promise<void> {
+  if (!bleAvailable) return;
+  try {
+    await invoke("ble_set_scanning", { on: Boolean(mailbox) && bleOn });
+  } catch (e) {
+    log.warn("[callMove] Bluetooth scanning not changed:", e);
+  }
+}
+
+/**
  * Keeps call moving current: the PBX's call events (carried by the backend's
  * WebSocket, see useMessaging), a poll of the active calls on focus and every
  * 15 s, this device's proximity, and the lock and idle context of a call
@@ -97,13 +110,10 @@ export function useCallMove(): void {
     };
   }, [mailbox]);
 
-  // Hear nearby devices' Bluetooth tokens only while the person has opted in
-  // and this computer can. Off whenever there is no account to report for.
   const bleOn = useCallMoveStore((s) => s.handoff.bleOptIn);
   const bleAvailable = useCallMoveStore((s) => s.bleAvailable);
   useEffect(() => {
-    if (!bleAvailable) return;
-    invoke("ble_set_scanning", { on: Boolean(mailbox) && bleOn }).catch((e) => log.warn("[callMove] Bluetooth scanning not changed:", e));
+    void syncBleScanning(mailbox, bleOn, bleAvailable);
   }, [mailbox, bleOn, bleAvailable]);
 
   // A suggestion is about the call held here: once no call is, it is stale.
