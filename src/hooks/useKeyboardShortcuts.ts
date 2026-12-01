@@ -5,6 +5,18 @@ import { useSearchUiStore } from "../stores/searchStore";
 import { log } from "../utils/log";
 
 /**
+ * Whether a Mod shortcut still fires while a text field has focus. Call
+ * control shortcuts stay live in inputs so a call can be ended, muted or
+ * answered mid-typing. Everything else is left to the field.
+ */
+export function shortcutAllowedInEditable(e: Pick<KeyboardEvent, "key" | "shiftKey">): boolean {
+  const key = e.key.toLowerCase();
+  if (key === "k" || key === "enter") return true;
+  // End call is Mod+Shift+E. Shift upper-cases e.key, so match case-insensitively.
+  return key === "e" && e.shiftKey;
+}
+
+/**
  * Global keyboard shortcuts for Aria
  *
  * ⌘/Ctrl + D - Open dialer
@@ -102,8 +114,8 @@ export function useKeyboardShortcuts() {
         target.tagName === "TEXTAREA" ||
         target.isContentEditable
       ) {
-        // Allow ⌘K and ⌘Enter even in inputs (for call control)
-        if (e.key !== "k" && e.key !== "Enter") {
+        // Allow ⌘K, ⌘Enter and ⌘⇧E even in inputs (for call control)
+        if (!shortcutAllowedInEditable(e)) {
           return;
         }
       }
