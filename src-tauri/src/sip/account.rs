@@ -17,6 +17,17 @@ pub enum SrtpMode {
 }
 
 impl SrtpMode {
+    /// The canonical string for this mode, the one the frontend stores and
+    /// sends. `from_str` reads it back. Do not derive it from `Debug`: that
+    /// gives "required", which is the legacy best-effort spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SrtpMode::Disabled => "disabled",
+            SrtpMode::Sdes => "sdes",
+            SrtpMode::Required => "sdes-required",
+        }
+    }
+
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "sdes" | "optional" | "required" => SrtpMode::Sdes,
@@ -238,5 +249,26 @@ mod tests {
             c.tls_name_for(true, "tenant.example.com"),
             "tenant.example.com"
         );
+    }
+
+    #[test]
+    fn every_srtp_mode_round_trips_through_its_canonical_string() {
+        for mode in [SrtpMode::Disabled, SrtpMode::Sdes, SrtpMode::Required] {
+            assert_eq!(SrtpMode::from_str(mode.as_str()), mode, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_required_mode_is_not_written_as_the_legacy_required_string() {
+        // "required" is the old best-effort spelling; writing it for the
+        // fail-closed mode would silently weaken the account on reload.
+        assert_ne!(SrtpMode::Required.as_str(), "required");
+        assert_eq!(SrtpMode::Required.as_str(), "sdes-required");
+    }
+
+    #[test]
+    fn stored_legacy_required_still_loads_as_best_effort() {
+        assert_eq!(SrtpMode::from_str("required"), SrtpMode::Sdes);
+        assert_eq!(SrtpMode::from_str("optional"), SrtpMode::Sdes);
     }
 }

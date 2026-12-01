@@ -3169,7 +3169,7 @@ impl SipManager {
                 registrar: a.config.registrar.clone(),
                 registration_state: a.registration.state_name().to_string(),
                 registration_error: a.registration.error_reason().map(|e| e.to_string()),
-                srtp_mode: format!("{:?}", a.config.srtp_mode).to_lowercase(),
+                srtp_mode: a.config.srtp_mode.as_str().to_string(),
                 auto_record: a.config.auto_record,
                 is_active: s.active_account_id.as_deref() == Some(a.config.id.as_str()),
             })
