@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useErgonomicsStore } from "../stores/ergonomicsStore";
 import { meRequest } from "../stores/callMoveStore";
@@ -11,8 +11,8 @@ import {
   type DndOwnership,
   type DndSyncDeps,
   type DndSyncState,
-  type FocusState,
 } from "../utils/focusDnd";
+import { askFocusAccess, readOsFocus, turnedOn } from "../utils/focusOs";
 import { log } from "../utils/log";
 import type { Mailbox } from "../utils/voicemail";
 
@@ -95,6 +95,26 @@ const runSerially = createSerialRunner();
 export function useFocusDnd(): void {
   const enabled = useErgonomicsStore((s) => s.focusDnd);
   const mailbox = useMoveMailbox();
+  // Bumped when the permission prompt is answered, so the sync runs again
+  // with the answer.
+  const [accessAnswered, setAccessAnswered] = useState(0);
+  const wasEnabled = useRef(enabled);
+
+  // The permission prompt is asked for only when the person turns the setting
+  // on, and never inside the sync queue: it can wait minutes for an answer,
+  // and turning the setting off must not wait behind it.
+  useEffect(() => {
+    const was = wasEnabled.current;
+    wasEnabled.current = enabled;
+    if (!turnedOn(was, enabled)) return;
+    let live = true;
+    void askFocusAccess().then(() => {
+      if (live) setAccessAnswered((n) => n + 1);
+    });
+    return () => {
+      live = false;
+    };
+  }, [enabled]);
 
   useEffect(() => {
     // Without an account the change cannot be sent, and no record can be
@@ -109,8 +129,9 @@ export function useFocusDnd(): void {
           enabled,
           deps: {
             ownership: storedOwnership,
-            readFocus: () =>
-              invoke<FocusState>("os_focus_state").catch((): FocusState => "unknown"),
+            // syncDnd reads Focus only while the setting is on. This only
+            // reads: it never shows the permission prompt.
+            readFocus: readOsFocus,
             ...pbxDeps,
           },
         }).catch((e) => log.warn("[focus] Do Not Disturb sync failed:", e)),
@@ -126,5 +147,5 @@ export function useFocusDnd(): void {
       if (timer) clearInterval(timer);
       document.removeEventListener("visibilitychange", onShown);
     };
-  }, [enabled, mailbox]);
+  }, [enabled, mailbox, accessAnswered]);
 }

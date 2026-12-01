@@ -6,6 +6,8 @@
     <string>Aria needs microphone access to make and receive phone calls.</string>
     <key>NSCameraUsageDescription</key>
     <string>Aria uses the camera to scan QR codes for account provisioning.</string>
+    <key>NSFocusStatusUsageDescription</key>
+    <string>Aria reads whether a Focus is on, only when you turn on Match OS Focus, so it can switch Do Not Disturb on your account to match. Nothing is sent anywhere else.</string>
     <key>NSContactsUsageDescription</key>
     <string>Aria reads your contacts so you can call them from the Contacts tab. Nothing is sent anywhere.</string>
 </dict>

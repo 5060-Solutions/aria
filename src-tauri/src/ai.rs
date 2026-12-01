@@ -495,51 +495,19 @@ mod enabled {
             Ok((stt_id, transcriber))
         })?;
 
-        let (samples, rate) =
-            aria_ai_core::audio::wav::read_mono_i16(wav_path).map_err(|e| e.to_string())?;
-        // A recording is one mixed track, so both sides are already in it.
-        // There is no per-leg separation to recover here, which is why every
-        // segment comes back attributed to the remote side rather than guessed
-        // at.
-        let narrowband = rate <= 8_000;
-        let pcm = aria_ai_core::audio::SincResampler::resample_all(
-            rate,
-            aria_ai_core::audio::TARGET_RATE_HZ,
-            &samples,
-        )
-        .map_err(|e| e.to_string())?;
-
-        let duration_secs = if rate == 0 {
-            0
-        } else {
-            u32::try_from(samples.len() / rate as usize).unwrap_or(u32::MAX)
-        };
-
-        let req = aria_ai_core::stt::TranscribeRequest {
-            samples: &pcm,
-            sample_rate: aria_ai_core::audio::TARGET_RATE_HZ,
-            speaker: aria_ai_core::types::Speaker::Remote,
-            language: None,
-        };
-        let out = transcriber.transcribe(&req).map_err(|e| e.to_string())?;
-
-        let segments: Vec<aria_ai_core::types::TranscriptSegment> = out
-            .utterances
-            .iter()
-            .map(|u| aria_ai_core::types::TranscriptSegment {
-                speaker: aria_ai_core::types::Speaker::Remote,
-                start_ms: u.start_ms,
-                end_ms: u.end_ms,
-                text: u.text.clone(),
-                confidence: u.confidence,
-            })
-            .collect();
+        // Stereo recordings keep each side on its own channel, so each is
+        // transcribed separately and labeled. A mono recording is one mixed
+        // track and comes back attributed to the remote side, as it always has.
+        let legs = crate::recording_channels::read_legs(wav_path)?;
+        let duration_secs = legs.duration_secs();
+        let narrowband = legs.rate() <= 8_000;
+        let out = crate::recording_channels::transcribe_legs(&legs, transcriber.as_ref())?;
 
         let transcript = aria_ai_core::types::Transcript {
             call_id: call_id.to_string(),
-            language: out.language.clone(),
+            language: out.language,
             duration_ms: duration_secs.saturating_mul(1000),
-            segments,
+            segments: out.segments,
             narrowband,
             lost_audio: false,
         };
@@ -765,7 +733,8 @@ mod enabled {
                             text: s.text.clone(),
                         })
                         .collect(),
-                    Some(t.language.clone()),
+                    // Empty when no side had speech to detect a language from.
+                    Some(t.language.clone()).filter(|l| !l.is_empty()),
                     t.narrowband,
                 )
             },

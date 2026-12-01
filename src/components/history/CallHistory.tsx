@@ -35,6 +35,7 @@ import { useAppStore } from "../../stores/appStore";
 import { playRecording, exportCallPcap } from "../../hooks/useSip";
 import { dialUri } from "../../utils/sipUri";
 import { CallTranscript } from "./CallTranscript";
+import { CallerTrustBadge } from "../call/CallerTrustBadge";
 import { callerDisplay } from "../../utils/callerDisplay";
 import type { CallHistoryEntry } from "../../types/sip";
 import { parsePhoneNumber, type CountryCode } from "libphonenumber-js";
@@ -226,6 +227,7 @@ export function CallHistory() {
                       <span style={{ color: entry.missed ? theme.palette.error.main : undefined }}>
                         {who.primary}
                       </span>
+                      {entry.callerTrust && <CallerTrustBadge trust={entry.callerTrust} />}
                       {entry.recordingPath && (
                         <FiberManualRecordIcon sx={{ fontSize: 10, color: "error.main", ml: 0.5 }} />
                       )}

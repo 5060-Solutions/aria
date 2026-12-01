@@ -12,6 +12,7 @@ import type {
 import { useRingtone } from "./useRingtone";
 import { useRingback } from "./useRingback";
 import { shouldPlayRingback } from "../utils/ringback";
+import { shownCallerTrust } from "../utils/callerTrust";
 import { log } from "../utils/log";
 import type { ConnectionReport } from "../types/connection";
 import { isAuthFailure } from "../utils/authFailure";
@@ -64,6 +65,11 @@ interface CallPayload {
   moveId?: string;
   /** With moveId: this app asked for the move, so it is answered at once. */
   moveAutoAnswer?: boolean;
+  /** On "ended": why the call ended, when the user should be told. */
+  reason?: string;
+  /** On "incoming": the caller's STIR/SHAKEN trust, and its attestation letter. */
+  callerTrust?: string;
+  attestation?: string;
 }
 
 interface VoicemailPayload {
@@ -310,7 +316,14 @@ const ENDED_DISPLAY_MS = 1200;
  */
 function finishCall(
   callId: string,
-  details: { remoteUri?: string; remoteName?: string; recordingPath?: string; sipCallId?: string } = {},
+  details: {
+    remoteUri?: string;
+    remoteName?: string;
+    recordingPath?: string;
+    sipCallId?: string;
+    /** Why the backend ended the call, when the user should be told. */
+    reason?: string;
+  } = {},
 ) {
   const store = useAppStore.getState();
   const call = store.activeCalls.find((c) => c.id === callId);
@@ -322,6 +335,7 @@ function finishCall(
     accountId: call.accountId,
     remoteUri: details.remoteUri || call.remoteUri,
     remoteName: details.remoteName ?? call.remoteName,
+    callerTrust: call.callerTrust,
     direction: call.direction,
     startTime: call.startTime ?? endTime,
     duration: call.connectTime ? Math.floor((endTime - call.connectTime) / 1000) : 0,
@@ -339,6 +353,10 @@ function finishCall(
   const away = movedAway(useCallMoveStore.getState().movedTo, endTime, details.sipCallId ?? call.sipCallId);
   const movedTo = away === null ? undefined : away || i18n.t("callMove.anotherDevice");
   store.updateCall(callId, { state: "ended", endTime, recording: false, ...(movedTo ? { movedTo } : {}) });
+  // The backend sends a code for the reasons it ends a call itself.
+  if (details.reason === "encryption-required") {
+    useToastStore.getState().show(i18n.t("call.endedEncryptionRequired"), "warning");
+  }
   if (movedTo) {
     useCallMoveStore.getState().clearMovedTo();
     // The call screen is gone once a call ends, so this is where "Moved to"
@@ -458,6 +476,7 @@ export function useSipEvents() {
           remoteName: p.remoteName ?? undefined,
           recordingPath: p.recordingPath,
           sipCallId: p.sipCallId,
+          reason: p.reason,
         });
         return;
       }
@@ -500,6 +519,11 @@ export function useSipEvents() {
           recording: false,
           sipCallId: p.sipCallId,
           hasEarlyMedia: false,
+          callerTrust: shownCallerTrust(
+            p.callerTrust,
+            store.accounts.find((a) => a.id === p.accountId)?.showCallerVerification === true,
+          ),
+          attestation: p.attestation,
           moveId: move.moveId,
           moveAuto: move.auto,
           moveFrom: move.from,

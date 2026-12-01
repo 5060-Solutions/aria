@@ -12,6 +12,7 @@ import { sipSendDtmf } from "../../hooks/useSip";
 import { appendSent, callLayout, digitsFor, type SentDigits } from "../../utils/inCallKeypad";
 import { AudioLevelMeter } from "./AudioLevelMeter";
 import { RecordingIndicator } from "./RecordingIndicator";
+import { CallerTrustBadge } from "./CallerTrustBadge";
 import { CaptionPanel } from "./CaptionPanel";
 import { useCallTimer } from "../../hooks/useCallTimer";
 import type { SrtpMode } from "../../types/sip";
@@ -99,7 +100,7 @@ function EncryptionIndicator({
       ? t("call.encryptedTooltip")
       : security === "keysInClear"
         ? t("call.keysExposedTooltip")
-        : srtpMode === "sdes"
+        : srtpMode === "sdes" || srtpMode === "sdes-required"
           ? t("call.notEncryptedRefused")
           : t("call.notEncryptedOff");
   const palette = isEncrypted ? theme.palette.success : theme.palette.warning;
@@ -307,6 +308,15 @@ export function CallScreen() {
             srtpActive={activeCall.srtpActive}
             signalingTls={activeCall.signalingTls}
           />
+        )}
+
+        {activeCall.state === "incoming" && activeCall.callerTrust && (
+          <Box sx={{ mt: 0.5, flexShrink: 0 }}>
+            <CallerTrustBadge
+              trust={activeCall.callerTrust}
+              attestation={activeCall.attestation}
+            />
+          </Box>
         )}
 
         {activeCall.recording && (

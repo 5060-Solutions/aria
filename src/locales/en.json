@@ -97,6 +97,10 @@
     "swap": "Swap",
     "hangUp": "Hang up",
     "encryptedTooltip": "Your voice is encrypted (SRTP) between Aria and the server.",
+    "endedEncryptionRequired": "Call ended: this account requires encryption, and the far end answered without it.",
+    "callerVerified": "Verified caller",
+    "callerPartial": "Partly verified",
+    "callerUnverified": "Unverified caller",
     "notEncryptedRefused": "Aria offered encryption, but the server answered without it. Your voice is sent unencrypted.",
     "notEncryptedOff": "Media encryption is turned off for this account. Your voice is sent unencrypted.",
     "dial": "Dial",
@@ -203,13 +207,30 @@
     "delete": "Delete",
     "autoRecord": "Auto-record calls",
     "autoRecordNote": "Automatically record all calls for this account",
+    "callerVerification": "Show caller verification",
+    "callerVerificationNote": "Shows a badge for the caller's STIR/SHAKEN verification. Needs a PBX that verifies STIR/SHAKEN; without one, the caller's own headers are not checked, so leave this off.",
     "srtpTlsHint": "This line uses TLS. Turn on SDES to encrypt call audio too.",
     "srtpMode": "Media Encryption",
     "srtpModeNote": "Encrypts voice traffic between Aria and your server. SDES exchanges the keys in the SDP; the server must support it.",
     "srtp": {
       "disabled": "Off",
-      "sdes": "SDES"
+      "sdes": "SDES",
+      "sdes-required": "SDES, required"
     },
+    "appLock": {
+      "title": "App lock",
+      "hint": "Locks Aria after a period without use. Confirms with Touch ID, Windows Hello or your password.",
+      "unavailable": "Not available on this device yet.",
+      "checking": "Checking…",
+      "idleLabel": "Lock after",
+      "idle": "{{minutes}} min",
+      "lockedTitle": "Aria is locked",
+      "lockedBody": "Confirm it is you to see recordings, transcripts and messages.",
+      "unlock": "Unlock",
+      "failed": "The check did not complete. Try again.",
+      "prompt": "Unlock Aria to see recordings and messages"
+    },
+    "srtpRequiredNote": "Calls on this account are only placed and answered encrypted. A call the far end will not encrypt is refused or ended, never connected in the clear.",
     "codecPriority": "Codec Priority",
     "codecPriorityNote": "Drag to reorder or toggle to enable/disable codecs",
     "dialingRules": "Dialing Rules",
@@ -677,7 +698,7 @@
     "headsetControl": "Headset call buttons",
     "headsetControlHint": "Answer, hang up, mute and hold from a USB telephony headset (Jabra, Poly, Yealink). Off by default.",
     "focusDnd": "Match OS Focus",
-    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Not available on macOS or Windows yet."
+    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Works on macOS 12 or later, where Aria asks your permission the first time, and on GNOME. Not available on Windows yet."
   },
   "captions": {
     "enable": "Live captions",

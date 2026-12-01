@@ -16,6 +16,10 @@ import { Voicemail } from "../voicemail/Voicemail";
 import { Messages } from "../messages/Messages";
 import { Recordings } from "../recordings/Recordings";
 import { Settings } from "../settings/Settings";
+import { AppLockOverlay } from "../applock/AppLockOverlay";
+import { useAppLockIdle } from "../applock/useAppLockIdle";
+import { useAppLockStore } from "../../stores/appLockStore";
+import { appLockCovers, searchAvailable } from "../../utils/appLock";
 import { CommandPalette } from "../search/CommandPalette";
 
 const views = {
@@ -31,9 +35,11 @@ const views = {
 export function AppShell() {
   useKeyboardShortcuts();
   useUpdateOnLaunch();
+  useAppLockIdle();
 
   const currentView = useAppStore((s) => s.currentView);
   const activeCall = useAppStore((s) => s.activeCall);
+  const appLocked = useAppLockStore((s) => s.locked);
 
   const ViewComponent = views[currentView];
   // Over whichever view is open, not only the dialer: a call placed from
@@ -54,6 +60,9 @@ export function AppShell() {
         overflow: "hidden",
       }}
     >
+      {appLockCovers({ locked: appLocked, callVisible: Boolean(showCallScreen) }) && (
+        <AppLockOverlay />
+      )}
       <NavRail />
       <Box
         sx={{
@@ -95,7 +104,7 @@ export function AppShell() {
       </Box>
       <UpdateDialog />
       <AssistantCallDialog />
-      <CommandPalette />
+      {searchAvailable({ locked: appLocked }) && <CommandPalette />}
     </Box>
   );
 }

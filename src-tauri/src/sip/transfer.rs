@@ -74,7 +74,11 @@ pub async fn handle_incoming_refer(
         found => {
             log::warn!(
                 "REFER refused: {} {}",
-                if found.is_some() { "tags do not match the dialog of" } else { "unknown call" },
+                if found.is_some() {
+                    "tags do not match the dialog of"
+                } else {
+                    "unknown call"
+                },
                 call_id_header
             );
             refuse(481, "Call/Transaction Does Not Exist").await;
@@ -503,10 +507,32 @@ pub async fn handle_invite_with_replaces(
         return;
     };
 
+    // A required account refuses an offer it could not encrypt before the
+    // call it replaces is touched: a refused INVITE must not end a live call.
+    let srtp_mode = {
+        let s = state.read().await;
+        s.get_account(account_id)
+            .map(|a| a.config.srtp_mode)
+            .unwrap_or_default()
+    };
+    let offer = super::builder::request_body(text);
+    let savp_with_key =
+        super::builder::sdp_offers_savp(offer) && super::srtp::parse_sdp_crypto(offer).is_some();
+    if let Some(reason) = super::srtp_policy::refuse_unencrypted(srtp_mode, savp_with_key) {
+        log::warn!("INVITE with Replaces refused: {reason}");
+        if let Some(resp) = build_simple_response(text, 488, "Not Acceptable Here") {
+            let s = state.read().await;
+            if let Some(transport) = s.get_account(account_id).and_then(|a| a.transport.clone()) {
+                let _ = transport.send_to(resp.as_bytes(), remote).await;
+            }
+        }
+        return;
+    }
+
     // Terminate the replaced call: a BYE for an answered dialog, a CANCEL for
     // one this app is still placing. Ending it only here left the far end
     // connected to nothing.
-    let replaced = end_replaced_dialog(state, account_id, &replaced_id).await;
+    let replaced = end_dialog_locally(state, account_id, &replaced_id).await;
     if let Some((call_id, remote_uri, direction, media)) = replaced {
         let recording_path = crate::sip::finish_call_media(&call_id, media).await;
         let mut ended = CallEvent::new(account_id, &call_id, "ended", &remote_uri, &direction);
@@ -588,7 +614,7 @@ pub async fn handle_invite_with_replaces(
 
 /// Send what ends a dialog replaced by an INVITE with Replaces and mark it
 /// ended. Returns what the caller needs to announce it.
-async fn end_replaced_dialog(
+pub(crate) async fn end_dialog_locally(
     state: &Arc<RwLock<ManagerState>>,
     account_id: &str,
     call_id: &str,

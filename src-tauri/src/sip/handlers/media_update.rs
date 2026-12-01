@@ -16,6 +16,7 @@ use crate::sip::account::SrtpMode;
 use crate::sip::builder;
 use crate::sip::media::{self, MediaPlan};
 use crate::sip::recording_parts;
+use crate::sip::srtp_policy;
 use crate::sip::{CallEvent, ManagerState, SipEvent};
 
 /// How long a session that must keep its local port waits for the old one
@@ -181,9 +182,18 @@ pub(crate) async fn answer_reinvite(
         );
         return builder::build_final_response(text, 488, "Not Acceptable Here", tag);
     };
-    let use_srtp = ctx.srtp_mode == SrtpMode::Sdes
+    let use_srtp = ctx.srtp_mode != SrtpMode::Disabled
         && builder::sdp_offers_savp(offer)
         && next.srtp_key.is_some();
+    // A required account never moves a call to plain RTP, and a call that
+    // was never encrypted is not renegotiated into one either.
+    if !srtp_policy::allow_media_change(ctx.srtp_mode, use_srtp) {
+        log::warn!(
+            "re-INVITE for call {} would drop encryption on a required account; 488",
+            call_id
+        );
+        return builder::build_final_response(text, 488, "Not Acceptable Here", tag);
+    }
     if !use_srtp {
         next.srtp_key = None;
     }

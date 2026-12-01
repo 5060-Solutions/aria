@@ -1,4 +1,5 @@
 mod ai;
+mod app_lock;
 mod audio_test;
 mod ble;
 mod calendar_file;
@@ -11,10 +12,14 @@ mod headset;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
+#[cfg(test)]
+mod macos_packaging;
 mod messaging;
 mod pbx_binding;
 mod pbx_me;
 mod provision;
+#[cfg(feature = "ai")]
+mod recording_channels;
 mod sip;
 mod system_contacts;
 mod voicemail;
@@ -355,7 +360,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_lock::app_lock_availability,
+            app_lock::app_lock_unlock,
             focus::os_focus_state,
+            focus::os_focus_request_access,
             commands::pbx_me_extension_id,
             headset::headset_set_enabled,
             headset::headset_set_call_state,
