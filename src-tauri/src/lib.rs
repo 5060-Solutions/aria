@@ -15,6 +15,8 @@ mod messaging;
 mod pbx_binding;
 mod pbx_me;
 mod provision;
+#[cfg(feature = "ai")]
+mod recording_channels;
 mod sip;
 mod system_contacts;
 mod voicemail;
