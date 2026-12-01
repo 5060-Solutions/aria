@@ -3,7 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { useErgonomicsStore } from "../stores/ergonomicsStore";
 import { meRequest } from "../stores/callMoveStore";
 import { useMoveMailbox } from "./useCallMove";
-import { nextDndStep, NOT_OWNED, type DndSyncState, type FocusState } from "../utils/focusDnd";
+import {
+  NOT_OWNED,
+  OWNERSHIP_PREFIX,
+  createSerialRunner,
+  syncDnd,
+  type DndOwnership,
+  type DndSyncDeps,
+  type DndSyncState,
+  type FocusState,
+} from "../utils/focusDnd";
 import { log } from "../utils/log";
 import type { Mailbox } from "../utils/voicemail";
 
@@ -11,30 +20,33 @@ import type { Mailbox } from "../utils/voicemail";
 export const FOCUS_POLL_MS = 30_000;
 
 /**
- * Remembered across restarts: if the app quits while it owns the account's
- * Do Not Disturb, the next start must still give it back.
+ * The ownership record is kept per account in localStorage, so a restart
+ * during Focus still gives the flag back, and a record made on one account
+ * is never restored on another. The key is built by `ownershipKey`.
  */
-export const FOCUS_OWNED_KEY = "aria_focus_dnd_owned";
+export const FOCUS_OWNED_KEY = OWNERSHIP_PREFIX;
 
-function readOwned(): DndSyncState {
-  try {
-    const raw = localStorage.getItem(FOCUS_OWNED_KEY);
-    if (!raw) return NOT_OWNED;
-    const v = JSON.parse(raw) as Partial<DndSyncState>;
-    return v.owned === true ? { owned: true, restoreTo: v.restoreTo === true } : NOT_OWNED;
-  } catch {
-    return NOT_OWNED;
-  }
-}
-
-function writeOwned(state: DndSyncState): void {
-  try {
-    if (state.owned) localStorage.setItem(FOCUS_OWNED_KEY, JSON.stringify(state));
-    else localStorage.removeItem(FOCUS_OWNED_KEY);
-  } catch {
-    // The state still holds for this session.
-  }
-}
+/** Records are only ever written by `syncDnd` (see `utils/focusDnd.ts`). */
+const storedOwnership: DndOwnership = {
+  load(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return NOT_OWNED;
+      const v = JSON.parse(raw) as Partial<DndSyncState>;
+      return v.owned === true ? { owned: true, restoreTo: v.restoreTo === true } : NOT_OWNED;
+    } catch {
+      return NOT_OWNED;
+    }
+  },
+  save(key, state) {
+    try {
+      if (state.owned) localStorage.setItem(key, JSON.stringify(state));
+      else localStorage.removeItem(key);
+    } catch {
+      // The state still holds for this session.
+    }
+  },
+};
 
 let extensionId: { key: string; id: string } | null = null;
 
@@ -47,20 +59,33 @@ async function extensionFor(mailbox: Mailbox): Promise<string> {
   return id;
 }
 
-async function readDnd(mailbox: Mailbox): Promise<boolean | null> {
-  const id = await extensionFor(mailbox);
-  const features = await meRequest<{ do_not_disturb?: unknown }>(
-    mailbox,
-    "GET",
-    `/extensions/${id}/features`,
-  );
-  return typeof features?.do_not_disturb === "boolean" ? features.do_not_disturb : null;
-}
+const pbxDeps: Pick<DndSyncDeps, "readPbxDnd" | "writePbxDnd"> = {
+  async readPbxDnd(mailbox) {
+    try {
+      const id = await extensionFor(mailbox);
+      const features = await meRequest<{ do_not_disturb?: unknown }>(
+        mailbox,
+        "GET",
+        `/extensions/${id}/features`,
+      );
+      return typeof features?.do_not_disturb === "boolean" ? features.do_not_disturb : null;
+    } catch (e) {
+      log.warn("[focus] could not read Do Not Disturb:", e);
+      return null;
+    }
+  },
+  async writePbxDnd(mailbox, value) {
+    const id = await extensionFor(mailbox);
+    await meRequest(mailbox, "PUT", `/extensions/${id}/features`, { do_not_disturb: value });
+  },
+};
 
-async function writeDnd(mailbox: Mailbox, value: boolean): Promise<void> {
-  const id = await extensionFor(mailbox);
-  await meRequest(mailbox, "PUT", `/extensions/${id}/features`, { do_not_disturb: value });
-}
+/**
+ * Every sync runs through one queue, so a sync started by an effect that has
+ * since been torn down still finishes and saves its record, and the next sync
+ * reads that record rather than a stale one.
+ */
+const runSerially = createSerialRunner();
 
 /**
  * Mirrors the OS Focus to the account's Do Not Disturb while the setting is on,
@@ -72,39 +97,24 @@ export function useFocusDnd(): void {
   const mailbox = useMoveMailbox();
 
   useEffect(() => {
-    let cancelled = false;
-    let inFlight: Promise<void> | null = null;
+    // Without an account the change cannot be sent, and no record can be
+    // keyed. The record waits for the account to come back.
+    if (!mailbox) return;
+    const account: Mailbox = mailbox;
 
-    const sync = async () => {
-      if (inFlight) return inFlight;
-      inFlight = (async () => {
-        const prev = readOwned();
-        const focus = enabled
-          ? await invoke<FocusState>("os_focus_state").catch((): FocusState => "unknown")
-          : "unknown";
-        // Only read the PBX flag when it can matter.
-        let pbxDnd: boolean | null = null;
-        if (enabled && mailbox && focus !== "unknown") {
-          pbxDnd = await readDnd(mailbox).catch((e) => {
-            log.warn("[focus] could not read Do Not Disturb:", e);
-            return null;
-          });
-        }
-        const step = nextDndStep(prev, { enabled, focus, pbxDnd });
-        // Without a mailbox the change cannot be sent. Keep the state, so the
-        // restore happens once the account is back.
-        if (step.command) {
-          if (!mailbox) return;
-          await writeDnd(mailbox, step.command.value);
-        }
-        if (!cancelled) writeOwned(step.state);
-      })()
-        .catch((e) => log.warn("[focus] Do Not Disturb sync failed:", e))
-        .finally(() => {
-          inFlight = null;
-        });
-      return inFlight;
-    };
+    const sync = () =>
+      runSerially(() =>
+        syncDnd({
+          mailbox: account,
+          enabled,
+          deps: {
+            ownership: storedOwnership,
+            readFocus: () =>
+              invoke<FocusState>("os_focus_state").catch((): FocusState => "unknown"),
+            ...pbxDeps,
+          },
+        }).catch((e) => log.warn("[focus] Do Not Disturb sync failed:", e)),
+      );
 
     void sync();
     const timer = enabled ? setInterval(() => void sync(), FOCUS_POLL_MS) : undefined;
@@ -113,7 +123,6 @@ export function useFocusDnd(): void {
     };
     document.addEventListener("visibilitychange", onShown);
     return () => {
-      cancelled = true;
       if (timer) clearInterval(timer);
       document.removeEventListener("visibilitychange", onShown);
     };
