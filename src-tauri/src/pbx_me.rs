@@ -45,6 +45,9 @@ pub fn check(method: &str, path: &str) -> Result<MeRoute, MessagingError> {
         ("GET", ["me", "devices", "current", "ble-token"]) => true,
         ("GET" | "PUT", ["me", "call-handoff"]) => true,
         ("POST", ["me", "calls", id, "move"]) => is_uuid(id),
+        // The extension's feature flags (Do Not Disturb). Only the signed-in
+        // user's own extension answers; the PBX enforces that.
+        ("GET" | "PUT", ["extensions", id, "features"]) => is_uuid(id),
         _ => false,
     };
     if !ok {
@@ -160,6 +163,18 @@ mod tests {
         }
         assert!(check("POST", &format!("/me/calls/{ID}/move")).is_ok());
         assert!(check("GET", &format!("/me/moves/{ID}")).is_ok());
+    }
+
+    #[test]
+    fn the_signed_in_extensions_features_pass_for_do_not_disturb() {
+        // Do Not Disturb follows the OS Focus state (src/utils/focusDnd.ts).
+        // The PBX itself checks that the extension is the caller's own.
+        assert!(check("GET", &format!("/extensions/{ID}/features")).is_ok());
+        assert!(check("PUT", &format!("/extensions/{ID}/features")).is_ok());
+        assert!(check("POST", &format!("/extensions/{ID}/features")).is_err());
+        assert!(check("PUT", "/extensions/not-a-uuid/features").is_err());
+        assert!(check("GET", &format!("/extensions/{ID}/features/x")).is_err());
+        assert!(check("GET", &format!("/extensions/{ID}")).is_err());
     }
 
     #[test]
