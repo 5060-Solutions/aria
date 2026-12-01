@@ -453,7 +453,12 @@
     "audioFailed": "Impossible de charger l'audio.",
     "unread_one": "{{count}} nouveau message",
     "unread_other": "{{count}} nouveaux messages",
-    "back": "Retour"
+    "back": "Retour",
+    "loadAudio": "Lire le message",
+    "transcribeHere": "Transcrire sur cet appareil",
+    "transcribing": "Transcription en cours…",
+    "transcribeFailed": "Impossible de transcrire ce message sur cet appareil.",
+    "transcribedHere": "Transcrit sur cet appareil"
   },
   "messages": {
     "title": "Messages",
@@ -637,5 +642,32 @@
     "ble": "Proximité Bluetooth",
     "bleUnavailable": "Pas encore disponible dans l'application de bureau.",
     "devicesUnavailable": "Vos autres appareils n'ont pas pu être lus depuis le PBX. Vérifiez la connexion et réessayez."
+  },
+  "search": {
+    "title": "Rechercher",
+    "placeholder": "Rechercher contacts, appels, messages et messageries vocales",
+    "hint": "Saisissez un nom, un numéro ou un mot d'un message, d'un appel ou d'une messagerie vocale.",
+    "noResults": "Aucun résultat.",
+    "unknownCaller": "Appelant inconnu",
+    "scope": "Recherche dans vos contacts, les 1 000 derniers appels, les messages chargés et les messageries vocales. Les transcriptions d'appels ne sont pas recherchées.",
+    "kind": {
+      "contact": "Contact",
+      "call": "Appel",
+      "sms": "Message",
+      "voicemail": "Messagerie vocale"
+    }
+  },
+  "insights": {
+    "followUps": "Suites à donner",
+    "degraded": "Le résumé n'avait pas la forme attendue, ces suites sont peut-être incomplètes.",
+    "copy": "Copier la liste",
+    "copied": "Copié",
+    "copyFailed": "Impossible de copier la liste.",
+    "addReminder": "Ajouter un rappel",
+    "reminderFailed": "Impossible d'ouvrir le rappel.",
+    "reminderFrom": "Suite à l'appel du {{date}}",
+    "sendText": "Envoyer un SMS de suivi",
+    "noTexting": "La messagerie SMS n'est pas configurée pour ce compte.",
+    "followUpOpening": "Bonjour, je fais suite à notre appel :"
   }
 }

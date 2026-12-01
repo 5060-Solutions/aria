@@ -453,7 +453,12 @@
     "audioFailed": "No se pudo cargar el audio.",
     "unread_one": "{{count}} mensaje nuevo",
     "unread_other": "{{count}} mensajes nuevos",
-    "back": "Atrás"
+    "back": "Atrás",
+    "loadAudio": "Reproducir mensaje",
+    "transcribeHere": "Transcribir en este dispositivo",
+    "transcribing": "Transcribiendo…",
+    "transcribeFailed": "No se pudo transcribir este mensaje en este dispositivo.",
+    "transcribedHere": "Transcrito en este dispositivo"
   },
   "messages": {
     "title": "Mensajes",
@@ -637,5 +642,32 @@
     "ble": "Proximidad por Bluetooth",
     "bleUnavailable": "Aún no está disponible en la aplicación de escritorio.",
     "devicesUnavailable": "No se pudieron leer tus otros dispositivos desde la PBX. Comprueba la conexión e inténtalo de nuevo."
+  },
+  "search": {
+    "title": "Buscar",
+    "placeholder": "Buscar contactos, llamadas, mensajes y buzón de voz",
+    "hint": "Escribe un nombre, un número o una palabra de un mensaje, una llamada o un buzón de voz.",
+    "noResults": "No hay coincidencias.",
+    "unknownCaller": "Persona desconocida",
+    "scope": "Busca en tus contactos, las últimas 1.000 llamadas, los mensajes cargados y los buzones de voz. Las transcripciones de llamadas no se buscan.",
+    "kind": {
+      "contact": "Contacto",
+      "call": "Llamada",
+      "sms": "Mensaje",
+      "voicemail": "Buzón de voz"
+    }
+  },
+  "insights": {
+    "followUps": "Seguimientos",
+    "degraded": "El resumen no tenía el formato esperado, así que estos seguimientos pueden estar incompletos.",
+    "copy": "Copiar lista",
+    "copied": "Copiado",
+    "copyFailed": "No se pudo copiar la lista.",
+    "addReminder": "Añadir recordatorio",
+    "reminderFailed": "No se pudo abrir el recordatorio.",
+    "reminderFrom": "De la llamada del {{date}}",
+    "sendText": "Enviar mensaje de seguimiento",
+    "noTexting": "Los mensajes no están configurados para esta cuenta.",
+    "followUpOpening": "Hola, le escribo para seguir con nuestra llamada:"
   }
 }
