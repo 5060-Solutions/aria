@@ -6,6 +6,7 @@ import {
   emptyDraft,
   failedDraft,
   isDialable,
+  isImage,
   isUnread,
   reachedServer,
   sendable,
@@ -224,5 +225,14 @@ describe("answers and drafts", () => {
   it("sends and counts the trimmed text", () => {
     expect(sendable({ body: "  hi \n" })).toBe("hi");
     expect(countSegments(sendable({ body: " ".repeat(200) + "a" })).segments).toBe(1);
+  });
+});
+
+describe("isImage", () => {
+  it("shows the raster pictures a phone sends", () => {
+    for (const t of ["image/jpeg", "image/png", "image/gif", "image/webp", "IMAGE/PNG"]) expect(isImage(t)).toBe(true);
+  });
+  it("does not render SVG or anything else as a picture", () => {
+    for (const t of ["image/svg+xml", "image/x-icon", "video/mp4", "application/pdf", "text/html", ""]) expect(isImage(t)).toBe(false);
   });
 });
