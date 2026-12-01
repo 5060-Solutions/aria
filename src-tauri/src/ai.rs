@@ -326,6 +326,83 @@ mod enabled {
         });
     }
 
+    /// Speech models in the order live captions prefer them. Captions need a
+    /// model that keeps up with speech on the CPU, which is not the one that
+    /// transcribes a finished recording best: measured on an M4 Max, base ran
+    /// at about 0.3x real time, small at 0.8x to 2x, and the large turbo model
+    /// at 5x to 6x, which falls ever further behind a live call.
+    const CAPTION_MODEL_ORDER: [&str; 3] =
+        ["whisper-base-q5_1", "whisper-tiny-q5_1", "whisper-small-q5_1"];
+
+    /// The installed model to caption with: the fastest listed above, else
+    /// whichever speech model is installed (which may lag; lag is counted).
+    fn pick_caption_model(installed: &[String]) -> Option<String> {
+        CAPTION_MODEL_ORDER
+            .iter()
+            .find(|id| installed.iter().any(|i| i == **id))
+            .map(|id| (*id).to_string())
+            .or_else(|| installed.first().cloned())
+    }
+
+    /// The loaded caption recognizer, shared by every call captioning with the
+    /// same model and freed when the last of them stops.
+    static CAPTION_MODEL: crate::captions::ModelCache<dyn aria_ai_core::stt::Transcriber> =
+        crate::captions::ModelCache::new();
+
+    /// The recognizer for live captions, from the installed speech models.
+    /// Loading takes seconds and memory in proportion to the model, so callers
+    /// run it off the runtime. Calls share one loaded copy: holding and
+    /// resuming a call does not load the model again while another call still
+    /// uses it.
+    pub fn caption_transcriber(
+    ) -> Result<Box<dyn crate::captions::ChunkTranscriber>, crate::captions::CaptionError> {
+        use crate::captions::CaptionError;
+        let id = with(|d| {
+            let installed: Vec<String> = d
+                .engine
+                .installed_models()
+                .into_iter()
+                .map(|m| m.id)
+                .filter(|id| {
+                    d.engine
+                        .descriptor(id)
+                        .is_ok_and(|m| m.kind == ModelKind::Stt)
+                })
+                .collect();
+            Ok(pick_caption_model(&installed))
+        })
+        .map_err(CaptionError::Engine)?
+        .ok_or(CaptionError::ModelMissing)?;
+        let transcriber = CAPTION_MODEL.get_or_load(&id, || {
+            with(|d| d.engine.transcriber(&id).map_err(|e| e.to_string()))
+                .map_err(CaptionError::Engine)
+        })?;
+        Ok(Box::new(WhisperChunks(transcriber)))
+    }
+
+    /// Adapts the engine's recognizer to the caption pipeline's chunks.
+    struct WhisperChunks(std::sync::Arc<dyn aria_ai_core::stt::Transcriber>);
+
+    impl crate::captions::ChunkTranscriber for WhisperChunks {
+        fn transcribe(&mut self, samples: &[i16]) -> Result<String, String> {
+            let pcm: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32_768.0).collect();
+            let req = aria_ai_core::stt::TranscribeRequest {
+                samples: &pcm,
+                sample_rate: aria_ai_core::audio::TARGET_RATE_HZ,
+                speaker: aria_ai_core::types::Speaker::Remote,
+                language: None,
+            };
+            let out = self.0.transcribe(&req).map_err(|e| e.to_string())?;
+            Ok(out
+                .utterances
+                .iter()
+                .map(|u| u.text.trim())
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(" "))
+        }
+    }
+
     pub fn models() -> Result<Vec<AiModelDto>, String> {
         with(|d| {
             let installed: Vec<String> = d
@@ -418,51 +495,19 @@ mod enabled {
             Ok((stt_id, transcriber))
         })?;
 
-        let (samples, rate) =
-            aria_ai_core::audio::wav::read_mono_i16(wav_path).map_err(|e| e.to_string())?;
-        // A recording is one mixed track, so both sides are already in it.
-        // There is no per-leg separation to recover here, which is why every
-        // segment comes back attributed to the remote side rather than guessed
-        // at.
-        let narrowband = rate <= 8_000;
-        let pcm = aria_ai_core::audio::SincResampler::resample_all(
-            rate,
-            aria_ai_core::audio::TARGET_RATE_HZ,
-            &samples,
-        )
-        .map_err(|e| e.to_string())?;
-
-        let duration_secs = if rate == 0 {
-            0
-        } else {
-            u32::try_from(samples.len() / rate as usize).unwrap_or(u32::MAX)
-        };
-
-        let req = aria_ai_core::stt::TranscribeRequest {
-            samples: &pcm,
-            sample_rate: aria_ai_core::audio::TARGET_RATE_HZ,
-            speaker: aria_ai_core::types::Speaker::Remote,
-            language: None,
-        };
-        let out = transcriber.transcribe(&req).map_err(|e| e.to_string())?;
-
-        let segments: Vec<aria_ai_core::types::TranscriptSegment> = out
-            .utterances
-            .iter()
-            .map(|u| aria_ai_core::types::TranscriptSegment {
-                speaker: aria_ai_core::types::Speaker::Remote,
-                start_ms: u.start_ms,
-                end_ms: u.end_ms,
-                text: u.text.clone(),
-                confidence: u.confidence,
-            })
-            .collect();
+        // Stereo recordings keep each side on its own channel, so each is
+        // transcribed separately and labeled. A mono recording is one mixed
+        // track and comes back attributed to the remote side, as it always has.
+        let legs = crate::recording_channels::read_legs(wav_path)?;
+        let duration_secs = legs.duration_secs();
+        let narrowband = legs.rate() <= 8_000;
+        let out = crate::recording_channels::transcribe_legs(&legs, transcriber.as_ref())?;
 
         let transcript = aria_ai_core::types::Transcript {
             call_id: call_id.to_string(),
-            language: out.language.clone(),
+            language: out.language,
             duration_ms: duration_secs.saturating_mul(1000),
-            segments,
+            segments: out.segments,
             narrowband,
             lost_audio: false,
         };
@@ -688,7 +733,8 @@ mod enabled {
                             text: s.text.clone(),
                         })
                         .collect(),
-                    Some(t.language.clone()),
+                    // Empty when no side had speech to detect a language from.
+                    Some(t.language.clone()).filter(|l| !l.is_empty()),
                     t.narrowband,
                 )
             },
@@ -742,6 +788,106 @@ mod enabled {
             has_transcript: i.transcript.is_some(),
         }
     }
+
+    #[cfg(test)]
+    mod caption_model_tests {
+        use super::pick_caption_model;
+
+        fn ids(v: &[&str]) -> Vec<String> {
+            v.iter().map(|s| (*s).to_string()).collect()
+        }
+
+        #[test]
+        fn the_fastest_model_that_is_installed_wins() {
+            assert_eq!(
+                pick_caption_model(&ids(&["whisper-large-v3-turbo-q5_0", "whisper-base-q5_1"])),
+                Some("whisper-base-q5_1".to_string())
+            );
+            assert_eq!(
+                pick_caption_model(&ids(&["whisper-small-q5_1", "whisper-tiny-q5_1"])),
+                Some("whisper-tiny-q5_1".to_string())
+            );
+        }
+
+        #[test]
+        fn any_installed_model_beats_none() {
+            assert_eq!(
+                pick_caption_model(&ids(&["whisper-large-v3-turbo-q5_0"])),
+                Some("whisper-large-v3-turbo-q5_0".to_string())
+            );
+            assert_eq!(pick_caption_model(&[]), None);
+        }
+    }
+
+    /// Latency and CPU of live captions on real audio and a real model.
+    ///
+    /// Not part of the suite (it needs a model and a recording): run with
+    ///
+    /// ```text
+    /// ARIA_CAPTION_BENCH_ROOT=<dir with models/> ARIA_CAPTION_BENCH_MODEL=whisper-base-q5_1 \
+    /// ARIA_CAPTION_BENCH_WAV=<mono wav> cargo test --features ai --lib \
+    ///   caption_bench -- --ignored --nocapture
+    /// ```
+    ///
+    /// It cuts the recording with the same chunker the call uses and times the
+    /// recognizer on each chunk, which is the part that costs.
+    #[cfg(test)]
+    mod caption_bench {
+        use super::*;
+        use crate::captions::{ChunkTranscriber, VadChunker, VadConfig};
+        use std::time::Instant;
+
+        #[test]
+        #[ignore = "needs a speech model and a recording; see the doc comment"]
+        fn caption_bench() {
+            let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
+            let root = var("ARIA_CAPTION_BENCH_ROOT");
+            let model = var("ARIA_CAPTION_BENCH_MODEL");
+            let wav = var("ARIA_CAPTION_BENCH_WAV");
+
+            let engine = AiEngine::new(AiConfig::new(&root, DeviceCapability::desktop_default()))
+                .expect("engine");
+            let t0 = Instant::now();
+            let transcriber = engine.transcriber(&model).expect("model installed under root/models");
+            println!("model load: {} ms", t0.elapsed().as_millis());
+            if std::env::var("ARIA_CAPTION_BENCH_LOADONLY").is_ok() {
+                return;
+            }
+            let mut recognizer = WhisperChunks(transcriber);
+
+            let (samples, rate) = aria_ai_core::audio::wav::read_mono_i16(Path::new(&wav)).expect("wav");
+            let pcm = aria_ai_core::audio::SincResampler::resample_all(
+                rate,
+                aria_ai_core::audio::TARGET_RATE_HZ,
+                &samples,
+            )
+            .expect("resample");
+            // Back to i16, as the pipeline hands it over.
+            let pcm: Vec<i16> = pcm.iter().map(|&f| (f * 32_767.0) as i16).collect();
+
+            let mut vad = VadChunker::new(VadConfig::default());
+            let mut chunks = vad.push(&pcm);
+            chunks.extend(vad.finish());
+
+            let (mut audio_ms, mut took_ms) = (0_u128, 0_u128);
+            let mut worst = 0_u128;
+            for c in &chunks {
+                let t = Instant::now();
+                let text = recognizer.transcribe(&c.samples).expect("transcribe");
+                let took = t.elapsed().as_millis();
+                let len = u128::from(c.end_ms - c.start_ms);
+                audio_ms += len;
+                took_ms += took;
+                worst = worst.max(took);
+                println!("chunk {:>6}-{:>6} ms ({len:>5} ms) took {took:>5} ms: {text}", c.start_ms, c.end_ms);
+            }
+            println!(
+                "{} chunks, {audio_ms} ms of speech, {took_ms} ms recognizing: real-time factor {:.3}, slowest chunk {worst} ms",
+                chunks.len(),
+                took_ms as f64 / audio_ms.max(1) as f64
+            );
+        }
+    }
 }
 
 #[cfg(not(feature = "ai"))]
@@ -764,6 +910,12 @@ mod disabled {
     }
 
     pub fn maybe_transcribe_in_background(_call_id: &str, _wav_path: &Path) {}
+
+    pub fn caption_transcriber(
+    ) -> Result<Box<dyn crate::captions::ChunkTranscriber>, crate::captions::CaptionError> {
+        // `captions::gate` refuses a build like this before it gets here.
+        Err(crate::captions::CaptionError::ModelMissing)
+    }
 
     pub fn models() -> Result<Vec<AiModelDto>, String> {
         Ok(Vec::new())

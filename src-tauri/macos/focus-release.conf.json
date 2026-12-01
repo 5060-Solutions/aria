@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "macOS": {
+      "entitlements": "macos/entitlements.focus.plist",
+      "files": {
+        "embedded.provisionprofile": "macos/embedded.provisionprofile"
+      }
+    }
+  }
+}

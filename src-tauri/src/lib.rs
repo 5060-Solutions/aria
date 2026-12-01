@@ -3,6 +3,7 @@ mod app_lock;
 mod audio_test;
 mod ble;
 mod calendar_file;
+mod captions;
 mod commands;
 mod desktop_context;
 mod diagnostics_window;
@@ -11,10 +12,14 @@ mod headset;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
+#[cfg(test)]
+mod macos_packaging;
 mod messaging;
 mod pbx_binding;
 mod pbx_me;
 mod provision;
+#[cfg(feature = "ai")]
+mod recording_channels;
 mod sip;
 mod system_contacts;
 mod voicemail;
@@ -163,6 +168,9 @@ pub fn run() {
         .manage(messaging::MessagingLive::default())
         .manage(headset::HeadsetControl::default())
         .manage(std::sync::Arc::new(ble::BleState::new(Box::new(ble::NoScanner))))
+        .manage(std::sync::Arc::new(captions::CaptionManager::new(
+            app_data_root().map(|d| d.join("captions.json")),
+        )))
         .manage(std::sync::Arc::new(pbx_binding::PbxBindings::load(
             app_data_root().map(|d| d.join("pbx_bindings.json")),
         )))
@@ -355,6 +363,7 @@ pub fn run() {
             app_lock::app_lock_availability,
             app_lock::app_lock_unlock,
             focus::os_focus_state,
+            focus::os_focus_request_access,
             commands::pbx_me_extension_id,
             headset::headset_set_enabled,
             headset::headset_set_call_state,
@@ -435,6 +444,10 @@ pub fn run() {
             commands::ai_clear_insights,
             commands::ai_auto_transcribe,
             commands::ai_set_auto_transcribe,
+            commands::captions_settings,
+            commands::captions_set_settings,
+            commands::captions_start,
+            commands::captions_stop,
             commands::voicemail_list,
             commands::pbx_calling_country,
             commands::voicemail_mark_read,

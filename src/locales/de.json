@@ -702,6 +702,21 @@
     "headsetControl": "Anruftasten am Headset",
     "headsetControlHint": "Annehmen, auflegen, stummschalten und halten mit einem USB-Telefonie-Headset (Jabra, Poly, Yealink). Standardmäßig aus.",
     "focusDnd": "System-Fokus übernehmen",
-    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Unter macOS und Windows noch nicht verfügbar."
+    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Funktioniert unter macOS 12 oder neuer, wo Aria beim ersten Mal um Erlaubnis fragt, und unter GNOME. Unter Windows noch nicht verfügbar."
+  },
+  "captions": {
+    "enable": "Live-Untertitel",
+    "enableHint": "Untertitelt die Gegenseite auf dem Anrufbildschirm mit dem Sprachmodell des Geräts aus der Transkription. Es wird nichts gespeichert. Standardmäßig aus.",
+    "includeMine": "Auch meine Seite untertiteln",
+    "includeMineHint": "Untertitelt auch, was Ihr Mikrofon aufnimmt. Dabei wird Ihre eigene Stimme transkribiert, nur auf diesem Computer. Standardmäßig aus.",
+    "notBuiltHint": "Diese Version wurde ohne Transkription auf dem Gerät erstellt.",
+    "panelTitle": "Live-Untertitel",
+    "listening": "Hört zu...",
+    "you": "Sie",
+    "them": "Gegenseite",
+    "modelMissing": "Live-Untertitel benötigen das Sprachmodell auf dem Gerät. Laden Sie in den Einstellungen unter Transkription eines herunter.",
+    "notBuilt": "Diese Version von Aria wurde ohne Transkription auf dem Gerät erstellt, daher sind Live-Untertitel nicht verfügbar.",
+    "unavailable": "Live-Untertitel konnten für diesen Anruf nicht gestartet werden.",
+    "missed": "Ein Teil der Sprache wurde übersprungen, weil die Untertitel zurückgefallen sind."
   }
 }

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- RELEASE ONLY. Every key of ../entitlements.plist, plus the three
+         restricted keys below. Restricted keys are honored only when a
+         provisioning profile embedded in the app grants them; without one
+         macOS kills the app at launch. This file is selected only by
+         focus-release.conf.json, which also embeds the profile. Do not point
+         tauri.conf.json at it. -->
+    <key>com.apple.security.app-sandbox</key>
+    <false/>
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+    <key>com.apple.security.device.microphone</key>
+    <true/>
+    <key>com.apple.security.personal-information.addressbook</key>
+    <true/>
+    <!-- Restricted: INFocusStatusCenter (Focus -> Do Not Disturb sync). -->
+    <key>com.apple.developer.usernotifications.communication</key>
+    <true/>
+    <key>com.apple.application-identifier</key>
+    <string>6CF5T9S4B7.com.5060solutions.aria</string>
+    <key>com.apple.developer.team-identifier</key>
+    <string>6CF5T9S4B7</string>
+</dict>
+</plist>

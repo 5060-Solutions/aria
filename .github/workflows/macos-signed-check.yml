@@ -1,0 +1,128 @@
+name: macOS signed check
+
+# Manual only. Builds, signs and launches the macOS app the way release.yml
+# does for one target, so the restricted Focus entitlement and its embedded
+# provisioning profile can be proven on a real runner without cutting a
+# release. It publishes nothing: no tag, no GitHub release, no latest.json.
+# The only upload is the .app as a workflow artifact kept for one day.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: macOS target to build
+        type: choice
+        options:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+        default: aarch64-apple-darwin
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.target }}
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install meson and ninja
+        run: pip install meson ninja
+
+      - name: Install frontend dependencies
+        run: pnpm install
+
+      - name: Import Apple Developer ID certificate
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          CERT_PATH=$RUNNER_TEMP/certificate.p12
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+          echo -n "$APPLE_CERTIFICATE" | base64 --decode -o $CERT_PATH
+          security create-keychain -p "" $KEYCHAIN_PATH
+          security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
+          security unlock-keychain -p "" $KEYCHAIN_PATH
+          security import $CERT_PATH -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k $KEYCHAIN_PATH
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" $KEYCHAIN_PATH
+          security list-keychains -d user -s $KEYCHAIN_PATH login.keychain-db
+
+      # Same build as release.yml's macOS matrix job (same secrets, same
+      # overlay, same features), minus everything that publishes: no tagName,
+      # releaseName, releaseBody or GITHUB_TOKEN, so tauri-action only builds
+      # and creates no release, no tag and no latest.json. The updater signing
+      # key stays because the bundle config produces updater artifacts.
+      - name: Build Tauri app
+        id: tauri_build
+        continue-on-error: true
+        uses: tauri-apps/tauri-action@v1
+        env:
+          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: --target ${{ inputs.target }} --features ai-summaries --config src-tauri/macos/focus-release.conf.json
+
+      - name: Build Tauri app (plain DMG)
+        if: steps.tauri_build.outcome == 'failure'
+        uses: tauri-apps/tauri-action@v1
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: --target ${{ inputs.target }} --features ai-summaries --config src-tauri/macos/focus-release.conf.json
+
+      - name: Verify the macOS bundle's entitlements and profile
+        shell: bash
+        run: scripts/verify-macos-bundle.sh ${{ inputs.target }}
+
+      # The v0.5.0 rationale lives in release.yml: a built-but-unlaunched
+      # binary shipped once. macOS only honors the restricted entitlement with
+      # the embedded profile, and launching the app is the proof.
+      - name: Smoke-launch the built app
+        shell: bash
+        run: scripts/smoke-launch.sh ${{ inputs.target }}
+
+      - name: Show the signed entitlements and the embedded profile
+        shell: bash
+        run: |
+          APP="$(find "src-tauri/target/${{ inputs.target }}/release/bundle/macos" -maxdepth 1 -name '*.app' | head -n 1)"
+          echo "== codesign entitlements for $APP"
+          codesign -d --entitlements - "$APP"
+          echo "== embedded provisioning profile"
+          security cms -D -i "$APP/Contents/embedded.provisionprofile"
+
+      # Kept for one day, visible only to people with access to this
+      # repository's workflow runs. Nothing is uploaded anywhere public.
+      - name: Upload the app as a short-lived workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aria-${{ inputs.target }}-signed-check
+          path: src-tauri/target/${{ inputs.target }}/release/bundle/macos/*.app
+          retention-days: 1
+          if-no-files-found: error

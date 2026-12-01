@@ -3214,6 +3214,25 @@ impl SipManager {
             .find_map(|c| c.media().map(media::MediaSession::voice_processing_active))
     }
 
+    /// Read-only copies of a call's audio, for live captions: the far end's
+    /// audio, and the microphone's when `include_mic`. `None` when the call
+    /// has no media session. A tap has one subscriber, so this replaces any
+    /// earlier one; the streams end when the media session stops.
+    pub async fn subscribe_audio_taps(
+        &self,
+        call_id: &str,
+        include_mic: bool,
+        capacity: usize,
+    ) -> Option<(rtp_engine::AudioTapReceiver, Option<rtp_engine::AudioTapReceiver>)> {
+        use rtp_engine::AudioTapSource;
+        let s = self.state.read().await;
+        let (_, call) = s.find_call(call_id)?;
+        let media = call.media()?;
+        let remote = media.subscribe_audio_tap(AudioTapSource::Remote, capacity);
+        let mic = include_mic.then(|| media.subscribe_audio_tap(AudioTapSource::Microphone, capacity));
+        Some((remote, mic))
+    }
+
     /// Get live audio levels (TX mic, RX speaker) for the active call.
     pub async fn get_audio_levels(&self) -> Option<(f32, f32)> {
         let s = self.state.read().await;
