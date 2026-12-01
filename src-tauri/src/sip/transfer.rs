@@ -3,9 +3,8 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
 use super::builder::{
-    self, build_200_ok_invite_with_user, build_202_accepted, build_notify_refer,
-    build_simple_response, extract_from_tag, extract_header, extract_via_branch,
-    parse_sdp_connection, parse_sipfrag_status,
+    self, build_202_accepted, build_notify_refer, build_simple_response, extract_from_tag,
+    extract_header, extract_via_branch, parse_sipfrag_status,
 };
 use super::media;
 use super::replaces;
@@ -24,10 +23,27 @@ pub async fn handle_incoming_refer(
         Some(c) => c,
         None => return,
     };
-    let refer_to = match extract_header(text, "Refer-To") {
-        Some(r) => r.trim_matches(|c| c == '<' || c == '>').to_string(),
+    // Refused before anything is dialled: answered with `code`, and dropped.
+    let refuse = |code: u16, reason: &'static str| async move {
+        let Some(resp) = super::builder::build_simple_response(text, code, reason) else {
+            return;
+        };
+        let s = state.read().await;
+        if let Some(transport) = s.get_account(account_id).and_then(|a| a.transport.clone()) {
+            let _ = transport.send_to(resp.as_bytes(), remote).await;
+        }
+    };
+
+    let refer_to = match extract_header(text, "Refer-To").map(|r| super::refer::target(&r)) {
+        Some(Ok(target)) => target,
+        Some(Err(why)) => {
+            log::warn!("REFER refused: unusable Refer-To ({why:?})");
+            refuse(400, "Bad Refer-To").await;
+            return;
+        }
         None => {
             log::warn!("REFER missing Refer-To header");
+            refuse(400, "Missing Refer-To").await;
             return;
         }
     };
@@ -38,16 +54,31 @@ pub async fn handle_incoming_refer(
             Some(a) => a,
             None => return,
         };
-        match account
+        account
             .calls
             .iter()
             .find(|c| c.call_id_header == call_id_header)
+            .map(|c| (c.id.clone(), c.dialog_tags()))
+    };
+    let call_internal_id = match call_internal_id {
+        Some((id, (local_tag, remote_tag)))
+            if super::refer::in_dialog(
+                extract_from_tag(text).as_deref(),
+                builder::extract_to_tag(text).as_deref(),
+                &local_tag,
+                &remote_tag,
+            ) =>
         {
-            Some(c) => c.id.clone(),
-            None => {
-                log::warn!("REFER for unknown call {}", call_id_header);
-                return;
-            }
+            id
+        }
+        found => {
+            log::warn!(
+                "REFER refused: {} {}",
+                if found.is_some() { "tags do not match the dialog of" } else { "unknown call" },
+                call_id_header
+            );
+            refuse(481, "Call/Transaction Does Not Exist").await;
+            return;
         }
     };
 
@@ -533,104 +564,26 @@ pub async fn handle_invite_with_replaces(
         local_uri,
     });
 
+    // Answered the way any incoming call is (`SipManager::answer`): SRTP when
+    // the account and the offer have it, the user's codecs, the 200 resent
+    // until ACKed, and the call reported with its encryption. It used to be
+    // answered here by hand, always in the clear.
+    let mut call = call;
+    call.reserved_rtp = Some(rtp_sockets);
     let new_internal_id = call.id.clone();
-    let new_remote_uri = call.remote_uri.clone();
-
-    // Auto-answer the replacing call: send 200 OK
-    let (local_addr, username, transport) = {
-        let s = state.read().await;
-        let account = match s.get_account(account_id) {
-            Some(a) => a,
-            None => return,
-        };
-        let transport = match &account.transport {
-            Some(t) => t.clone(),
-            None => return,
-        };
-        let la = transport.local_addr();
-        let user = account.config.username.clone();
-        (la, user, transport)
-    };
-
-    if let Some(resp) =
-        build_200_ok_invite_with_user(text, local_addr, rtp_port, &to_tag, Some(&username))
     {
-        let _ = transport.send_to(resp.as_bytes(), remote).await;
-    }
-
-    // Start media
-    let sdp = text.split("\r\n\r\n").nth(1).unwrap_or("");
-    if let Some((ip, port)) = parse_sdp_connection(sdp) {
-        if let Ok(remote_rtp) = format!("{}:{}", ip, port).parse::<SocketAddr>() {
-            // The same pick as the answer's first payload type (the 200
-            // above was built from the offer's order).
-            let negotiated = builder::negotiate_audio(sdp, None);
-            log::info!(
-                "Negotiated codec for INVITE with Replaces: {:?}",
-                negotiated
-            );
-
-            let (input_dev, output_dev) = {
-                let s = state.read().await;
-                (
-                    s.preferred_input_device.clone(),
-                    s.preferred_output_device.clone(),
-                )
-            };
-            let codec = negotiated.map_or(media::CodecType::Pcmu, |n| n.codec);
-            match media::MediaSession::start_on_sockets_with_devices(
-                rtp_sockets,
-                remote_rtp,
-                codec,
-                input_dev,
-                output_dev,
-            ) {
-                Ok(session) => {
-                    if let Some(audio) = negotiated {
-                        media::apply_negotiated_payload_types(&session, audio, sdp);
-                    }
-                    let mut s = state.write().await;
-                    let mut new_call = call;
-                    let _ = new_call.process(CallFSMEvent::Answered {
-                        to_tag: to_tag.clone(),
-                        remote_rtp: Some(remote_rtp),
-                        route_set: vec![],
-                        session_expires: 0,
-                    });
-                    new_call.set_remote_rtp(remote_rtp);
-                    new_call.set_media(session);
-                    if let Some(account) = s.get_account_mut(account_id) {
-                        account.calls.push(new_call);
-                    }
-                }
-                Err(e) => {
-                    log::error!("Failed to start media for Replaces call: {}", e);
-                    let mut s = state.write().await;
-                    if let Some(account) = s.get_account_mut(account_id) {
-                        account.calls.push(call);
-                    }
-                }
-            }
-        } else {
-            let mut s = state.write().await;
-            if let Some(account) = s.get_account_mut(account_id) {
-                account.calls.push(call);
-            }
-        }
-    } else {
         let mut s = state.write().await;
-        if let Some(account) = s.get_account_mut(account_id) {
-            account.calls.push(call);
-        }
+        let Some(account) = s.get_account_mut(account_id) else {
+            return;
+        };
+        account.calls.push(call);
     }
-
-    let _ = event_tx.send(SipEvent::CallStateChanged(CallEvent::new(
-        account_id,
-        &new_internal_id,
-        "connected",
-        &new_remote_uri,
-        "inbound",
-    )));
+    let manager = super::SipManager::from_parts(state.clone(), event_tx.clone());
+    if let Err(e) = manager.answer(&new_internal_id).await {
+        log::error!("Could not answer the INVITE with Replaces: {e}");
+        // Still unanswered: turned down like any call that cannot be taken.
+        let _ = manager.hangup(&new_internal_id).await;
+    }
 }
 
 /// Send what ends a dialog replaced by an INVITE with Replaces and mark it

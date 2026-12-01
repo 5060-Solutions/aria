@@ -1201,6 +1201,91 @@ async fn an_unacknowledged_200_ok_is_retransmitted_then_ended_with_a_bye() {
     );
 }
 
+/// An INVITE with Replaces (an attended transfer or a pickup landing on this
+/// phone) takes over a call, and is answered like any incoming call: with
+/// SRTP when the account and the offer have it. It used to be answered with a
+/// hand-built 200 that never carried a key, so a transferred call on an
+/// encrypted extension went on in the clear.
+#[tokio::test]
+async fn a_replacing_invite_is_answered_encrypted_on_an_srtp_account() {
+    let opts = PbxOptions {
+        ack_invite_200: true,
+        ..Default::default()
+    };
+    let (pbx, seen, sock) = start_pbx_with_options(opts).await;
+    let (mgr, mut rx) = manager_with(fast_timing());
+    let mut cfg = account(pbx, None, PASSWORD);
+    cfg.srtp_mode = super::account::SrtpMode::Sdes;
+    register(&mgr, cfg).await.expect("registered");
+    let client = seen.lock().unwrap().client.expect("client address");
+
+    let first = incoming_invite(pbx, client, "harness-replaced@pbx", "INVITE");
+    sock.send_to(first.as_bytes(), client).await.unwrap();
+    let first_id = wait_for_call_state(&mut rx, "incoming").await;
+    mgr.answer(&first_id).await.expect("answered");
+    let mut our_tag = None;
+    for _ in 0..100 {
+        our_tag = seen
+            .lock()
+            .unwrap()
+            .responses
+            .iter()
+            .find(|r| r.starts_with("SIP/2.0 200") && r.contains("harness-replaced@pbx"))
+            .and_then(|r| header(r, "To"))
+            .and_then(|to| to.split("tag=").nth(1).map(str::to_owned));
+        if our_tag.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let our_tag = our_tag.expect("our tag on the 200");
+
+    let sdp = "v=0\r\no=pbx 2 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n\
+               m=audio 40002 RTP/SAVP 0\r\n\
+               a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB\r\n";
+    let replacing = format!(
+        "INVITE sip:{USER}@{client} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {pbx};branch=z9hG4bKrepl1\r\n\
+         From: <sip:300@harness.lan>;tag=caller2\r\n\
+         To: <sip:{USER}@harness.lan>\r\n\
+         Call-ID: harness-replacing@pbx\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:300@{pbx}>\r\n\
+         Replaces: harness-replaced%40pbx;to-tag={our_tag};from-tag=caller1\r\n\
+         Content-Type: application/sdp\r\n\
+         Content-Length: {}\r\n\r\n{sdp}",
+        sdp.len(),
+    );
+    sock.send_to(replacing.as_bytes(), client).await.unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let connected = loop {
+        let event = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .expect("the replacing call connects")
+            .expect("event channel open");
+        if let super::SipEvent::CallStateChanged(e) = event {
+            if e.state == "connected" && e.call_id != first_id {
+                break e;
+            }
+        }
+    };
+    assert_eq!(connected.srtp_active, Some(true), "reported unencrypted");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let answer = seen
+        .lock()
+        .unwrap()
+        .responses
+        .iter()
+        .find(|r| r.starts_with("SIP/2.0 200") && r.contains("harness-replacing@pbx"))
+        .cloned()
+        .expect("the replacing INVITE was answered");
+    assert!(answer.contains("RTP/SAVP"), "answered without SRTP:\n{answer}");
+    assert!(answer.contains("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:"), "no key:\n{answer}");
+    let methods = seen.lock().unwrap().methods.clone();
+    assert!(methods.iter().any(|m| m == "BYE"), "the replaced call was not ended: {methods:?}");
+}
+
 /// Declining a ringing call is a final response to its INVITE, not a BYE: no
 /// dialog exists yet to say goodbye to.
 #[tokio::test]
