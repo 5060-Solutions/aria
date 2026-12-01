@@ -9,6 +9,8 @@ mod headset;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
+#[cfg(test)]
+mod macos_packaging;
 mod messaging;
 mod pbx_binding;
 mod pbx_me;
@@ -351,6 +353,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             focus::os_focus_state,
+            focus::os_focus_request_access,
             commands::pbx_me_extension_id,
             headset::headset_set_enabled,
             headset::headset_set_call_state,

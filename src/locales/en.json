@@ -645,6 +645,6 @@
     "headsetControl": "Headset call buttons",
     "headsetControlHint": "Answer, hang up, mute and hold from a USB telephony headset (Jabra, Poly, Yealink). Off by default.",
     "focusDnd": "Match OS Focus",
-    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Not available on macOS or Windows yet."
+    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Works on macOS 12 or later, where Aria asks your permission the first time, and on GNOME. Not available on Windows yet."
   }
 }

@@ -186,6 +186,7 @@ dependencies = [
  "objc2",
  "objc2-contacts",
  "objc2-foundation",
+ "objc2-intents",
  "rand 0.10.4",
  "reqwest",
  "rmcp",
@@ -3858,6 +3859,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-intents"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "80fac082e6de12282b24ea745e9707cd374363c7ae0b2f813bf1813cfc289325"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-io-surface"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4862,7 +4874,7 @@ dependencies = [
 [[package]]
 name = "rtp-engine"
 version = "0.1.0"
-source = "git+https://github.com/5060-Solutions/rtp-engine.git#775cf549c3a8385f642950e8e70fdda9b9f3032d"
+source = "git+https://github.com/5060-Solutions/rtp-engine.git#e896ed5d873c484ad24dbb1a38c0a1f1d373bd7b"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",

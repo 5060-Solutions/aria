@@ -3,10 +3,12 @@
 //! `src/utils/focusDnd.ts`, which sets the PBX flag through `pbx_me`).
 //!
 //! What each platform offers, as of this writing:
-//! - macOS: Focus status is read through `INFocusStatusCenter`, which only
-//!   works for an app with the Focus Status entitlement. That is an Apple
-//!   grant, not a code change, so macOS reports [`FocusState::Unknown`] until
-//!   it is granted (see the PR).
+//! - macOS 12+: Focus status is read through `INFocusStatusCenter`, which
+//!   needs the Communication Notifications entitlement (carried by the
+//!   embedded provisioning profile, see `macos/`) and the person's permission,
+//!   asked for only when they turn the sync on. Older macOS, a refused
+//!   prompt, or a build without the entitlement reports
+//!   [`FocusState::Unknown`].
 //! - Windows: Focus Assist and Quiet Hours have no documented Win32 or WinRT
 //!   state API, so Windows reports `Unknown`.
 //! - Linux (GNOME): the notification "show banners" switch is the setting that
@@ -20,8 +22,8 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-/// Off-platform the probe only answers `Unknown`, so On and Off are never built there.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// Windows only answers `Unknown`, so On and Off are never built there.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub enum FocusState {
     On,
     Off,
@@ -39,6 +41,136 @@ pub fn parse_show_banners(output: &str) -> FocusState {
     }
 }
 
+/// Where the OS answers "is a Focus on?", so the policy below can be tested
+/// with a fake. macOS implements it with `INFocusStatusCenter`.
+#[cfg(any(target_os = "macos", test))]
+pub trait FocusSource {
+    /// Whether the user has answered the Focus Status permission prompt.
+    /// Never shows the prompt.
+    fn authorization(&self) -> FocusAuth;
+    /// Shows the permission prompt if it has not been answered, waits for the
+    /// answer and returns the resulting status.
+    fn request_authorization(&self) -> FocusAuth;
+    /// Whether a Focus is on, or `None` when the OS does not say (no Focus
+    /// configured, or the app is not authorized).
+    fn is_focused(&self) -> Option<bool>;
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusAuth {
+    NotDetermined,
+    Restricted,
+    Denied,
+    Authorized,
+}
+
+/// The state without asking for anything: only an authorized app can read
+/// Focus, and anything else must leave the account's Do Not Disturb alone.
+#[cfg(any(target_os = "macos", test))]
+pub fn read_focus(source: &dyn FocusSource) -> FocusState {
+    if source.authorization() != FocusAuth::Authorized {
+        return FocusState::Unknown;
+    }
+    match source.is_focused() {
+        Some(true) => FocusState::On,
+        Some(false) => FocusState::Off,
+        None => FocusState::Unknown,
+    }
+}
+
+/// Called when the user turns the Focus sync on: shows the permission prompt
+/// if it has not been answered yet, then reads the state.
+#[cfg(any(target_os = "macos", test))]
+pub fn request_focus_access(source: &dyn FocusSource) -> FocusState {
+    // Only a never-answered prompt is shown. A refusal is final until the
+    // person changes it in System Settings, and a restricted device cannot
+    // grant it.
+    if source.authorization() == FocusAuth::NotDetermined {
+        source.request_authorization();
+    }
+    read_focus(source)
+}
+
+/// `INFocusStatusCenter` (Intents.framework), macOS 12 and later. There is no
+/// change notification for it, so the frontend polls (`FOCUS_POLL_MS`).
+#[cfg(target_os = "macos")]
+mod apple {
+    use super::{FocusAuth, FocusSource};
+    use block2::RcBlock;
+    use objc2::runtime::AnyClass;
+    use objc2_intents::{INFocusStatusAuthorizationStatus, INFocusStatusCenter};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// How long to wait for the person to answer the permission prompt.
+    const PROMPT_WAIT: Duration = Duration::from_secs(300);
+
+    pub struct SystemFocus;
+
+    impl SystemFocus {
+        /// `None` before macOS 12, where the class does not exist and
+        /// messaging it would be undefined.
+        fn center() -> Option<objc2::rc::Retained<INFocusStatusCenter>> {
+            AnyClass::get(c"INFocusStatusCenter")?;
+            // SAFETY: the class exists, and defaultCenter takes no arguments.
+            Some(unsafe { INFocusStatusCenter::defaultCenter() })
+        }
+    }
+
+    fn auth_from(status: INFocusStatusAuthorizationStatus) -> FocusAuth {
+        if status == INFocusStatusAuthorizationStatus::Authorized {
+            FocusAuth::Authorized
+        } else if status == INFocusStatusAuthorizationStatus::Denied {
+            FocusAuth::Denied
+        } else if status == INFocusStatusAuthorizationStatus::Restricted {
+            FocusAuth::Restricted
+        } else {
+            FocusAuth::NotDetermined
+        }
+    }
+
+    impl FocusSource for SystemFocus {
+        fn authorization(&self) -> FocusAuth {
+            match Self::center() {
+                // SAFETY: plain getter on a live object.
+                Some(c) => auth_from(unsafe { c.authorizationStatus() }),
+                // Before macOS 12 nothing can be read: treat as refused.
+                None => FocusAuth::Restricted,
+            }
+        }
+
+        fn request_authorization(&self) -> FocusAuth {
+            let Some(center) = Self::center() else {
+                return FocusAuth::Restricted;
+            };
+            let (tx, rx) = mpsc::channel();
+            let handler = RcBlock::new(move |status: INFocusStatusAuthorizationStatus| {
+                let _ = tx.send(auth_from(status));
+            });
+            // SAFETY: the block is copied by the framework and only sends on
+            // a channel; it may run on any queue.
+            unsafe { center.requestAuthorizationWithCompletionHandler(Some(&handler)) };
+            rx.recv_timeout(PROMPT_WAIT)
+                .unwrap_or_else(|_| self.authorization())
+        }
+
+        fn is_focused(&self) -> Option<bool> {
+            let center = Self::center()?;
+            // SAFETY: plain getters on live objects. isFocused is nil when
+            // the OS does not say.
+            let status = unsafe { center.focusStatus() };
+            let flag = unsafe { status.isFocused() }?;
+            Some(flag.boolValue())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn platform_state() -> FocusState {
+    read_focus(&apple::SystemFocus)
+}
+
 #[cfg(target_os = "linux")]
 fn platform_state() -> FocusState {
     std::process::Command::new("gsettings")
@@ -51,9 +183,28 @@ fn platform_state() -> FocusState {
         })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn platform_state() -> FocusState {
     FocusState::Unknown
+}
+
+/// Called when the user turns the Focus sync on. On macOS this shows the
+/// Focus Status permission prompt the first time (and only then); elsewhere
+/// it is the same as [`os_focus_state`].
+#[tauri::command]
+pub async fn os_focus_request_access() -> FocusState {
+    tokio::task::spawn_blocking(|| {
+        #[cfg(target_os = "macos")]
+        {
+            request_focus_access(&apple::SystemFocus)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            platform_state()
+        }
+    })
+    .await
+    .unwrap_or(FocusState::Unknown)
 }
 
 /// The OS Focus state now. Never blocks on the UI; gsettings answers in a few
@@ -68,6 +219,114 @@ pub async fn os_focus_state() -> FocusState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    /// A scripted OS: `granted_on_prompt` is what the user answers.
+    struct Fake {
+        auth: Cell<FocusAuth>,
+        granted_on_prompt: bool,
+        focused: Cell<Option<bool>>,
+        prompts: Cell<u32>,
+    }
+
+    impl Fake {
+        fn new(auth: FocusAuth, focused: Option<bool>) -> Self {
+            Fake {
+                auth: Cell::new(auth),
+                granted_on_prompt: true,
+                focused: Cell::new(focused),
+                prompts: Cell::new(0),
+            }
+        }
+    }
+
+    impl FocusSource for Fake {
+        fn authorization(&self) -> FocusAuth {
+            self.auth.get()
+        }
+        fn request_authorization(&self) -> FocusAuth {
+            if self.auth.get() == FocusAuth::NotDetermined {
+                self.prompts.set(self.prompts.get() + 1);
+                self.auth.set(if self.granted_on_prompt {
+                    FocusAuth::Authorized
+                } else {
+                    FocusAuth::Denied
+                });
+            }
+            self.auth.get()
+        }
+        fn is_focused(&self) -> Option<bool> {
+            self.focused.get()
+        }
+    }
+
+    #[test]
+    fn an_authorized_app_reports_focus_on_and_off() {
+        let fake = Fake::new(FocusAuth::Authorized, Some(true));
+        assert_eq!(read_focus(&fake), FocusState::On);
+        fake.focused.set(Some(false));
+        assert_eq!(read_focus(&fake), FocusState::Off);
+    }
+
+    #[test]
+    fn an_authorized_app_that_is_told_nothing_reports_unknown() {
+        let fake = Fake::new(FocusAuth::Authorized, None);
+        assert_eq!(read_focus(&fake), FocusState::Unknown);
+    }
+
+    #[test]
+    fn without_authorization_the_state_is_unknown_even_if_the_os_answers() {
+        for auth in [
+            FocusAuth::NotDetermined,
+            FocusAuth::Denied,
+            FocusAuth::Restricted,
+        ] {
+            let fake = Fake::new(auth, Some(true));
+            assert_eq!(read_focus(&fake), FocusState::Unknown, "{auth:?}");
+        }
+    }
+
+    #[test]
+    fn reading_never_shows_the_prompt() {
+        let fake = Fake::new(FocusAuth::NotDetermined, Some(true));
+        read_focus(&fake);
+        assert_eq!(fake.prompts.get(), 0);
+    }
+
+    #[test]
+    fn turning_the_sync_on_prompts_once_and_then_reads() {
+        let fake = Fake::new(FocusAuth::NotDetermined, Some(true));
+        assert_eq!(request_focus_access(&fake), FocusState::On);
+        assert_eq!(request_focus_access(&fake), FocusState::On);
+        assert_eq!(fake.prompts.get(), 1);
+    }
+
+    #[test]
+    fn a_refused_prompt_leaves_the_state_unknown_and_is_not_repeated() {
+        let mut fake = Fake::new(FocusAuth::NotDetermined, Some(true));
+        fake.granted_on_prompt = false;
+        assert_eq!(request_focus_access(&fake), FocusState::Unknown);
+        assert_eq!(request_focus_access(&fake), FocusState::Unknown);
+        assert_eq!(fake.prompts.get(), 1);
+        assert_eq!(fake.auth.get(), FocusAuth::Denied);
+    }
+
+    #[test]
+    fn a_restricted_device_is_never_prompted() {
+        let fake = Fake::new(FocusAuth::Restricted, Some(true));
+        assert_eq!(request_focus_access(&fake), FocusState::Unknown);
+        assert_eq!(fake.prompts.get(), 0);
+    }
+
+    #[test]
+    fn focus_turning_on_then_off_is_followed() {
+        let fake = Fake::new(FocusAuth::Authorized, Some(false));
+        assert_eq!(read_focus(&fake), FocusState::Off);
+        fake.focused.set(Some(true));
+        assert_eq!(read_focus(&fake), FocusState::On);
+        fake.focused.set(Some(false));
+        assert_eq!(read_focus(&fake), FocusState::Off);
+    }
 
     #[test]
     fn gsettings_banners_off_means_focus_on() {

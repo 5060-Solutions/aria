@@ -161,7 +161,7 @@ jobs:
           # The publish job below releases it once every build succeeds.
           releaseDraft: true
           prerelease: false
-          args: --target ${{ matrix.target }} --features ai-summaries${{ runner.os == 'Windows' && ' --config src-tauri/windows-signing.conf.json' || '' }}
+          args: --target ${{ matrix.target }} --features ai-summaries${{ runner.os == 'Windows' && ' --config src-tauri/windows-signing.conf.json' || '' }}${{ runner.os == 'macOS' && ' --config src-tauri/macos/focus-release.conf.json' || '' }}
 
       - name: Build Tauri app (plain DMG)
         if: steps.tauri_build.outcome == 'failure' && runner.os == 'macOS'
@@ -188,7 +188,7 @@ jobs:
           # The publish job below releases it once every build succeeds.
           releaseDraft: true
           prerelease: false
-          args: --target ${{ matrix.target }} --features ai-summaries
+          args: --target ${{ matrix.target }} --features ai-summaries${{ runner.os == 'macOS' && ' --config src-tauri/macos/focus-release.conf.json' || '' }}
 
       # A build "succeeding" only means the bundle was produced. v0.5.0 was
       # built, signed, published and auto-updated to users -- and panicked on
@@ -196,6 +196,14 @@ jobs:
       # artifact here and fail the release if it crashes on startup, so the
       # broken build stays in the draft and never reaches the updater. Runs on
       # every platform; Windows launches the signed binary it ships.
+      # The macOS build signs in the restricted Focus entitlement, which
+      # macOS only honors with the embedded provisioning profile: check the
+      # pair is in the signed bundle before launching it.
+      - name: Verify the macOS bundle's entitlements and profile
+        if: runner.os == 'macOS'
+        shell: bash
+        run: scripts/verify-macos-bundle.sh ${{ matrix.target }}
+
       - name: Smoke-launch the built app
         shell: bash
         run: scripts/smoke-launch.sh ${{ matrix.target }}
@@ -311,7 +319,7 @@ jobs:
           # The publish job below releases it once every build succeeds.
           releaseDraft: true
           prerelease: false
-          args: --target universal-apple-darwin --features ai-summaries
+          args: --target universal-apple-darwin --features ai-summaries --config src-tauri/macos/focus-release.conf.json
 
       - name: Build Tauri app (universal binary, plain DMG)
         if: steps.tauri_build.outcome == 'failure'
@@ -338,10 +346,14 @@ jobs:
           # The publish job below releases it once every build succeeds.
           releaseDraft: true
           prerelease: false
-          args: --target universal-apple-darwin --features ai-summaries
+          args: --target universal-apple-darwin --features ai-summaries --config src-tauri/macos/focus-release.conf.json
 
       # Launch the universal bundle before it can be published. See the matrix
       # build job for why: a built-but-unlaunched binary shipped in v0.5.0.
+      - name: Verify the macOS bundle's entitlements and profile
+        shell: bash
+        run: scripts/verify-macos-bundle.sh universal-apple-darwin
+
       - name: Smoke-launch the built app
         shell: bash
         run: scripts/smoke-launch.sh universal-apple-darwin

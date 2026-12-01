@@ -109,8 +109,10 @@ export function useFocusDnd(): void {
           enabled,
           deps: {
             ownership: storedOwnership,
+            // syncDnd reads Focus only while the setting is on, and this is
+            // where macOS asks for permission, the first time only.
             readFocus: () =>
-              invoke<FocusState>("os_focus_state").catch((): FocusState => "unknown"),
+              invoke<FocusState>("os_focus_request_access").catch((): FocusState => "unknown"),
             ...pbxDeps,
           },
         }).catch((e) => log.warn("[focus] Do Not Disturb sync failed:", e)),

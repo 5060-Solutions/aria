@@ -1,0 +1,167 @@
+//! Checks that the macOS bundle can never carry a restricted entitlement
+//! without the provisioning profile that grants it.
+//!
+//! Why it matters: `com.apple.developer.usernotifications.communication`
+//! (needed by `INFocusStatusCenter`) is restricted. A binary signed with it
+//! and no matching `embedded.provisionprofile` is killed by macOS at launch,
+//! with no crash report. So the restricted keys live only in
+//! `macos/entitlements.focus.plist`, which only the overlay config
+//! `macos/focus-release.conf.json` selects, and the overlay is the only place
+//! that also puts the profile in the bundle. The base `tauri.conf.json` and
+//! `entitlements.plist` (used by every local and unsigned build) carry
+//! neither. These tests pin that coupling.
+
+const BASE_ENTITLEMENTS: &str = include_str!("../entitlements.plist");
+const FOCUS_ENTITLEMENTS: &str = include_str!("../macos/entitlements.focus.plist");
+const OVERLAY: &str = include_str!("../macos/focus-release.conf.json");
+const BASE_CONFIG: &str = include_str!("../tauri.conf.json");
+const INFO_PLIST: &str = include_str!("../Info.plist");
+const PROFILE: &[u8] = include_bytes!("../macos/embedded.provisionprofile");
+const RELEASE_WORKFLOW: &str = include_str!("../../.github/workflows/release.yml");
+const CI_WORKFLOW: &str = include_str!("../../.github/workflows/ci.yml");
+
+const COMMUNICATION: &str = "com.apple.developer.usernotifications.communication";
+const APP_ID: &str = "com.apple.application-identifier";
+const TEAM_ID: &str = "com.apple.developer.team-identifier";
+const APP_ID_VALUE: &str = "6CF5T9S4B7.com.5060solutions.aria";
+const TEAM_VALUE: &str = "6CF5T9S4B7";
+const RESTRICTED: [&str; 3] = [COMMUNICATION, APP_ID, TEAM_ID];
+const OVERLAY_ARG: &str = "src-tauri/macos/focus-release.conf.json";
+
+/// Every `<key>` of a plist, in order.
+fn keys(plist: &str) -> Vec<String> {
+    plist
+        .split("<key>")
+        .skip(1)
+        .filter_map(|part| part.split("</key>").next())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    let n = needle.as_bytes();
+    haystack.windows(n.len()).any(|w| w == n)
+}
+
+#[test]
+fn the_base_entitlements_carry_no_restricted_key() {
+    for key in RESTRICTED {
+        assert!(
+            !BASE_ENTITLEMENTS.contains(key),
+            "{key} is in entitlements.plist, which unsigned, ad-hoc and local builds use"
+        );
+    }
+}
+
+#[test]
+fn the_base_config_never_selects_the_restricted_entitlements_or_the_profile() {
+    assert!(BASE_CONFIG.contains("\"entitlements\": \"entitlements.plist\""));
+    assert!(!BASE_CONFIG.contains("entitlements.focus"));
+    assert!(!BASE_CONFIG.contains("provisionprofile"));
+}
+
+#[test]
+fn the_focus_entitlements_add_exactly_the_restricted_keys_to_the_base() {
+    let base = keys(BASE_ENTITLEMENTS);
+    let focus = keys(FOCUS_ENTITLEMENTS);
+    for key in &base {
+        assert!(focus.contains(key), "{key} is missing from the focus set");
+    }
+    let mut added: Vec<String> = focus.iter().filter(|k| !base.contains(k)).cloned().collect();
+    added.sort();
+    let mut expected: Vec<String> = RESTRICTED.iter().map(|k| k.to_string()).collect();
+    expected.sort();
+    assert_eq!(added, expected);
+    assert!(FOCUS_ENTITLEMENTS.contains(&format!("<string>{APP_ID_VALUE}</string>")));
+    assert!(FOCUS_ENTITLEMENTS.contains(&format!("<string>{TEAM_VALUE}</string>")));
+    let after = FOCUS_ENTITLEMENTS.split(COMMUNICATION).nth(1).unwrap();
+    assert!(after
+        .trim_start_matches("</key>")
+        .trim_start()
+        .starts_with("<true/>"));
+}
+
+#[test]
+fn the_hardened_runtime_grants_no_code_loading_exceptions_in_either_set() {
+    for set in [BASE_ENTITLEMENTS, FOCUS_ENTITLEMENTS] {
+        for key in [
+            "com.apple.security.cs.disable-library-validation",
+            "com.apple.security.cs.allow-unsigned-executable-memory",
+            "com.apple.security.cs.allow-dyld-environment-variables",
+            "com.apple.security.get-task-allow",
+        ] {
+            assert!(!set.contains(key), "{key} is granted");
+        }
+    }
+}
+
+/// The profile is a CMS envelope around a plist; the plist is stored in the
+/// clear, so its keys and values can be read from the raw bytes.
+#[test]
+fn the_profile_grants_every_restricted_entitlement_for_this_app() {
+    assert!(PROFILE.starts_with(&[0x30, 0x82]), "not a DER CMS envelope");
+    assert!(contains(PROFILE, "<key>Entitlements</key>"));
+    for key in RESTRICTED {
+        assert!(contains(PROFILE, key), "the profile does not grant {key}");
+    }
+    assert!(contains(PROFILE, APP_ID_VALUE));
+    assert!(contains(PROFILE, TEAM_VALUE));
+    assert!(contains(PROFILE, "<string>OSX</string>"));
+    // A Developer ID profile covers every Mac; a development one would not.
+    assert!(contains(PROFILE, "<key>ProvisionsAllDevices</key>"));
+}
+
+#[test]
+fn the_overlay_ties_the_focus_entitlements_to_the_profile() {
+    let overlay: serde_json::Value = serde_json::from_str(OVERLAY).expect("overlay is JSON");
+    let mac = &overlay["bundle"]["macOS"];
+    assert_eq!(mac["entitlements"], "macos/entitlements.focus.plist");
+    assert_eq!(
+        mac["files"]["embedded.provisionprofile"],
+        "macos/embedded.provisionprofile"
+    );
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(dir.join("macos/entitlements.focus.plist").is_file());
+    assert!(dir.join("macos/embedded.provisionprofile").is_file());
+}
+
+#[test]
+fn every_release_macos_build_applies_the_overlay_and_nothing_else_does() {
+    let args: Vec<&str> = RELEASE_WORKFLOW
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("args:"))
+        .collect();
+    assert_eq!(args.len(), 4, "a build step was added or removed: {args:?}");
+    for line in &args {
+        assert!(
+            line.contains(OVERLAY_ARG),
+            "a release build without the overlay: {line}"
+        );
+        if line.contains("matrix.target") {
+            // Shared with Linux and Windows: only the macOS run takes it.
+            assert!(
+                line.contains(&format!("runner.os == 'macOS' && ' --config {OVERLAY_ARG}'")),
+                "{line}"
+            );
+        }
+    }
+    assert!(!CI_WORKFLOW.contains("focus-release"));
+    assert!(!CI_WORKFLOW.contains("provisionprofile"));
+}
+
+#[test]
+fn the_release_checks_the_signed_bundle_before_the_smoke_launch() {
+    let verify = RELEASE_WORKFLOW
+        .matches("scripts/verify-macos-bundle.sh")
+        .count();
+    assert_eq!(verify, 2, "both macOS build jobs verify the bundle");
+    assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../scripts/verify-macos-bundle.sh")
+        .is_file());
+}
+
+#[test]
+fn the_focus_permission_has_a_usage_description() {
+    assert!(keys(INFO_PLIST).contains(&"NSFocusStatusUsageDescription".to_string()));
+}

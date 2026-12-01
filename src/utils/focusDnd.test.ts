@@ -44,6 +44,24 @@ function world() {
 }
 
 describe("syncDnd", () => {
+  // The macOS permission prompt is shown from inside readFocus, so a sync
+  // that is switched off must never reach it.
+  it("never reads the OS Focus while the setting is off", async () => {
+    const w = world();
+    let reads = 0;
+    const deps: DndSyncDeps = {
+      ...w.deps("on"),
+      readFocus: async () => {
+        reads += 1;
+        return "on";
+      },
+    };
+    await syncDnd({ mailbox: ALICE, enabled: false, deps });
+    expect(reads).toBe(0);
+    await syncDnd({ mailbox: ALICE, enabled: true, deps });
+    expect(reads).toBe(1);
+  });
+
   it("restores only on the account that was changed", async () => {
     const w = world();
     await syncDnd({ mailbox: ALICE, enabled: true, deps: w.deps("on") });
