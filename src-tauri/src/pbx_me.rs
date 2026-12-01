@@ -22,9 +22,51 @@ fn is_uuid(s: &str) -> bool {
     uuid::Uuid::parse_str(s).is_ok()
 }
 
+impl MeRoute {
+    /// The extension id a `/extensions/{id}/features` route names. Only that
+    /// route has one; `ensure_own_extension` checks it.
+    pub fn owner_of_features(&self) -> Option<&str> {
+        match self.segments.as_slice() {
+            [a, id, b] if a == "extensions" && b == "features" => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// Refuse a features route that names any extension but the signed-in one.
+/// `own` is the session's extension id. Other routes have no owner to check.
+pub fn ensure_own_extension(route: &MeRoute, own: &str) -> Result<(), MessagingError> {
+    let Some(owner) = route.owner_of_features() else {
+        return Ok(());
+    };
+    match (uuid::Uuid::parse_str(owner), uuid::Uuid::parse_str(own)) {
+        (Ok(a), Ok(b)) if a == b => Ok(()),
+        _ => Err(MessagingError {
+            kind: "rejected",
+            message: "Only the signed-in extension's own features can be changed here.".into(),
+            status: None,
+            field: None,
+        }),
+    }
+}
+
+/// A features GET has no body; a features PUT is exactly one boolean flag.
+fn features_body_ok(method: &str, body: Option<&Value>) -> bool {
+    match (method, body) {
+        ("GET", None) => true,
+        ("PUT", Some(Value::Object(fields))) => {
+            fields.len() == 1 && fields.get("do_not_disturb").is_some_and(Value::is_boolean)
+        }
+        _ => false,
+    }
+}
+
 /// Whether `method` on `path` (with an optional `?sip_instance=`) is one of
-/// the routes this module carries.
-pub fn check(method: &str, path: &str) -> Result<MeRoute, MessagingError> {
+/// the routes this module carries. `body` is checked for the features routes:
+/// the PUT carries only `{"do_not_disturb": <bool>}` and the GET carries none.
+/// Whether the features id is the signed-in extension is checked by
+/// `ensure_own_extension`, which needs the session.
+pub fn check(method: &str, path: &str, body: Option<&Value>) -> Result<MeRoute, MessagingError> {
     let refuse = || MessagingError {
         kind: "rejected",
         message: format!("{method} {path} is not a route the app uses."),
@@ -45,13 +87,19 @@ pub fn check(method: &str, path: &str) -> Result<MeRoute, MessagingError> {
         ("GET", ["me", "devices", "current", "ble-token"]) => true,
         ("GET" | "PUT", ["me", "call-handoff"]) => true,
         ("POST", ["me", "calls", id, "move"]) => is_uuid(id),
-        // The extension's feature flags (Do Not Disturb). Only the signed-in
-        // user's own extension answers; the PBX enforces that.
+        // The extension's feature flags (Do Not Disturb). The id must be the
+        // signed-in extension (`ensure_own_extension`), and the body is only
+        // the one flag, checked below.
         ("GET" | "PUT", ["extensions", id, "features"]) => is_uuid(id),
         _ => false,
     };
     if !ok {
         return Err(refuse());
+    }
+    if let [_, _, "features"] = parts.as_slice() {
+        if !features_body_ok(method, body) {
+            return Err(refuse());
+        }
     }
     let query = match query {
         None => None,
@@ -84,7 +132,11 @@ pub async fn request(
     path: &str,
     body: Option<Value>,
 ) -> Result<Value, MessagingError> {
-    let route_ = check(method, path)?;
+    let route_ = check(method, path, body.as_ref())?;
+    if route_.owner_of_features().is_some() {
+        let own = extension_id(state, mailbox, password).await?;
+        ensure_own_extension(&route_, &own)?;
+    }
     let method =
         reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| VoicemailError::Malformed)?;
     let bytes = call(state, mailbox, password, &|http, api, s| {
@@ -159,52 +211,106 @@ mod tests {
             ("GET", "/me/call-handoff"),
             ("PUT", "/me/call-handoff"),
         ] {
-            assert!(check(m, p).is_ok(), "{m} {p}");
+            assert!(check(m, p, None).is_ok(), "{m} {p}");
         }
-        assert!(check("POST", &format!("/me/calls/{ID}/move")).is_ok());
-        assert!(check("GET", &format!("/me/moves/{ID}")).is_ok());
+        assert!(check("POST", &format!("/me/calls/{ID}/move"), None).is_ok());
+        assert!(check("GET", &format!("/me/moves/{ID}"), None).is_ok());
     }
 
     #[test]
     fn the_signed_in_extensions_features_pass_for_do_not_disturb() {
         // Do Not Disturb follows the OS Focus state (src/utils/focusDnd.ts).
-        // The PBX itself checks that the extension is the caller's own.
-        assert!(check("GET", &format!("/extensions/{ID}/features")).is_ok());
-        assert!(check("PUT", &format!("/extensions/{ID}/features")).is_ok());
-        assert!(check("POST", &format!("/extensions/{ID}/features")).is_err());
-        assert!(check("PUT", "/extensions/not-a-uuid/features").is_err());
-        assert!(check("GET", &format!("/extensions/{ID}/features/x")).is_err());
-        assert!(check("GET", &format!("/extensions/{ID}")).is_err());
+        let dnd_on = serde_json::json!({ "do_not_disturb": true });
+        let dnd_off = serde_json::json!({ "do_not_disturb": false });
+        let get = check("GET", &format!("/extensions/{ID}/features"), None).unwrap();
+        assert!(get.owner_of_features().is_some());
+        assert!(check("PUT", &format!("/extensions/{ID}/features"), Some(&dnd_on)).is_ok());
+        assert!(check("PUT", &format!("/extensions/{ID}/features"), Some(&dnd_off)).is_ok());
+        assert!(check("POST", &format!("/extensions/{ID}/features"), None).is_err());
+        assert!(check("PUT", "/extensions/not-a-uuid/features", Some(&dnd_on)).is_err());
+        assert!(check("GET", &format!("/extensions/{ID}/features/x"), None).is_err());
+        assert!(check("GET", &format!("/extensions/{ID}"), None).is_err());
+    }
+
+    #[test]
+    fn a_features_route_is_only_for_the_signed_in_extension() {
+        let own = check("GET", &format!("/extensions/{ID}/features"), None).unwrap();
+        assert!(ensure_own_extension(&own, ID).is_ok());
+        // The same id in another letter case is the same UUID.
+        assert!(ensure_own_extension(&own, &ID.to_uppercase()).is_ok());
+        // Any other extension, a tenant's or a stranger's, is refused.
+        let other = "11111111-2222-4333-8444-555555555555";
+        let route = check("GET", &format!("/extensions/{other}/features"), None).unwrap();
+        assert!(ensure_own_extension(&route, ID).is_err());
+        assert!(ensure_own_extension(&route, other).is_ok());
+        // Routes that are not features have no owner to check.
+        let me = check("GET", "/me/devices", None).unwrap();
+        assert!(me.owner_of_features().is_none());
+    }
+
+    #[test]
+    fn a_features_put_carries_only_the_do_not_disturb_flag() {
+        let put = |body: serde_json::Value| {
+            check("PUT", &format!("/extensions/{ID}/features"), Some(&body))
+        };
+        assert!(put(serde_json::json!({ "do_not_disturb": true })).is_ok());
+        // Any other field is refused, even alongside the flag.
+        assert!(put(serde_json::json!({ "do_not_disturb": true, "call_forward": "100" })).is_err());
+        assert!(put(serde_json::json!({ "call_forward": "100" })).is_err());
+        assert!(put(serde_json::json!({ "do_not_disturb": true, "voicemail": false })).is_err());
+        // The value must be a real boolean.
+        assert!(put(serde_json::json!({ "do_not_disturb": "yes" })).is_err());
+        assert!(put(serde_json::json!({ "do_not_disturb": 1 })).is_err());
+        assert!(put(serde_json::json!({ "do_not_disturb": null })).is_err());
+        assert!(put(serde_json::json!({})).is_err());
+        assert!(put(serde_json::json!(true)).is_err());
+        assert!(put(serde_json::json!([{ "do_not_disturb": true }])).is_err());
+        // A PUT without a body has nothing to set.
+        assert!(check("PUT", &format!("/extensions/{ID}/features"), None).is_err());
+    }
+
+    #[test]
+    fn a_features_get_takes_no_body() {
+        let get = |body: serde_json::Value| {
+            check("GET", &format!("/extensions/{ID}/features"), Some(&body))
+        };
+        assert!(get(serde_json::json!({ "do_not_disturb": true })).is_err());
     }
 
     #[test]
     fn anything_else_is_refused() {
-        assert!(check("GET", "/me/calls/active/../../auth").is_err());
-        assert!(check("DELETE", "/me/devices").is_err());
-        assert!(check("POST", "/me/calls/not-a-uuid/move").is_err());
-        assert!(check("GET", "/me/moves/not-a-uuid").is_err());
-        assert!(check("POST", &format!("/me/moves/{ID}")).is_err());
-        assert!(check("GET", &format!("/me/moves/{ID}/x")).is_err());
-        assert!(check("POST", &format!("/me/calls/{ID}/../x/move")).is_err());
-        assert!(check("GET", "/tenants/t/extensions").is_err());
-        assert!(check("GET", "/me/devices?x=1").is_err());
+        assert!(check("GET", "/me/calls/active/../../auth", None).is_err());
+        assert!(check("DELETE", "/me/devices", None).is_err());
+        assert!(check("POST", "/me/calls/not-a-uuid/move", None).is_err());
+        assert!(check("GET", "/me/moves/not-a-uuid", None).is_err());
+        assert!(check("POST", &format!("/me/moves/{ID}"), None).is_err());
+        assert!(check("GET", &format!("/me/moves/{ID}/x"), None).is_err());
+        assert!(check("POST", &format!("/me/calls/{ID}/../x/move"), None).is_err());
+        assert!(check("GET", "/tenants/t/extensions", None).is_err());
+        assert!(check("GET", "/me/devices?x=1", None).is_err());
     }
 
     #[test]
     fn only_the_current_device_takes_a_sip_instance() {
-        let r = check("GET", "/me/devices/current?sip_instance=urn:uuid:6f1c%3Aa").unwrap();
+        let r = check(
+            "GET",
+            "/me/devices/current?sip_instance=urn:uuid:6f1c%3Aa",
+            None,
+        )
+        .unwrap();
         assert_eq!(
             r.query,
             Some(("sip_instance".into(), "urn:uuid:6f1c:a".into()))
         );
-        assert!(check("GET", "/me/devices?sip_instance=urn:uuid:x").is_ok());
+        assert!(check("GET", "/me/devices?sip_instance=urn:uuid:x", None).is_ok());
         let r = check(
             "POST",
             "/me/devices/current/context?sip_instance=urn:uuid:x",
+            None,
         )
         .unwrap();
         assert_eq!(r.query, Some(("sip_instance".into(), "urn:uuid:x".into())));
-        assert!(check("GET", "/me/call-handoff?sip_instance=urn:uuid:x").is_err());
-        assert!(check("GET", "/me/devices/current?other=1").is_err());
+        assert!(check("GET", "/me/call-handoff?sip_instance=urn:uuid:x", None).is_err());
+        assert!(check("GET", "/me/devices/current?other=1", None).is_err());
     }
 }

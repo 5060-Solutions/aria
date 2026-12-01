@@ -2216,7 +2216,7 @@ pub async fn pbx_me_request(
     state: State<'_, std::sync::Arc<VoicemailState>>,
 ) -> Result<serde_json::Value, MessagingError> {
     // Refuse before touching the keychain.
-    crate::pbx_me::check(&method, &path)?;
+    crate::pbx_me::check(&method, &path, body.as_ref())?;
     let mailbox = bindings.resolve(&mailbox.account_id)?;
     let password = messaging_password(&mailbox.account_id).await?;
     crate::pbx_me::request(&state, &mailbox, &password, &method, &path, body).await
