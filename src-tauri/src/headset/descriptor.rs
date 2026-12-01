@@ -31,6 +31,12 @@ pub struct BitField {
     /// Bit position of this field within the report payload, after the id byte.
     pub bit: u32,
     pub usage: Usage,
+    /// The field's main item has No Preferred State (bit 5). A control like
+    /// that springs back to its neutral value when released, so it reports a
+    /// press as 1 and the release as 0. Such a control is a momentary or
+    /// toggle control; a field with a preferred state is a level that stays
+    /// where the switch is (an off-hook switch stays 1 while lifted).
+    pub momentary: bool,
 }
 
 /// The one-bit variable fields of a device's reports, in descriptor order.
@@ -91,6 +97,8 @@ impl Layout {
                     let flags = value;
                     let constant = flags & 0x01 != 0;
                     let variable = flags & 0x02 != 0;
+                    // Bit 5: 1 is No Preferred State, a momentary control.
+                    let momentary = flags & 0x20 != 0;
                     let direction = match tag {
                         0x8 => Some(Direction::Input),
                         0x9 => Some(Direction::Output),
@@ -110,6 +118,7 @@ impl Layout {
                                     report_id,
                                     bit: base + n,
                                     usage: u,
+                                    momentary,
                                 };
                                 match direction {
                                     Direction::Input => out.inputs.push(field),
@@ -295,15 +304,37 @@ mod tests {
                 BitField {
                     report_id: 0,
                     bit: 0,
-                    usage: usage(0x0B, 0x20)
+                    usage: usage(0x0B, 0x20),
+                    momentary: false,
                 },
                 BitField {
                     report_id: 0,
                     bit: 1,
-                    usage: usage(0x0B, 0x2F)
+                    usage: usage(0x0B, 0x2F),
+                    momentary: false,
                 },
             ]
         );
+    }
+
+    /// The same two buttons, but reported as momentary controls: the main item
+    /// is Input (Data, Variable, No Preferred State).
+    const MOMENTARY: &[u8] = &[
+        0x05, 0x0B, // Usage Page (Telephony)
+        0x09, 0x20, // Usage (Hook Switch)
+        0x09, 0x2F, // Usage (Phone Mute)
+        0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, // Logical 0..1, 1 bit, 2 fields
+        0x81, 0x22, // Input (Data, Variable, Absolute, No Preferred)
+    ];
+
+    #[test]
+    fn the_preferred_state_flag_tells_a_level_from_a_momentary_control() {
+        let level = Layout::parse(HEADSET);
+        assert!(level.inputs.iter().all(|f| !f.momentary));
+        let momentary = Layout::parse(MOMENTARY);
+        assert_eq!(momentary.inputs.len(), 2);
+        assert!(momentary.inputs.iter().all(|f| f.momentary));
+        assert_eq!(momentary.inputs[0].usage, usage(0x0B, 0x20));
     }
 
     #[test]
@@ -332,7 +363,8 @@ mod tests {
             BitField {
                 report_id: 1,
                 bit: 0,
-                usage: usage(0x0B, 0x2F)
+                usage: usage(0x0B, 0x2F),
+                momentary: false,
             }
         );
         assert_eq!(
@@ -340,7 +372,8 @@ mod tests {
             BitField {
                 report_id: 2,
                 bit: 0,
-                usage: usage(0x0B, 0x21)
+                usage: usage(0x0B, 0x21),
+                momentary: false,
             }
         );
     }

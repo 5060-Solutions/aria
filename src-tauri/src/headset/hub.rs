@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use super::descriptor::{bit_at, set_bit, Direction, Layout, Usage};
 use super::telephony::{
-    action_for_change, lamp_values, lamps_for, CallState, HeadsetAction, Lamps,
+    action_for_report, lamp_values, lamps_for, CallState, HeadsetAction, Lamps,
 };
 
 /// A HID device as the bus lists it. `key` is stable for as long as the
@@ -44,8 +44,8 @@ struct Buttons {
 
 impl Buttons {
     /// Decode one input report and return only the buttons whose value
-    /// changed since the previous report.
-    fn changes(&mut self, layout: &Layout, report: &[u8]) -> Vec<(Usage, bool)> {
+    /// changed since the previous report, as `(usage, value, momentary)`.
+    fn changes(&mut self, layout: &Layout, report: &[u8]) -> Vec<(Usage, bool, bool)> {
         let (id, payload) = if layout.uses_report_ids() {
             match report.split_first() {
                 Some((id, rest)) => (*id, rest),
@@ -63,7 +63,7 @@ impl Buttons {
                 .find(|(u, _)| *u == field.usage)
                 .is_some_and(|(_, v)| *v);
             if value != before {
-                out.push((field.usage, value));
+                out.push((field.usage, value, field.momentary));
             }
             match self.last.iter_mut().find(|(u, _)| *u == field.usage) {
                 Some(entry) => entry.1 = value,
@@ -94,6 +94,26 @@ pub fn lamp_reports(layout: &Layout, lamps: Lamps) -> Vec<(u8, Vec<u8>)> {
             }
             (id, payload)
         })
+        .collect()
+}
+
+/// The bytes for `write()`: hidapi takes the report id as the first byte of
+/// the buffer, so a device without report ids gets `0x00` there. Sending the
+/// payload alone would make its first byte (the lamp bits) the report id.
+pub fn frame(id: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len() + 1);
+    out.push(id);
+    out.extend_from_slice(payload);
+    out
+}
+
+/// The framed output reports for `lamps`, ready to write. The worker frames
+/// each report as it sends it; this is the whole set, for the framing tests.
+#[cfg(test)]
+pub fn lamp_frames(layout: &Layout, lamps: Lamps) -> Vec<Vec<u8>> {
+    lamp_reports(layout, lamps)
+        .into_iter()
+        .map(|(id, payload)| frame(id, &payload))
         .collect()
 }
 
@@ -176,8 +196,9 @@ impl Hub {
             loop {
                 match a.port.read_report() {
                     Ok(Some(report)) => {
-                        for (usage, value) in a.buttons.changes(&a.layout, &report) {
-                            if let Some(action) = action_for_change(usage, value, state) {
+                        for (usage, value, momentary) in a.buttons.changes(&a.layout, &report) {
+                            if let Some(action) = action_for_report(usage, value, momentary, state)
+                            {
                                 actions.push(action);
                             }
                         }
@@ -190,14 +211,7 @@ impl Hub {
                 if a.sent.iter().any(|(i, p)| *i == id && *p == payload) {
                     continue;
                 }
-                let prefixed = if a.layout.uses_report_ids() {
-                    let mut v = vec![id];
-                    v.extend_from_slice(&payload);
-                    v
-                } else {
-                    payload.clone()
-                };
-                if a.port.write_report(&prefixed).is_err() {
+                if a.port.write_report(&frame(id, &payload)).is_err() {
                     return false;
                 }
                 match a.sent.iter_mut().find(|(i, _)| *i == id) {
@@ -355,8 +369,48 @@ mod tests {
         hub.tick(&mut bus, IDLE);
         hub.tick(&mut bus, RINGING);
         hub.tick(&mut bus, RINGING);
-        // Ring lamp is bit 1 of the single output byte.
-        assert_eq!(log.borrow().writes, vec![vec![0b00], vec![0b10]]);
+        // Ring lamp is bit 1 of the single output byte. Without report ids the
+        // report starts with the id byte 0x00, which hidapi's write() requires.
+        assert_eq!(
+            log.borrow().writes,
+            vec![vec![0x00, 0b00], vec![0x00, 0b10]]
+        );
+    }
+
+    /// A headset whose input and output reports carry report id 5: the Hook
+    /// Switch is one input bit, Off-Hook and Ring are two output bits.
+    const LAMPS_WITH_ID: &[u8] = &[
+        0x05, 0x0B, // Usage Page (Telephony)
+        0x85, 0x05, // Report ID (5)
+        0x09, 0x20, // Usage (Hook Switch)
+        0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, // Input, 1 bit
+        0x05, 0x08, // Usage Page (LED)
+        0x09, 0x17, 0x09, 0x18, // Usage (Off-Hook), Usage (Ring)
+        0x95, 0x02, 0x91, 0x02, // Output, 2 bits
+    ];
+
+    #[test]
+    fn lamp_reports_start_with_the_devices_own_report_id() {
+        let mut bus = FakeBus::default();
+        let log = bus.plug("id", LAMPS_WITH_ID);
+        let mut hub = Hub::new();
+        hub.tick(&mut bus, IDLE);
+        hub.tick(&mut bus, RINGING);
+        // Ring is bit 1 of the payload, and the report is prefixed with 5.
+        assert_eq!(log.borrow().writes, vec![vec![5, 0b00], vec![5, 0b10]]);
+    }
+
+    #[test]
+    fn lamp_framing_matches_the_report_id_rule() {
+        // Without ids the id byte is 0; with ids it is the report's own id.
+        let plain = Layout::parse(DESC);
+        let ids = Layout::parse(LAMPS_WITH_ID);
+        let ring = Lamps {
+            ring: true,
+            ..Default::default()
+        };
+        assert_eq!(lamp_frames(&plain, ring), vec![vec![0x00, 0b10]]);
+        assert_eq!(lamp_frames(&ids, ring), vec![vec![5, 0b10]]);
     }
 
     #[test]
@@ -431,5 +485,63 @@ mod tests {
         // A report for another id is not this button.
         log.borrow_mut().reads.push(Ok(Some(vec![4, 0b1])));
         assert!(hub.tick(&mut bus, call).actions.is_empty());
+    }
+
+    /// A headset whose hook switch and mute are momentary controls: the Input
+    /// main item has No Preferred State (0x22), so the release reports 0. The
+    /// lamps are the same as `DESC`.
+    const MOMENTARY_DESC: &[u8] = &[
+        0x05, 0x0B, 0x09, 0x20, 0x09, 0x2F, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81,
+        0x22, 0x95, 0x06, 0x81, 0x03, 0x05, 0x08, 0x09, 0x17, 0x09, 0x18, 0x95, 0x02, 0x91, 0x02,
+        0x95, 0x06, 0x91, 0x03,
+    ];
+
+    #[test]
+    fn a_momentary_hook_answers_once_and_its_release_is_not_a_reject() {
+        // Press (bit 0 = 1) then the spring back to 0, in one tick, while
+        // ringing: one Answer, and no Reject from the release.
+        let mut bus = FakeBus::default();
+        let log = bus.plug("toggle", MOMENTARY_DESC);
+        let mut hub = Hub::new();
+        hub.tick(&mut bus, RINGING);
+        log.borrow_mut().reads.push(Ok(Some(vec![0b01])));
+        log.borrow_mut().reads.push(Ok(Some(vec![0b00])));
+        assert_eq!(
+            hub.tick(&mut bus, RINGING).actions,
+            vec![HeadsetAction::Answer]
+        );
+    }
+
+    #[test]
+    fn a_momentary_hook_hangs_up_on_its_press_during_a_call() {
+        let mut bus = FakeBus::default();
+        let log = bus.plug("toggle", MOMENTARY_DESC);
+        let mut hub = Hub::new();
+        let call = CallState {
+            phase: CallPhase::InCall,
+            ..IDLE
+        };
+        hub.tick(&mut bus, call);
+        log.borrow_mut().reads.push(Ok(Some(vec![0b01])));
+        log.borrow_mut().reads.push(Ok(Some(vec![0b00])));
+        assert_eq!(
+            hub.tick(&mut bus, call).actions,
+            vec![HeadsetAction::HangUp]
+        );
+    }
+
+    #[test]
+    fn a_level_hook_rejects_when_it_is_replaced_while_ringing() {
+        // The level device from DESC: lifting answers, replacing rejects.
+        let mut bus = FakeBus::default();
+        let log = bus.plug("level", DESC);
+        let mut hub = Hub::new();
+        hub.tick(&mut bus, RINGING);
+        log.borrow_mut().reads.push(Ok(Some(vec![0b001])));
+        log.borrow_mut().reads.push(Ok(Some(vec![0b000])));
+        assert_eq!(
+            hub.tick(&mut bus, RINGING).actions,
+            vec![HeadsetAction::Answer, HeadsetAction::Reject]
+        );
     }
 }

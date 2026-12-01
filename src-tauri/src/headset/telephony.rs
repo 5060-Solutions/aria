@@ -67,12 +67,29 @@ pub enum HeadsetAction {
     ToggleHold,
 }
 
-/// The action for a button whose value just changed to `value`. For the hook
-/// switch, `true` means lifted (off-hook) and `false` means replaced. For the
-/// other buttons only the press (`true`) acts.
-pub fn action_for_change(button: Usage, value: bool, state: CallState) -> Option<HeadsetAction> {
+/// The action for a button whose value just changed to `value`.
+///
+/// A level hook switch reports the handset's position: `true` is lifted,
+/// `false` is replaced. A momentary (toggle) hook switch reports each press as
+/// `true` and the release as `false`, and a press is the request: it answers a
+/// ringing call, or hangs up a call in progress. The release is only the
+/// spring returning, so it never acts for a momentary control. For the other
+/// buttons only the press (`true`) acts.
+/// The action for a button whose value just changed to `value`, for a field
+/// whose descriptor says whether it is momentary (see `BitField::momentary`).
+/// See above for what each kind means.
+pub fn action_for_report(
+    button: Usage,
+    value: bool,
+    momentary: bool,
+    state: CallState,
+) -> Option<HeadsetAction> {
+    if momentary && !value {
+        return None;
+    }
     match (button, value, state.phase) {
         (HOOK_SWITCH, true, CallPhase::Ringing) => Some(HeadsetAction::Answer),
+        (HOOK_SWITCH, true, CallPhase::InCall) if momentary => Some(HeadsetAction::HangUp),
         (HOOK_SWITCH, false, CallPhase::Ringing) => Some(HeadsetAction::Reject),
         (HOOK_SWITCH, false, CallPhase::InCall) => Some(HeadsetAction::HangUp),
         (DROP, true, CallPhase::Ringing) => Some(HeadsetAction::Reject),
@@ -115,6 +132,11 @@ pub fn lamp_values(lamps: Lamps) -> [(Usage, bool); 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A level switch or button (the descriptor's preferred state).
+    fn action_for_change(button: Usage, value: bool, state: CallState) -> Option<HeadsetAction> {
+        action_for_report(button, value, false, state)
+    }
 
     const IN_CALL: CallState = CallState {
         phase: CallPhase::InCall,
@@ -222,8 +244,45 @@ mod tests {
     }
 
     #[test]
-    fn telephony_buttons_are_recognised_and_others_are_not() {
+    fn telephony_buttons_are_recognized_and_others_are_not() {
         assert!(is_telephony_button(PHONE_MUTE));
         assert!(!is_telephony_button(usage(0x07, 0x01)));
+    }
+
+    #[test]
+    fn a_momentary_hook_switch_answers_on_its_press_and_ignores_the_release() {
+        // The press (1) answers; the spring returning to 0 is not a reply.
+        assert_eq!(
+            action_for_report(HOOK_SWITCH, true, true, RINGING),
+            Some(HeadsetAction::Answer)
+        );
+        assert_eq!(action_for_report(HOOK_SWITCH, false, true, RINGING), None);
+        assert_eq!(action_for_report(HOOK_SWITCH, false, true, IN_CALL), None);
+    }
+
+    #[test]
+    fn a_momentary_hook_switch_hangs_up_on_its_press_in_a_call() {
+        assert_eq!(
+            action_for_report(HOOK_SWITCH, true, true, IN_CALL),
+            Some(HeadsetAction::HangUp)
+        );
+        let idle = CallState::default();
+        assert_eq!(action_for_report(HOOK_SWITCH, true, true, idle), None);
+    }
+
+    #[test]
+    fn a_level_hook_switch_keeps_lifted_and_replaced_meaning_answer_and_hang_up() {
+        // A level switch stays 1 while lifted, so the lift answers, and the
+        // return to 0 is the replace that hangs up or rejects.
+        assert_eq!(
+            action_for_report(HOOK_SWITCH, false, false, IN_CALL),
+            Some(HeadsetAction::HangUp)
+        );
+        assert_eq!(
+            action_for_report(HOOK_SWITCH, false, false, RINGING),
+            Some(HeadsetAction::Reject)
+        );
+        // Lifting while already in a call has nothing to do.
+        assert_eq!(action_for_report(HOOK_SWITCH, true, false, IN_CALL), None);
     }
 }
