@@ -244,19 +244,25 @@ pub async fn handle_incoming_request(
                 // see `sip::attestation`.
                 let event = {
                     let s = state.read().await;
-                    let (tls, registrar) = s
+                    // Every address the account resolves for its registrar and
+                    // SRV targets, so a cluster's other nodes count too.
+                    let (tls, registrar_addrs) = s
                         .get_account(account_id)
                         .map(|a| {
+                            let mut addrs: Vec<std::net::SocketAddr> =
+                                a.failover.targets().iter().map(|t| t.addr).collect();
+                            addrs.extend(a.server_addr);
                             (
                                 matches!(
                                     a.transport,
                                     Some(crate::sip::transport::SipTransport::Tls(_))
                                 ),
-                                a.server_addr,
+                                addrs,
                             )
                         })
-                        .unwrap_or((false, None));
-                    let trusted = crate::sip::attestation::trusted_source(tls, remote, registrar);
+                        .unwrap_or((false, Vec::new()));
+                    let trusted =
+                        crate::sip::attestation::trusted_source(tls, remote, &registrar_addrs);
                     let identity = extract_header(text, "Identity");
                     let indicator = extract_header(text, "P-Attestation-Indicator");
                     let asserted = extract_header(text, "P-Asserted-Identity");
@@ -267,7 +273,10 @@ pub async fn handle_incoming_request(
                         asserted_identity: asserted.as_deref(),
                         from: from_value.as_deref(),
                     };
-                    event.with_caller_trust(crate::sip::attestation::assess(&evidence, trusted))
+                    match crate::sip::attestation::assessed(&evidence, trusted) {
+                        Some(trust) => event.with_caller_trust(trust),
+                        None => event,
+                    }
                 };
                 let move_header = extract_header(text, crate::sip::call_move::HEADER);
                 if move_header.is_none() {

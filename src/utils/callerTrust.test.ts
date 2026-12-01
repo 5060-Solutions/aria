@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { callerTrustColor, callerTrustLabelKey, parseCallerTrust } from "./callerTrust";
+import {
+  callerTrustColor,
+  callerTrustLabelKey,
+  parseCallerTrust,
+  shownCallerTrust,
+} from "./callerTrust";
+
+describe("shownCallerTrust", () => {
+  it("shows a trust level only when the account has caller verification on", () => {
+    expect(shownCallerTrust("verified", true)).toBe("verified");
+    expect(shownCallerTrust("unverified", true)).toBe("unverified");
+  });
+
+  it("shows nothing when the account has caller verification off, whatever the PBX sent", () => {
+    expect(shownCallerTrust("verified", false)).toBeUndefined();
+    expect(shownCallerTrust("unverified", false)).toBeUndefined();
+  });
+
+  it("shows nothing when the call carried no trust", () => {
+    expect(shownCallerTrust(undefined, true)).toBeUndefined();
+  });
+});
 
 describe("parseCallerTrust", () => {
   it("keeps the three levels the backend sends", () => {
@@ -21,7 +42,7 @@ describe("callerTrust presentation", () => {
     expect(callerTrustLabelKey("unverified")).toBe("call.callerUnverified");
   });
 
-  it("colours verified green, partial amber and unverified neutral", () => {
+  it("colors verified green, partial amber and unverified neutral", () => {
     expect(callerTrustColor("verified")).toBe("success");
     expect(callerTrustColor("partial")).toBe("warning");
     expect(callerTrustColor("unverified")).toBe("default");

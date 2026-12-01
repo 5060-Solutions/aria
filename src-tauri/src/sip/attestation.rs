@@ -50,14 +50,16 @@ pub struct Evidence<'a> {
 }
 
 /// Whether an INVITE's evidence may be believed: the signalling is TLS, and
-/// it came from the account's registrar. Any other hop can be spoofed by
-/// whoever sits on it, so its headers are not evidence.
+/// it came from one of the addresses the account currently resolves for its
+/// registrar and SRV targets (`registrar_addrs`). Behind an SRV cluster that
+/// is every node the account can reach, not one server address. Any other hop
+/// can be spoofed by whoever sits on it, so its headers are not evidence.
 pub fn trusted_source(
     tls: bool,
     remote: std::net::SocketAddr,
-    registrar: Option<std::net::SocketAddr>,
+    registrar_addrs: &[std::net::SocketAddr],
 ) -> bool {
-    tls && registrar.is_some_and(|r| r.ip() == remote.ip())
+    tls && registrar_addrs.iter().any(|r| r.ip() == remote.ip())
 }
 
 /// The attestation letter from a SHAKEN `Identity` header: the `attest` claim
@@ -94,6 +96,22 @@ pub fn verstat(value: &str) -> Option<&str> {
         .unwrap_or(rest.len());
     let token = &rest[..end];
     (!token.is_empty()).then_some(token)
+}
+
+/// Whether an INVITE carries any evidence at all: a SHAKEN `Identity`, a
+/// `P-Attestation-Indicator`, or a `verstat` on either identity header.
+pub fn has_evidence(evidence: &Evidence<'_>) -> bool {
+    evidence.identity.is_some()
+        || evidence.p_attestation_indicator.is_some()
+        || evidence.asserted_identity.and_then(verstat).is_some()
+        || evidence.from.and_then(verstat).is_some()
+}
+
+/// The trust to show for an INVITE, or `None` when there is nothing to show:
+/// no evidence at all, or evidence from a source that is not trusted. A call
+/// with no attestation is not "unverified"; it simply has no badge.
+pub fn assessed(evidence: &Evidence<'_>, trusted: bool) -> Option<CallerTrust> {
+    (trusted && has_evidence(evidence)).then(|| assess(evidence, true))
 }
 
 /// Assess an INVITE's evidence. `trusted` is [`trusted_source`]: when false,
@@ -250,11 +268,20 @@ mod tests {
 
     #[test]
     fn only_tls_from_the_registrar_is_trusted() {
-        let registrar = Some(addr("203.0.113.10"));
-        assert!(trusted_source(true, addr("203.0.113.10"), registrar));
-        assert!(!trusted_source(false, addr("203.0.113.10"), registrar));
-        assert!(!trusted_source(true, addr("198.51.100.7"), registrar));
-        assert!(!trusted_source(true, addr("203.0.113.10"), None));
+        let registrar = [addr("203.0.113.10")];
+        assert!(trusted_source(true, addr("203.0.113.10"), &registrar));
+        assert!(!trusted_source(false, addr("203.0.113.10"), &registrar));
+        assert!(!trusted_source(true, addr("198.51.100.7"), &registrar));
+        assert!(!trusted_source(true, addr("203.0.113.10"), &[]));
+    }
+
+    #[test]
+    fn any_node_the_account_resolved_is_trusted_behind_an_srv_cluster() {
+        // A cluster's SRV targets are each a node that can send the INVITE,
+        // not only the one the account happened to pick as its server address.
+        let resolved = [addr("203.0.113.10"), addr("203.0.113.11")];
+        assert!(trusted_source(true, addr("203.0.113.11"), &resolved));
+        assert!(!trusted_source(true, addr("198.51.100.7"), &resolved));
     }
 
     #[test]
@@ -262,5 +289,42 @@ mod tests {
         assert_eq!(Trust::Verified.as_str(), "verified");
         assert_eq!(Trust::Partial.as_str(), "partial");
         assert_eq!(Trust::Unverified.as_str(), "unverified");
+    }
+
+    #[test]
+    fn an_invite_with_no_evidence_gets_no_assessment() {
+        // Internal calls and UDP accounts carry no attestation at all. They
+        // must show nothing, not an "unverified" badge.
+        assert_eq!(assessed(&Evidence::default(), true), None);
+        assert_eq!(assessed(&Evidence::default(), false), None);
+    }
+
+    #[test]
+    fn evidence_from_an_untrusted_source_gets_no_assessment() {
+        let id = passport("A");
+        let ev = Evidence {
+            identity: Some(&id),
+            ..Default::default()
+        };
+        assert_eq!(assessed(&ev, false), None);
+    }
+
+    #[test]
+    fn evidence_from_the_registrar_is_assessed() {
+        let id = passport("A");
+        let ev = Evidence {
+            identity: Some(&id),
+            ..Default::default()
+        };
+        assert_eq!(assessed(&ev, true).map(|t| t.trust), Some(Trust::Verified));
+    }
+
+    #[test]
+    fn a_verstat_alone_counts_as_evidence() {
+        let ev = Evidence {
+            from: Some("<sip:+1@x>;verstat=TN-Validation-Failed"),
+            ..Default::default()
+        };
+        assert_eq!(assessed(&ev, true).map(|t| t.trust), Some(Trust::Unverified));
     }
 }

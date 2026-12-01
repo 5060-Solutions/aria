@@ -12,7 +12,7 @@ import type {
 import { useRingtone } from "./useRingtone";
 import { useRingback } from "./useRingback";
 import { shouldPlayRingback } from "../utils/ringback";
-import { parseCallerTrust } from "../utils/callerTrust";
+import { shownCallerTrust } from "../utils/callerTrust";
 import { log } from "../utils/log";
 import type { ConnectionReport } from "../types/connection";
 import { isAuthFailure } from "../utils/authFailure";
@@ -519,7 +519,10 @@ export function useSipEvents() {
           recording: false,
           sipCallId: p.sipCallId,
           hasEarlyMedia: false,
-          callerTrust: parseCallerTrust(p.callerTrust),
+          callerTrust: shownCallerTrust(
+            p.callerTrust,
+            store.accounts.find((a) => a.id === p.accountId)?.showCallerVerification === true,
+          ),
           attestation: p.attestation,
           moveId: move.moveId,
           moveAuto: move.auto,

@@ -207,6 +207,8 @@
     "delete": "Supprimer",
     "autoRecord": "Enregistrement automatique",
     "autoRecordNote": "Enregistrer automatiquement tous les appels de ce compte",
+    "callerVerification": "Afficher la vérification de l'appelant",
+    "callerVerificationNote": "Affiche un badge pour la vérification STIR/SHAKEN de l'appelant. Nécessite un PBX qui vérifie STIR/SHAKEN ; sans lui, les en-têtes de l'appelant ne sont pas contrôlés, laissez donc cette option désactivée.",
     "srtpTlsHint": "Cette ligne utilise TLS. Activez SDES pour chiffrer aussi l'audio des appels.",
     "codecPriority": "Priorité des codecs",
     "codecPriorityNote": "Utilisez les flèches pour réorganiser ou activer/désactiver les codecs",

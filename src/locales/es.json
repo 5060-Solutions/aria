@@ -207,6 +207,8 @@
     "delete": "Eliminar",
     "autoRecord": "Grabar automáticamente",
     "autoRecordNote": "Graba automáticamente todas las llamadas de esta cuenta",
+    "callerVerification": "Mostrar verificación del llamante",
+    "callerVerificationNote": "Muestra una insignia con la verificación STIR/SHAKEN del llamante. Requiere una PBX que verifique STIR/SHAKEN; sin ella, las cabeceras del llamante no se comprueban, así que déjalo desactivado.",
     "srtpTlsHint": "Esta línea usa TLS. Activa SDES para cifrar también el audio de las llamadas.",
     "codecPriority": "Prioridad de códecs",
     "codecPriorityNote": "Usa las flechas para reordenar o el interruptor para habilitar/deshabilitar",

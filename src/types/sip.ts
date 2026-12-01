@@ -109,6 +109,11 @@ export interface SipAccount {
   autoRecord?: boolean;
   /** SRTP mode - disabled, optional (offer but accept plain), or required */
   srtpMode?: SrtpMode;
+  /**
+   * Show the caller's STIR/SHAKEN trust badge. Off by default: it is only
+   * meaningful behind a PBX that verifies the evidence itself.
+   */
+  showCallerVerification?: boolean;
   /** Codec configuration - if not set, uses DEFAULT_CODECS */
   codecs?: CodecConfig[];
   /** What to dial to reach voicemail (e.g. *97). From provisioning or Settings. */

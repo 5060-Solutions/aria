@@ -122,6 +122,7 @@ interface AccountFormData {
   pbxApiUrl: string;
   autoRecord: boolean;
   srtpMode: SrtpMode;
+  showCallerVerification: boolean;
   codecs: CodecConfig[];
   autoCountryCode: boolean;
   stripPrefix: string;
@@ -152,6 +153,7 @@ const emptyForm: AccountFormData = {
   pbxApiUrl: "",
   autoRecord: false,
   srtpMode: "disabled",
+  showCallerVerification: false,
   codecs: [...DEFAULT_CODECS],
   autoCountryCode: false,
   stripPrefix: "",
@@ -305,6 +307,7 @@ export function Settings() {
           pbxApiUrl: editingAccount.pbxApiUrl || "",
           autoRecord: editingAccount.autoRecord ?? false,
           srtpMode: normalizeSrtpMode(editingAccount.srtpMode),
+          showCallerVerification: editingAccount.showCallerVerification ?? false,
           codecs: normalizeCodecs(editingAccount.codecs),
           autoCountryCode: editingAccount.autoCountryCode ?? false,
           stripPrefix: editingAccount.stripPrefix || "",
@@ -413,6 +416,7 @@ export function Settings() {
       enabled: editingAccount?.enabled ?? true,
       autoRecord: form.autoRecord,
       srtpMode: form.srtpMode,
+      showCallerVerification: form.showCallerVerification,
       codecs: form.codecs,
       autoCountryCode: form.autoCountryCode,
       stripPrefix: form.stripPrefix.trim() || undefined,
@@ -1690,6 +1694,20 @@ export function Settings() {
                 </Box>
                 <Typography variant="caption" sx={{ color: "text.disabled", mt: -0.5 }}>
                   {t("settings.autoRecordNote")}
+                </Typography>
+
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: 1 }}>
+                  <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                    {t("settings.callerVerification")}
+                  </Typography>
+                  <Switch
+                    checked={form.showCallerVerification}
+                    onChange={(e) => setForm(f => ({ ...f, showCallerVerification: e.target.checked }))}
+                    size="small"
+                  />
+                </Box>
+                <Typography variant="caption" sx={{ color: "text.disabled", mt: -0.5 }}>
+                  {t("settings.callerVerificationNote")}
                 </Typography>
 
                 {/* Dialing Rules */}

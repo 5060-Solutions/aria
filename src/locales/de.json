@@ -207,6 +207,8 @@
     "delete": "Löschen",
     "autoRecord": "Automatisch aufnehmen",
     "autoRecordNote": "Alle Anrufe dieses Kontos automatisch aufnehmen",
+    "callerVerification": "Anruferverifizierung anzeigen",
+    "callerVerificationNote": "Zeigt ein Abzeichen für die STIR/SHAKEN-Verifizierung des Anrufers. Erfordert eine PBX, die STIR/SHAKEN verifiziert; ohne sie werden die Angaben des Anrufers nicht geprüft, daher ausgeschaltet lassen.",
     "srtpTlsHint": "Diese Leitung nutzt TLS. Schalten Sie SDES ein, um auch den Anruf-Ton zu verschlüsseln.",
     "codecPriority": "Codec-Priorität",
     "codecPriorityNote": "Pfeile verwenden um Reihenfolge zu ändern oder aktivieren/deaktivieren",
