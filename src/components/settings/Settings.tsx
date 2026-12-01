@@ -49,6 +49,7 @@ import ContactsIcon from "@mui/icons-material/Contacts";
 import RecordVoiceOverIcon from "@mui/icons-material/RecordVoiceOver";
 import { Transcription } from "./Transcription";
 import { CallHandoff } from "./CallHandoff";
+import { Ergonomics } from "./Ergonomics";
 import { Assistants } from "./Assistants";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
 import SyncIcon from "@mui/icons-material/Sync";
@@ -1350,6 +1351,9 @@ export function Settings() {
 
           {/* Moving calls between devices */}
           <CallHandoff />
+
+          {/* Headset buttons and OS Focus; off by default */}
+          <Ergonomics />
 
           {/* On-device transcription */}
           <ListItemButton

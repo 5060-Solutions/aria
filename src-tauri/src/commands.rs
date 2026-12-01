@@ -2305,7 +2305,7 @@ pub async fn pbx_me_request(
     state: State<'_, std::sync::Arc<VoicemailState>>,
 ) -> Result<serde_json::Value, MessagingError> {
     // Refuse before touching the keychain.
-    crate::pbx_me::check(&method, &path)?;
+    crate::pbx_me::check(&method, &path, body.as_ref())?;
     let mailbox = bindings.resolve(&mailbox.account_id)?;
     let password = messaging_password(&mailbox.account_id).await?;
     crate::pbx_me::request(&state, &mailbox, &password, &method, &path, body).await
@@ -2378,6 +2378,38 @@ pub async fn network_fingerprint(
     .await
     .ok()
     .flatten())
+}
+
+/// The signed-in user's extension id on the PBX, for the routes that name
+/// it (the features of the extension, for Do Not Disturb).
+#[tauri::command]
+pub async fn pbx_me_extension_id(
+    mailbox: Mailbox,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+) -> Result<String, MessagingError> {
+    let mailbox = bindings.resolve(&mailbox.account_id)?;
+    let password = messaging_password(&mailbox.account_id).await?;
+    crate::pbx_me::extension_id(&state, &mailbox, &password).await
+}
+
+/// Whether this build and machine can hear Bluetooth proximity tokens.
+#[tauri::command]
+pub fn ble_available(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> bool {
+    ble.available()
+}
+
+/// Start or stop hearing nearby devices' tokens (only while the person has
+/// opted in to Bluetooth proximity).
+#[tauri::command]
+pub fn ble_set_scanning(on: bool, ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Result<(), String> {
+    ble.set_scanning(on).map_err(|e| e.to_string())
+}
+
+/// The tokens heard lately, for the next proximity report.
+#[tauri::command]
+pub fn ble_sightings(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Vec<String> {
+    ble.sightings()
 }
 
 // ── Which PBX API an account's password may go to ───────────────────────────

@@ -79,6 +79,8 @@ interface CallMoveState {
   suggestion: HandoffSuggestion | null;
   handoff: HandoffSettings;
   handoffLoaded: boolean;
+  /** Whether this computer can hear Bluetooth proximity tokens (a property of the build, not the account). */
+  bleAvailable: boolean;
 
   /** Make the store the given account's: anything from another account is dropped. */
   forAccount: (accountId: string | null) => void;
@@ -110,6 +112,8 @@ interface CallMoveState {
   clearMovedTo: () => void;
   loadHandoff: (mailbox: Mailbox) => Promise<void>;
   saveHandoff: (mailbox: Mailbox, next: HandoffSettings) => Promise<void>;
+  /** Ask the desktop whether it can hear Bluetooth proximity tokens. */
+  loadBle: () => Promise<void>;
 }
 
 const EMPTY = {
@@ -127,6 +131,7 @@ const EMPTY = {
 
 export const useCallMoveStore = create<CallMoveState>((set, get) => ({
   accountId: null,
+  bleAvailable: false,
   ...EMPTY,
 
   forAccount: (accountId) => {
@@ -369,6 +374,14 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
       set({ handoff: parseHandoff(await meRequest<unknown>(mailbox, "GET", "/me/call-handoff")), handoffLoaded: true });
     } catch (e) {
       log.warn("[callMove] handoff settings not loaded:", e);
+    }
+  },
+
+  loadBle: async () => {
+    try {
+      set({ bleAvailable: (await invoke<boolean>("ble_available")) === true });
+    } catch (e) {
+      log.warn("[callMove] Bluetooth availability not read:", e);
     }
   },
 
