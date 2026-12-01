@@ -4,6 +4,8 @@ mod ble;
 mod commands;
 mod desktop_context;
 mod diagnostics_window;
+mod focus;
+mod headset;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -157,6 +159,7 @@ pub fn run() {
         .manage(audio_test_manager)
         .manage(std::sync::Arc::new(voicemail::VoicemailState::new()))
         .manage(messaging::MessagingLive::default())
+        .manage(headset::HeadsetControl::default())
         .manage(std::sync::Arc::new(ble::BleState::new(Box::new(ble::NoScanner))))
         .manage(std::sync::Arc::new(pbx_binding::PbxBindings::load(
             app_data_root().map(|d| d.join("pbx_bindings.json")),
@@ -347,6 +350,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            focus::os_focus_state,
+            commands::pbx_me_extension_id,
+            headset::headset_set_enabled,
+            headset::headset_set_call_state,
             commands::provision_from_qr,
             commands::take_launch_links,
             provision::provision_link_preview,

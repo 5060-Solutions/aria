@@ -20,6 +20,8 @@ import { AppToast } from "./components/layout/AppToast";
 import { useAppMenu } from "./hooks/useAppMenu";
 import { useMessaging } from "./hooks/useMessaging";
 import { useCallMove } from "./hooks/useCallMove";
+import { useFocusDnd } from "./hooks/useFocusDnd";
+import { useHeadsetControl } from "./hooks/useHeadsetControl";
 import { usePbxCountry } from "./hooks/usePbxCountry";
 import { provisionFlow } from "./components/provision/provisionApi";
 import "./i18n";
@@ -52,6 +54,8 @@ function MainApp() {
   useAppMenu();
   useMessaging();
   useCallMove();
+  useHeadsetControl();
+  useFocusDnd();
   usePbxCountry();
 
   // The engine's audio processing setting lives in memory and resets with the

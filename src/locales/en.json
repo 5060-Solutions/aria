@@ -638,5 +638,13 @@
     "bleUnavailable": "Not available in the desktop app yet.",
     "bleHint": "Lets this computer notice your other devices nearby over Bluetooth. Off by default.",
     "devicesUnavailable": "Your other devices could not be read from the PBX. Check the connection and try again."
+  },
+  "ergonomics": {
+    "settingsTitle": "Headset and OS focus",
+    "settingsIntro": "Headset buttons, and Focus as Do Not Disturb",
+    "headsetControl": "Headset call buttons",
+    "headsetControlHint": "Answer, hang up, mute and hold from a USB telephony headset (Jabra, Poly, Yealink). Off by default.",
+    "focusDnd": "Match OS Focus",
+    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Not available on macOS or Windows yet."
   }
 }

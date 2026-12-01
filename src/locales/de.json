@@ -638,5 +638,13 @@
     "bleUnavailable": "In der Desktop-App noch nicht verfügbar.",
     "bleHint": "Lässt diesen Computer deine anderen Geräte in der Nähe über Bluetooth erkennen. Standardmäßig aus.",
     "devicesUnavailable": "Deine anderen Geräte konnten nicht von der PBX gelesen werden. Prüfe die Verbindung und versuche es erneut."
+  },
+  "ergonomics": {
+    "settingsTitle": "Headset und System-Fokus",
+    "settingsIntro": "Headset-Tasten und Fokus als Nicht stören",
+    "headsetControl": "Anruftasten am Headset",
+    "headsetControlHint": "Annehmen, auflegen, stummschalten und halten mit einem USB-Telefonie-Headset (Jabra, Poly, Yealink). Standardmäßig aus.",
+    "focusDnd": "System-Fokus übernehmen",
+    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Unter macOS und Windows noch nicht verfügbar."
   }
 }
