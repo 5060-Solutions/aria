@@ -2,6 +2,10 @@ mod ai;
 mod audio_test;
 mod commands;
 mod desktop_context;
+// Not wired to a call yet: the media path has no PCM tap (see the PR). The
+// module is built and tested so the tap is the only missing piece.
+#[allow(dead_code)]
+mod captions;
 mod diagnostics_window;
 mod focus;
 mod mcp;
