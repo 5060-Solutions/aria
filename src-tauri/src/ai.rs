@@ -60,6 +60,60 @@ pub struct AiInsightDto {
     /// The call was carried at 8 kHz, so accuracy is materially worse and the
     /// UI has to say so.
     pub narrowband: bool,
+    /// Who the model said owes each follow-up, and what it is. Empty when the
+    /// summary had none or there was no summary.
+    pub action_items: Vec<AiActionItemDto>,
+    /// The summary is the plain-text fallback, because the model's output did
+    /// not parse as structured. The UI says so rather than presenting it as
+    /// checked.
+    pub degraded: bool,
+}
+
+/// One follow-up the summary model extracted from the call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiActionItemDto {
+    /// "local", "remote" or "unassigned".
+    pub owner: String,
+    pub text: String,
+}
+
+/// The prefix of the insight row a voicemail transcription is stored under.
+///
+/// Voicemail transcripts share the encrypted insight store rather than get a
+/// second one. The prefix keeps them out of the call-recording list, and it
+/// cannot collide with a SIP Call-ID in practice, which never starts with it.
+pub const VOICEMAIL_PREFIX: &str = "voicemail:";
+
+pub fn voicemail_call_id(message_id: &str) -> String {
+    format!("{VOICEMAIL_PREFIX}{message_id}")
+}
+
+// Only the insight list filters with it, and that exists when the store does.
+#[cfg(any(feature = "ai", test))]
+pub fn is_voicemail_call_id(call_id: &str) -> bool {
+    call_id.starts_with(VOICEMAIL_PREFIX)
+}
+
+/// A PBX message id as a file name: letters, digits, `-` and `_` only, so an
+/// id cannot walk out of the directory it is joined to.
+pub fn safe_file_stem(id: &str) -> String {
+    let stem: String = id
+        .chars()
+        .take(64)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if stem.is_empty() {
+        "voicemail".to_string()
+    } else {
+        stem
+    }
 }
 
 /// A stored insight in list form, without the transcript text.
@@ -81,9 +135,11 @@ pub use disabled::*;
 #[cfg(feature = "ai")]
 mod enabled {
     use super::{
+        is_voicemail_call_id, safe_file_stem, voicemail_call_id, AiActionItemDto,
         AiDownloadProgressDto, AiInsightDto, AiInsightSummaryDto, AiModelDto, AiSegmentDto,
     };
     use aria_ai_core::engine::{AiConfig, AiEngine};
+    use aria_ai_core::types::ActionOwner;
     use aria_ai_core::insights::InsightStore;
     use aria_ai_core::models::catalog::ModelKind;
     use aria_ai_core::models::DeviceCapability;
@@ -493,15 +549,50 @@ mod enabled {
         )
     }
 
+    /// Transcribe a voicemail's WAV bytes on this device and store the result
+    /// under its voicemail call id, so it is only ever done once.
+    ///
+    /// The recording reader takes a path, so the bytes go through a file, and
+    /// the file is removed whether or not transcription works. The file holds
+    /// the caller's audio, so it gets owner-only permissions while it exists.
+    pub fn transcribe_voicemail(message_id: &str, wav: &[u8]) -> Result<AiInsightDto, String> {
+        let root = storage_root()?;
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let path = root.join(format!("voicemail-{}.wav", safe_file_stem(message_id)));
+        write_private(&path, wav)?;
+        let result = transcribe_recording(&voicemail_call_id(message_id), &path, "");
+        if let Err(e) = std::fs::remove_file(&path) {
+            log::warn!("could not remove voicemail audio after transcribing: {e}");
+        }
+        result
+    }
+
+    fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path).map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())
+    }
+
     pub fn insights(limit: u32, offset: u32) -> Result<Vec<AiInsightSummaryDto>, String> {
         with(|d| {
             let Some(store) = d.store.as_ref() else {
                 return Ok(Vec::new());
             };
+            // Voicemail transcripts share this store but are not calls. They
+            // are filtered after the page is read, so a page can come back
+            // short when it holds some; the store has no prefix query to use.
             Ok(store
                 .list(limit, offset)
                 .map_err(|e| e.to_string())?
                 .into_iter()
+                .filter(|r| !is_voicemail_call_id(&r.call_id))
                 .map(|r| AiInsightSummaryDto {
                     call_id: r.call_id,
                     created_at: r.created_at,
@@ -572,10 +663,31 @@ mod enabled {
                 )
             },
         );
-        let (summary_headline, summary_points) = i.summary.as_ref().map_or_else(
-            || (None, Vec::new()),
-            |s| (Some(s.headline.clone()), s.key_points.clone()),
-        );
+        let (summary_headline, summary_points, action_items, degraded) =
+            i.summary.as_ref().map_or_else(
+                || (None, Vec::new(), Vec::new(), false),
+                |s| {
+                    let items = s
+                        .action_items
+                        .iter()
+                        .map(|a| AiActionItemDto {
+                            owner: match a.owner {
+                                ActionOwner::Local => "local",
+                                ActionOwner::Remote => "remote",
+                                ActionOwner::Unassigned => "unassigned",
+                            }
+                            .to_string(),
+                            text: a.text.clone(),
+                        })
+                        .collect();
+                    (
+                        Some(s.headline.clone()),
+                        s.key_points.clone(),
+                        items,
+                        s.degraded,
+                    )
+                },
+            );
 
         AiInsightDto {
             call_id: i.call_id.clone(),
@@ -595,6 +707,8 @@ mod enabled {
             }
             .to_string(),
             narrowband,
+            action_items,
+            degraded,
         }
     }
 }
@@ -650,6 +764,10 @@ mod disabled {
         Err(OFF.to_string())
     }
 
+    pub fn transcribe_voicemail(_message_id: &str, _wav: &[u8]) -> Result<AiInsightDto, String> {
+        Err(OFF.to_string())
+    }
+
     pub fn insights(_limit: u32, _offset: u32) -> Result<Vec<AiInsightSummaryDto>, String> {
         Ok(Vec::new())
     }
@@ -687,7 +805,26 @@ pub fn date_label(unix_secs: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::date_label;
+    use super::{date_label, is_voicemail_call_id, safe_file_stem, voicemail_call_id};
+
+    #[test]
+    fn a_voicemail_call_id_is_recognised_and_a_call_id_is_not() {
+        let id = voicemail_call_id("m42");
+        assert_eq!(id, "voicemail:m42");
+        assert!(is_voicemail_call_id(&id));
+        assert!(!is_voicemail_call_id("a1b2c3@192.0.2.10"));
+        assert!(!is_voicemail_call_id("call-voicemail:m1"));
+    }
+
+    /// A PBX id is joined into a path, so separators and dots must not survive.
+    #[test]
+    fn a_message_id_cannot_walk_out_of_the_storage_directory() {
+        assert_eq!(safe_file_stem("m42"), "m42");
+        assert_eq!(safe_file_stem("../../etc/passwd"), "______etc_passwd");
+        assert!(!safe_file_stem("a/b\\c").contains(['/', '\\', '.']));
+        assert_eq!(safe_file_stem(""), "voicemail");
+        assert_eq!(safe_file_stem(&"x".repeat(200)).len(), 64);
+    }
 
     /// The date the summary prompt is given, from UNIX time, around the
     /// awkward edges: epoch, leap day, year end.

@@ -2013,6 +2013,70 @@ pub async fn voicemail_audio(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Transcribe a voicemail with the speech model on this device.
+///
+/// A transcript already stored is returned without fetching the audio again.
+/// The audio is read from the PBX as it already is for playback, and the
+/// transcription runs locally; nothing new is sent anywhere.
+#[tauri::command]
+pub async fn voicemail_transcribe_local(
+    mailbox: Mailbox,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    message_id: String,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+) -> Result<crate::ai::AiInsightDto, String> {
+    if !crate::ai::ai_available() {
+        return Err("this build was made without transcription support".to_string());
+    }
+    let key = crate::ai::voicemail_call_id(&message_id);
+    if let Some(stored) = crate::ai::insight(&key)? {
+        if !stored.segments.is_empty() {
+            return Ok(stored);
+        }
+    }
+    let mailbox = bindings.resolve(&mailbox.account_id).map_err(|e| e.to_string())?;
+    let password = voicemail_password(&mailbox.account_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let wav = state
+        .audio(&mailbox, &password, &message_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    // Inference takes seconds to minutes, so it runs off the async runtime.
+    match tokio::task::spawn_blocking(move || crate::ai::transcribe_voicemail(&message_id, &wav))
+        .await
+    {
+        Ok(result) => result,
+        Err(e) => Err(format!("transcription task failed: {e}")),
+    }
+}
+
+/// The largest calendar file the app will write: a reminder is a few hundred
+/// bytes, so anything near this is a bug or a misuse of the command.
+const MAX_CALENDAR_FILE_BYTES: usize = 64 * 1024;
+
+/// Write an iCalendar file to a temp folder and hand it to the OS, which opens
+/// it in the user's calendar app. Going through the OS needs no calendar
+/// permission, and the user confirms the event in their own app.
+#[tauri::command]
+pub fn open_calendar_file(
+    app: tauri::AppHandle,
+    file_name: String,
+    contents: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    if contents.len() > MAX_CALENDAR_FILE_BYTES {
+        return Err("calendar file is too large".to_string());
+    }
+    let dir = std::env::temp_dir().join("aria-reminders");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{}.ics", crate::ai::safe_file_stem(&file_name)));
+    std::fs::write(&path, contents).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 // ── Business texting (Aria PBX) ─────────────────────────────────────────────
 
 use crate::messaging::{self, MessagingError, MessagingLive, Outgoing};

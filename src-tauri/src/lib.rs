@@ -427,6 +427,8 @@ pub fn run() {
             commands::voicemail_mark_read,
             commands::voicemail_delete,
             commands::voicemail_audio,
+            commands::voicemail_transcribe_local,
+            commands::open_calendar_file,
             commands::messaging_inboxes,
             commands::messaging_conversations,
             commands::messaging_thread,
