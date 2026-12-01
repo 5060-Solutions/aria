@@ -1054,6 +1054,17 @@ impl AriaMcp {
         self.run_action(&call, "answer", result).await
     }
 
+    /// An assistant never ends, holds or transfers an emergency call: refused
+    /// outright, without asking, so a prompt cannot be clicked through.
+    fn refuse_emergency(call: &CallInfo, verb: &str) -> Result<(), ErrorData> {
+        if crate::sip::emergency::is_emergency(&call.remote) {
+            return Err(tool_error(format!(
+                "Aria does not let an assistant {verb} an emergency call"
+            )));
+        }
+        Ok(())
+    }
+
     /// Hang up a call. Defaults to the only call in progress.
     #[tool(name = "hangup_call")]
     async fn hangup_call(
@@ -1068,6 +1079,7 @@ impl AriaMcp {
             |c| c.state != "ended",
             "hang up",
         )?;
+        Self::refuse_emergency(&call, "hang up")?;
         let result = self.ctx.calls.hangup(&call.call_id).await;
         self.run_action(&call, "hangup", result).await
     }
@@ -1129,6 +1141,7 @@ impl AriaMcp {
         self.require_call_control().await?;
         let calls = self.ctx.calls.active_calls().await;
         let call = pick_call(&calls, Some(&params.call_id), |_| true, "hold")?;
+        Self::refuse_emergency(&call, "hold")?;
         let result = self.ctx.calls.hold(&call.call_id, params.held).await;
         let action = if params.held { "hold" } else { "resume" };
         self.run_action(&call, action, result).await
@@ -1145,6 +1158,7 @@ impl AriaMcp {
         let target = crate::commands::checked_target(&params.target).map_err(tool_error)?;
         let calls = self.ctx.calls.active_calls().await;
         let call = pick_call(&calls, Some(&params.call_id), |_| true, "transfer")?;
+        Self::refuse_emergency(&call, "transfer")?;
         let target_uri = if target.contains('@') {
             if target.starts_with("sip:") || target.starts_with("sips:") {
                 target.to_string()

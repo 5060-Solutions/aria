@@ -514,6 +514,41 @@ mod tests {
         );
     }
 
+    /// MMS pictures are shown from `blob:` URLs (`AttachmentView`), which only
+    /// the bundled CSP governs: `tauri dev` does not apply it, so a missing
+    /// `blob:` showed up only in release builds.
+    #[test]
+    fn the_csp_lets_mms_pictures_load_from_blob_urls() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = config["app"]["security"]["csp"].as_str().expect("a CSP string");
+        let img_src = csp
+            .split(';')
+            .map(str::trim)
+            .find(|d| d.starts_with("img-src "))
+            .expect("an img-src directive");
+        assert!(img_src.split_whitespace().any(|s| s == "blob:"), "{img_src}");
+    }
+
+    /// The hardened runtime is only as strong as its exceptions. Nothing in
+    /// the app loads a library at run time (whisper.cpp and llama.cpp are
+    /// linked in, there are no frameworks or sidecars) or needs JIT memory
+    /// (WebKit's runs in its own process), so neither exception is granted:
+    /// with them, any dylib could be injected into a process that holds the
+    /// microphone, Contacts and the keychain.
+    #[test]
+    fn the_hardened_runtime_grants_no_code_loading_exceptions() {
+        let entitlements = include_str!("../entitlements.plist");
+        for key in [
+            "com.apple.security.cs.disable-library-validation",
+            "com.apple.security.cs.allow-unsigned-executable-memory",
+            "com.apple.security.cs.allow-dyld-environment-variables",
+            "com.apple.security.get-task-allow",
+        ] {
+            assert!(!entitlements.contains(key), "{key} is granted");
+        }
+    }
+
     #[test]
     fn app_data_root_ends_with_bundle_identifier() {
         let root = app_data_root().expect("test platforms have a data dir");

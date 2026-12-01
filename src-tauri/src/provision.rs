@@ -210,7 +210,7 @@ pub(crate) fn clean_text(s: &str, max_chars: usize) -> String {
 }
 
 /// A DNS name or IPv4 address (no port).
-fn is_host(s: &str) -> bool {
+pub(crate) fn is_host(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 253
         && s.chars()
@@ -219,7 +219,7 @@ fn is_host(s: &str) -> bool {
 }
 
 /// The user part of a SIP URI, without anything that would need escaping.
-fn is_sip_user(s: &str) -> bool {
+pub(crate) fn is_sip_user(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
         && s.chars()

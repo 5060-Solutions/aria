@@ -191,6 +191,8 @@ struct BoxReply {
 /// Sessions per account, shared by every voicemail command.
 pub struct VoicemailState {
     http: reqwest::Client,
+    /// For the login only: never follows a redirect.
+    login_http: reqwest::Client,
     sessions: Mutex<HashMap<String, Session>>,
 }
 
@@ -202,14 +204,25 @@ impl Default for VoicemailState {
 
 impl VoicemailState {
     pub fn new() -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(10))
-            .user_agent(concat!("Aria/", env!("CARGO_PKG_VERSION")))
+        let builder = || {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .connect_timeout(Duration::from_secs(10))
+                .user_agent(concat!("Aria/", env!("CARGO_PKG_VERSION")))
+        };
+        // Signed requests follow redirects: the PBX serves voicemail audio and
+        // MMS as a 307 to a short-lived signed storage URL, and reqwest drops
+        // the bearer token when a redirect changes host.
+        let http = builder().build().unwrap_or_default();
+        // The login carries the SIP password in its body, which a 307 or 308
+        // would resend to wherever it points: it never follows one.
+        let login_http = builder()
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_default();
         Self {
             http,
+            login_http,
             sessions: Mutex::new(HashMap::new()),
         }
     }
@@ -243,7 +256,7 @@ impl VoicemailState {
         password: &str,
     ) -> Result<Session, VoicemailError> {
         let reply = self
-            .http
+            .login_http
             .post(route(api, &["api", "v1", "auth", "extension-login"]))
             .json(&serde_json::json!({
                 "extension_number": mailbox.extension,
@@ -602,8 +615,17 @@ mod tests {
                         };
                         let (status, content_type, reply) = handler(&seen);
                         record.lock().unwrap().push(seen);
+                        // A 3xx reply's body is where it points.
+                        let (location, reply) = if (300..400).contains(&status) {
+                            (
+                                format!("Location: {}\r\n", String::from_utf8_lossy(&reply)),
+                                Vec::new(),
+                            )
+                        } else {
+                            (String::new(), reply)
+                        };
                         let head = format!(
-                            "HTTP/1.1 {status} X\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 {status} X\r\nContent-Type: {content_type}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
                             reply.len()
                         );
                         let _ = sock.write_all(head.as_bytes()).await;
@@ -686,6 +708,66 @@ mod tests {
             extension: "1001".into(),
             domain: "test.ariaroute.com".into(),
         }
+    }
+
+    /// A stub that answers everything with a redirect to `target`.
+    fn redirect_to(target: String) -> Handler {
+        Arc::new(move |_req: &Seen| (307, "text/plain", target.clone().into_bytes()))
+    }
+
+    #[tokio::test]
+    async fn the_login_never_follows_a_redirect_with_the_password() {
+        let pass = test_password();
+        let elsewhere = Stub::start(pbx(&["jwt-1"], pass.clone())).await;
+        let pbx_stub = Stub::start(redirect_to(format!(
+            "{}/api/v1/auth/extension-login",
+            elsewhere.base
+        )))
+        .await;
+        let state = VoicemailState::new();
+
+        let result = state.list(&mailbox(&pbx_stub), &pass).await;
+
+        assert!(
+            matches!(result, Err(VoicemailError::Status(307))),
+            "a redirected login is a failure: {result:?}"
+        );
+        assert!(
+            elsewhere.seen().is_empty(),
+            "the password went to the redirect target: {:?}",
+            elsewhere.seen().iter().map(|s| &s.path).collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test]
+    async fn audio_follows_the_signed_storage_redirect_without_the_token() {
+        let pass = test_password();
+        let storage = Stub::start(Arc::new(|req: &Seen| {
+            if req.path == "/signed/m2.wav" {
+                (200, "audio/wav", b"RIFFsigned".to_vec())
+            } else {
+                json(404, "{}")
+            }
+        }))
+        .await;
+        let signed = format!("{}/signed/m2.wav", storage.base);
+        let inner = pbx(&["jwt-1"], pass.clone());
+        let api = Stub::start(Arc::new(move |req: &Seen| {
+            if req.path == "/api/v1/voicemail/messages/m2/audio" && req.authorization.is_some() {
+                (307, "text/plain", signed.clone().into_bytes())
+            } else {
+                inner(req)
+            }
+        }))
+        .await;
+        let state = VoicemailState::new();
+
+        let audio = state.audio(&mailbox(&api), &pass, "m2").await.unwrap();
+
+        assert_eq!(audio, b"RIFFsigned");
+        let fetched = storage.seen();
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(fetched[0].authorization, None, "the JWT went to storage");
     }
 
     #[tokio::test]

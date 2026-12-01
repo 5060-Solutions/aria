@@ -199,8 +199,11 @@ export function attachmentProblem(file: { type: string; size: number }): "type" 
   return null;
 }
 
+/** Pictures shown inline. Raster formats only: an SVG is a document, not a picture. */
+const INLINE_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
 export function isImage(contentType: string): boolean {
-  return contentType.startsWith("image/");
+  return INLINE_IMAGE_TYPES.includes(contentType.split(";")[0].trim().toLowerCase());
 }
 
 // ── Status ──────────────────────────────────────────────────────────────────

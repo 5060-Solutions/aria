@@ -186,22 +186,43 @@ pub fn parse_pidf_xml(body: &str) -> PresenceState {
 }
 
 /// Extract the text content of the first occurrence of an XML element.
-/// This is a simple parser that avoids bringing in a full XML crate.
+/// This is a simple parser that avoids bringing in a full XML crate: the name
+/// must be the whole tag name (`<state>` is not `<statement>`), and comments
+/// are skipped, so a commented-out element is not read as the real one.
 fn extract_xml_element(xml: &str, tag: &str) -> Option<String> {
     let open = format!("<{}", tag);
     let close = format!("</{}>", tag);
 
-    let start_pos = xml.find(&open)?;
-    // Skip past the opening tag (handle attributes)
-    let after_open = &xml[start_pos + open.len()..];
-    let content_start = after_open.find('>')?;
-    let content = &after_open[content_start + 1..];
-    let end_pos = content.find(&close)?;
-    let value = content[..end_pos].trim();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
+    let mut rest = xml;
+    loop {
+        let comment = rest.find("<!--");
+        let start_pos = rest.find(&open)?;
+        if let Some(c) = comment.filter(|&c| c < start_pos) {
+            let end = rest[c..].find("-->")?;
+            rest = &rest[c + end + 3..];
+            continue;
+        }
+        let after_open = &rest[start_pos + open.len()..];
+        let whole_name = after_open
+            .chars()
+            .next()
+            .is_some_and(|c| c == '>' || c == '/' || c.is_whitespace());
+        if !whole_name {
+            rest = after_open;
+            continue;
+        }
+        let content_start = after_open.find('>')?;
+        if after_open[..content_start].ends_with('/') {
+            return None; // <tag/>: empty
+        }
+        let content = &after_open[content_start + 1..];
+        let end_pos = content.find(&close)?;
+        let value = content[..end_pos].trim();
+        return if value.is_empty() {
+            None
+        } else {
+            Some(value.to_string())
+        };
     }
 }
 
@@ -221,6 +242,16 @@ pub fn extract_extension_from_uri(uri: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_element_is_matched_by_its_whole_name_outside_comments() {
+        let xml = "<statement>no</statement><!-- <state>terminated</state> --><state id=\"1\">confirmed</state>";
+        assert_eq!(extract_xml_element(xml, "state").as_deref(), Some("confirmed"));
+        assert_eq!(extract_xml_element("<state/><state>early</state>", "state"), None);
+        assert_eq!(extract_xml_element("<state >early</state>", "state").as_deref(), Some("early"));
+        assert_eq!(extract_xml_element("<!-- <state>x</state>", "state"), None);
+        assert_eq!(extract_xml_element("<basic>open</basic>", "state"), None);
+    }
 
     #[test]
     fn test_parse_dialog_confirmed() {

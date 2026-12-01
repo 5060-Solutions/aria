@@ -5,7 +5,7 @@ pub mod call_move;
 pub mod codec;
 pub mod connection;
 pub mod diagnostics;
-mod emergency;
+pub(crate) mod emergency;
 mod handlers;
 #[allow(dead_code)]
 pub mod ice;
@@ -16,6 +16,7 @@ pub mod mwi;
 mod pbx_e2e;
 pub mod presence;
 pub(crate) mod recording_parts;
+pub mod refer;
 pub mod replaces;
 mod signaling;
 #[allow(dead_code)]
@@ -655,6 +656,20 @@ pub struct AccountSummary {
 }
 
 impl SipManager {
+    /// A handle on existing state, for code that is handed the parts (the
+    /// request handlers) and needs a manager operation such as `answer`. The
+    /// background loops belong to the handle that started them.
+    pub(crate) fn from_parts(
+        state: Arc<RwLock<ManagerState>>,
+        event_tx: mpsc::UnboundedSender<SipEvent>,
+    ) -> Self {
+        Self {
+            state,
+            event_tx,
+            background_tasks: Arc::new(std::sync::Once::new()),
+        }
+    }
+
     /// Create a new SipManager and return the event receiver separately.
     /// This allows the caller to set up event forwarding before managing the state.
     ///
