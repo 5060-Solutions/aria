@@ -2367,3 +2367,50 @@ pub async fn pbx_bind(
         }
     }
 }
+
+// ── Live captions ───────────────────────────────────────────────────────────
+
+use crate::captions::{CaptionManager, CaptionSettings, TauriSink};
+
+#[tauri::command]
+pub fn captions_settings(captions: State<'_, std::sync::Arc<CaptionManager>>) -> CaptionSettings {
+    captions.settings()
+}
+
+/// Save the caption settings. Captions running under the old ones end; the
+/// call screen starts them again under the new ones.
+#[tauri::command]
+pub fn captions_set_settings(
+    settings: CaptionSettings,
+    captions: State<'_, std::sync::Arc<CaptionManager>>,
+) -> Result<CaptionSettings, String> {
+    captions.set_settings(settings)
+}
+
+/// Start captions on a call. Refuses, with a code the call screen matches
+/// on, unless the setting is on, the build has transcription, a speech model
+/// is installed and the call has media.
+#[tauri::command]
+pub async fn captions_start(
+    call_id: String,
+    app: tauri::AppHandle,
+    captions: State<'_, std::sync::Arc<CaptionManager>>,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    captions
+        .start(
+            &call_id,
+            crate::ai::ai_available(),
+            crate::ai::caption_transcriber,
+            &*manager,
+            std::sync::Arc::new(TauriSink { app }),
+            tokio::runtime::Handle::current(),
+        )
+        .await
+        .map_err(|e| e.code())
+}
+
+#[tauri::command]
+pub fn captions_stop(call_id: String, captions: State<'_, std::sync::Arc<CaptionManager>>) {
+    captions.stop(&call_id);
+}

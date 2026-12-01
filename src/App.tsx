@@ -22,6 +22,7 @@ import { useMessaging } from "./hooks/useMessaging";
 import { useCallMove } from "./hooks/useCallMove";
 import { useFocusDnd } from "./hooks/useFocusDnd";
 import { useHeadsetControl } from "./hooks/useHeadsetControl";
+import { useLiveCaptions } from "./hooks/useLiveCaptions";
 import { usePbxCountry } from "./hooks/usePbxCountry";
 import { provisionFlow } from "./components/provision/provisionApi";
 import "./i18n";
@@ -56,6 +57,7 @@ function MainApp() {
   useCallMove();
   useHeadsetControl();
   useFocusDnd();
+  useLiveCaptions();
   usePbxCountry();
 
   // The engine's audio processing setting lives in memory and resets with the

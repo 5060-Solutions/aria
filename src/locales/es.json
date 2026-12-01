@@ -646,5 +646,22 @@
     "headsetControlHint": "Contestar, colgar, silenciar y poner en espera desde un auricular USB de telefonía (Jabra, Poly, Yealink). Desactivado por defecto.",
     "focusDnd": "Igualar el Foco del sistema",
     "focusDndHint": "Activa No molestar en esta cuenta mientras el equipo está en Foco, y lo desactiva después. Todavía no disponible en macOS ni en Windows."
+  },
+  "captions": {
+    "settingsTitle": "Subtítulos en vivo",
+    "settingsIntro": "Muestra lo que se dice durante una llamada, en este dispositivo",
+    "enable": "Subtítulos en vivo",
+    "enableHint": "Subtitula a la otra persona en la pantalla de la llamada con el modelo de voz del dispositivo de Transcripción. No se guarda nada. Desactivado de forma predeterminada.",
+    "includeMine": "Subtitular también mi voz",
+    "includeMineHint": "Subtitula también lo que capta su micrófono. Desactivado de forma predeterminada.",
+    "notBuiltHint": "Esta versión se creó sin transcripción en el dispositivo.",
+    "panelTitle": "Subtítulos en vivo",
+    "listening": "Escuchando...",
+    "you": "Usted",
+    "them": "Interlocutor",
+    "modelMissing": "Los subtítulos en vivo necesitan el modelo de voz del dispositivo. Descargue uno en Transcripción, dentro de Ajustes.",
+    "notBuilt": "Esta versión de Aria se creó sin transcripción en el dispositivo, por lo que los subtítulos en vivo no están disponibles.",
+    "unavailable": "No se pudieron iniciar los subtítulos en vivo en esta llamada.",
+    "missed": "Se omitió parte del habla porque los subtítulos se retrasaron."
   }
 }

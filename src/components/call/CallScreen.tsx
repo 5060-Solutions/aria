@@ -12,6 +12,7 @@ import { sipSendDtmf } from "../../hooks/useSip";
 import { appendSent, callLayout, digitsFor, type SentDigits } from "../../utils/inCallKeypad";
 import { AudioLevelMeter } from "./AudioLevelMeter";
 import { RecordingIndicator } from "./RecordingIndicator";
+import { CaptionPanel } from "./CaptionPanel";
 import { useCallTimer } from "../../hooks/useCallTimer";
 import type { SrtpMode } from "../../types/sip";
 import { callerInitials } from "../../utils/callerAvatar";
@@ -320,6 +321,8 @@ export function CallScreen() {
           <AudioLevelMeter compact />
         </Box>
       )}
+
+      {isConnected && layout.showMeter && <CaptionPanel callId={activeCall.id} />}
 
       {layout.showKeypad && (
         <InCallKeypad

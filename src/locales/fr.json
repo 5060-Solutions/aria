@@ -646,5 +646,22 @@
     "headsetControlHint": "Répondre, raccrocher, couper le micro et mettre en attente avec un casque USB de téléphonie (Jabra, Poly, Yealink). Désactivé par défaut.",
     "focusDnd": "Suivre la Concentration système",
     "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Pas encore disponible sur macOS ni Windows."
+  },
+  "captions": {
+    "settingsTitle": "Sous-titres en direct",
+    "settingsIntro": "Affiche ce qui se dit pendant un appel, sur cet appareil",
+    "enable": "Sous-titres en direct",
+    "enableHint": "Sous-titre votre interlocuteur sur l'écran d'appel avec le modèle vocal de l'appareil de la Transcription. Rien n'est enregistré. Désactivé par défaut.",
+    "includeMine": "Sous-titrer aussi ma voix",
+    "includeMineHint": "Sous-titre aussi ce que capte votre micro. Désactivé par défaut.",
+    "notBuiltHint": "Cette version a été créée sans transcription sur l'appareil.",
+    "panelTitle": "Sous-titres en direct",
+    "listening": "À l'écoute...",
+    "you": "Vous",
+    "them": "Interlocuteur",
+    "modelMissing": "Les sous-titres en direct nécessitent le modèle vocal de l'appareil. Téléchargez-en un dans Transcription, dans les Réglages.",
+    "notBuilt": "Cette version d'Aria a été créée sans transcription sur l'appareil, les sous-titres en direct ne sont donc pas disponibles.",
+    "unavailable": "Les sous-titres en direct n'ont pas pu démarrer pour cet appel.",
+    "missed": "Une partie de la parole a été ignorée car les sous-titres ont pris du retard."
   }
 }

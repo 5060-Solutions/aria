@@ -50,6 +50,7 @@ import RecordVoiceOverIcon from "@mui/icons-material/RecordVoiceOver";
 import { Transcription } from "./Transcription";
 import { CallHandoff } from "./CallHandoff";
 import { Ergonomics } from "./Ergonomics";
+import { LiveCaptions } from "./LiveCaptions";
 import { Assistants } from "./Assistants";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
 import SyncIcon from "@mui/icons-material/Sync";
@@ -1379,6 +1380,7 @@ export function Settings() {
           <Collapse in={showTranscription} mountOnEnter unmountOnExit>
             <Box sx={{ px: 2, pb: 2 }}>
               <Transcription />
+              <LiveCaptions />
             </Box>
           </Collapse>
 
