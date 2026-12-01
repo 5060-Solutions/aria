@@ -5,7 +5,7 @@ import { log } from "../utils/log";
 import { ensureBound } from "../utils/pbxBinding";
 import { isVoicemailError, type Mailbox, type VoicemailError, type VoicemailMessage } from "../utils/voicemail";
 
-interface MailboxState {
+export interface MailboxState {
   /** The mailbox these messages came from, so an MWI can refresh it. */
   mailbox: Mailbox;
   messages: VoicemailMessage[];
@@ -18,6 +18,13 @@ interface MailboxState {
 
 interface VoicemailStoreState {
   byAccount: Record<string, MailboxState>;
+  /**
+   * Transcripts made on this device, by message id, for the messages the user
+   * has opened. Only these are searchable: the rest are not read out of the
+   * encrypted store just to be searched.
+   */
+  localTranscripts: Record<string, string>;
+  setLocalTranscript: (messageId: string, text: string) => void;
   /** Load (or reload) the mailbox. Errors land in the entry, not a toast. */
   refresh: (mailbox: Mailbox) => Promise<void>;
   /** Mark a message read on the PBX and locally. */
@@ -40,6 +47,9 @@ function asVoicemailError(e: unknown): VoicemailError {
  */
 export const useVoicemailStore = create<VoicemailStoreState>((set, get) => ({
   byAccount: {},
+  localTranscripts: {},
+  setLocalTranscript: (messageId, text) =>
+    set((s) => ({ localTranscripts: { ...s.localTranscripts, [messageId]: text } })),
 
   refresh: async (mailbox) => {
     const id = mailbox.accountId;

@@ -1,6 +1,7 @@
 import { useEffect, useCallback } from "react";
 import { useAppStore } from "../stores/appStore";
 import { hangupCall, sipMute, sipHold, sipStartRecording, sipStopRecording, sipAnswer } from "./useSip";
+import { useSearchUiStore } from "../stores/searchStore";
 import { log } from "../utils/log";
 
 /**
@@ -8,7 +9,8 @@ import { log } from "../utils/log";
  *
  * ⌘/Ctrl + D - Open dialer
  * ⌘/Ctrl + Enter - Make/answer call
- * ⌘/Ctrl + K - End call
+ * ⌘/Ctrl + K - Search contacts, calls, texts and voicemails
+ * ⌘/Ctrl + Shift + E - End call
  * ⌘/Ctrl + M - Toggle mute
  * ⌘/Ctrl + H - Toggle hold
  * ⌘/Ctrl + R - Toggle recording
@@ -118,6 +120,15 @@ export function useKeyboardShortcuts() {
           break;
 
         case "k":
+          // Plain ⌘K opens search from anywhere. Ending a call moved to
+          // ⌘⇧E, because ⌘K was the end-call key before search took it.
+          if (e.shiftKey) break;
+          e.preventDefault();
+          useSearchUiStore.getState().toggleOpen();
+          break;
+
+        case "e":
+          if (!e.shiftKey) break;
           e.preventDefault();
           handleHangup();
           break;

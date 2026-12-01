@@ -16,6 +16,7 @@ import { Voicemail } from "../voicemail/Voicemail";
 import { Messages } from "../messages/Messages";
 import { Recordings } from "../recordings/Recordings";
 import { Settings } from "../settings/Settings";
+import { CommandPalette } from "../search/CommandPalette";
 
 const views = {
   dialer: Dialer,
@@ -94,6 +95,7 @@ export function AppShell() {
       </Box>
       <UpdateDialog />
       <AssistantCallDialog />
+      <CommandPalette />
     </Box>
   );
 }
