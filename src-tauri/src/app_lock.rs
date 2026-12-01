@@ -27,7 +27,7 @@ pub trait UserAuthenticator: Send + Sync {
     fn availability(&self) -> Availability;
 
     /// Prompts the user with `reason`. `Ok(true)` when they passed, `Ok(false)`
-    /// when they cancelled or failed, and `Err` when the prompt could not run.
+    /// when they canceled or failed, and `Err` when the prompt could not run.
     fn authenticate(&self, reason: &str) -> Result<bool, String>;
 }
 
@@ -67,7 +67,7 @@ pub fn app_lock_availability() -> Availability {
 }
 
 /// Asks the platform to unlock, with `reason` as the prompt's text (the
-/// frontend passes it localised). `true` when the user passed.
+/// frontend passes it localized). `true` when the user passed.
 #[tauri::command]
 pub fn app_lock_unlock(reason: String) -> Result<bool, String> {
     unlock(platform_authenticator().as_ref(), &reason)
@@ -136,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cancelled_prompt_stays_locked() {
+    fn a_canceled_prompt_stays_locked() {
         let auth = FakeAuth::new(true, false);
         assert_eq!(unlock(&auth, "Open recordings"), Ok(false));
         assert_eq!(auth.prompts(), 1);
@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn availability_serialises_with_a_kind_tag() {
+    fn availability_serializes_with_a_kind_tag() {
         let json = serde_json::to_value(Availability::Available {
             method: "Touch ID".into(),
         })

@@ -21,12 +21,12 @@ export function AppLockSetting() {
   const [availability, setAvailability] = useState<Availability | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    let canceled = false;
     invoke<Availability>("app_lock_availability")
-      .then((a) => !cancelled && setAvailability(a))
-      .catch(() => !cancelled && setAvailability({ kind: "unavailable", reason: "" }));
+      .then((a) => !canceled && setAvailability(a))
+      .catch(() => !canceled && setAvailability({ kind: "unavailable", reason: "" }));
     return () => {
-      cancelled = true;
+      canceled = true;
     };
   }, []);
 

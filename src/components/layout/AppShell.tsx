@@ -18,6 +18,8 @@ import { Recordings } from "../recordings/Recordings";
 import { Settings } from "../settings/Settings";
 import { AppLockOverlay } from "../applock/AppLockOverlay";
 import { useAppLockIdle } from "../applock/useAppLockIdle";
+import { useAppLockStore } from "../../stores/appLockStore";
+import { appLockCovers } from "../../utils/appLock";
 
 const views = {
   dialer: Dialer,
@@ -36,6 +38,7 @@ export function AppShell() {
 
   const currentView = useAppStore((s) => s.currentView);
   const activeCall = useAppStore((s) => s.activeCall);
+  const appLocked = useAppLockStore((s) => s.locked);
 
   const ViewComponent = views[currentView];
   // Over whichever view is open, not only the dialer: a call placed from
@@ -56,7 +59,9 @@ export function AppShell() {
         overflow: "hidden",
       }}
     >
-      <AppLockOverlay />
+      {appLockCovers({ locked: appLocked, callVisible: Boolean(showCallScreen) }) && (
+        <AppLockOverlay />
+      )}
       <NavRail />
       <Box
         sx={{

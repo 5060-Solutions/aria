@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  appLockCovers,
   DEFAULT_APP_LOCK_IDLE_MINUTES,
   parseAppLockIdleMinutes,
   shouldRelock,
@@ -34,5 +35,19 @@ describe("shouldRelock", () => {
   it("never relocks when the lock is off or already shut", () => {
     expect(shouldRelock({ ...base, enabled: false, nowMs: 60 * MINUTE })).toBe(false);
     expect(shouldRelock({ ...base, locked: true, nowMs: 60 * MINUTE })).toBe(false);
+  });
+});
+
+describe("appLockCovers", () => {
+  it("covers the app while it is locked and no call is on screen", () => {
+    expect(appLockCovers({ locked: true, callVisible: false })).toBe(true);
+  });
+
+  it("never covers a call, so an incoming call can be answered or rejected while locked", () => {
+    expect(appLockCovers({ locked: true, callVisible: true })).toBe(false);
+  });
+
+  it("does not cover an unlocked app", () => {
+    expect(appLockCovers({ locked: false, callVisible: false })).toBe(false);
   });
 });

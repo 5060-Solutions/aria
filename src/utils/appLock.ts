@@ -18,6 +18,15 @@ export function parseAppLockIdleMinutes(raw: string | null): number {
 }
 
 /**
+ * Whether the lock overlay covers the app. It never covers a call: an incoming
+ * or active call must be answerable, rejectable and hangupable without the OS
+ * check. The lock gates recordings, transcripts and message threads only.
+ */
+export function appLockCovers(input: { locked: boolean; callVisible: boolean }): boolean {
+  return input.locked && !input.callVisible;
+}
+
+/**
  * Whether the app should lock now: the lock is on, the app is open, and no
  * activity has been seen for the idle time.
  */
