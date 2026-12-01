@@ -83,52 +83,72 @@ impl HeadsetControl {
         *self.call.lock().unwrap_or_else(|p| p.into_inner()) = state;
     }
 
+    /// Turn the worker on or off. Turning it on starts a worker unless one is
+    /// already running and not stopping; a worker that stopped, or that ended
+    /// on its own (HID could not start), is replaced by a new one.
     pub fn set_enabled(&self, app: AppHandle, enabled: bool) {
-        let mut worker = self.worker.lock().unwrap_or_else(|p| p.into_inner());
-        match (enabled, worker.is_some()) {
-            (true, false) => *worker = Some(self.spawn(app)),
-            (false, true) => {
-                if let Some(w) = worker.take() {
-                    w.stop.store(true, Ordering::SeqCst);
-                    // Not joined: the loop exits within one tick, and a stuck
-                    // HID read must not block the UI thread that turned it off.
-                    drop(w.handle);
-                }
-            }
-            _ => {}
-        }
+        let call = self.call.clone();
+        self.set_enabled_with(enabled, move |stop| hid_worker(&call, stop, app));
     }
 
-    #[cfg(not(test))]
-    fn spawn(&self, app: AppHandle) -> Worker {
+    /// The lifecycle of the worker, with the work it does passed in so the
+    /// rules can be tested without a Tauri app or a HID bus.
+    ///
+    /// A stopping worker is not joined on the UI thread: a new worker waits for
+    /// it on its own thread before it touches the devices, so two workers never
+    /// hold them at once, and a stuck HID read cannot block the caller.
+    pub(crate) fn set_enabled_with<F>(&self, enabled: bool, body: F)
+    where
+        F: FnOnce(&AtomicBool) + Send + 'static,
+    {
+        let mut slot = self.worker.lock().unwrap_or_else(|p| p.into_inner());
+        if !enabled {
+            if let Some(w) = slot.as_ref() {
+                w.stop.store(true, Ordering::SeqCst);
+            }
+            return;
+        }
+        if let Some(w) = slot.as_ref() {
+            if !w.stop.load(Ordering::SeqCst) && !w.handle.is_finished() {
+                return;
+            }
+        }
+        let predecessor = slot.take().map(|w| w.handle);
         let stop = Arc::new(AtomicBool::new(false));
-        let call = self.call.clone();
         let flag = stop.clone();
-        use tauri::Emitter;
         let handle = std::thread::Builder::new()
             .name("headset-hid".into())
             .spawn(move || {
-                let mut bus = match backend::HidApiBus::new() {
-                    Ok(bus) => bus,
-                    Err(e) => {
-                        log::warn!("headset control unavailable: {e}");
-                        return;
-                    }
-                };
-                run(&mut bus, &call, &flag, |action| {
-                    if let Err(e) = app.emit(ACTION_EVENT, action) {
-                        log::warn!("headset action not delivered: {e}");
-                    }
-                });
+                if let Some(previous) = predecessor {
+                    let _ = previous.join();
+                }
+                body(&flag);
             })
             .expect("spawn headset worker");
-        Worker { stop, handle }
+        *slot = Some(Worker { stop, handle });
     }
+}
 
-    #[cfg(test)]
-    fn spawn(&self, _app: AppHandle) -> Worker {
-        unreachable!("the worker needs a Tauri app; tests drive `run` directly")
-    }
+#[cfg(not(test))]
+fn hid_worker(call: &Mutex<CallState>, stop: &AtomicBool, app: AppHandle) {
+    use tauri::Emitter;
+    let mut bus = match backend::HidApiBus::new() {
+        Ok(bus) => bus,
+        Err(e) => {
+            log::warn!("headset control unavailable: {e}");
+            return;
+        }
+    };
+    run(&mut bus, call, stop, |action| {
+        if let Err(e) = app.emit(ACTION_EVENT, action) {
+            log::warn!("headset action not delivered: {e}");
+        }
+    });
+}
+
+#[cfg(test)]
+fn hid_worker(_call: &Mutex<CallState>, _stop: &AtomicBool, _app: AppHandle) {
+    unreachable!("the worker needs a Tauri app; tests drive `run` directly")
 }
 
 /// The worker loop: tick the hub until `stop` is set. Split out so it runs with
@@ -202,5 +222,92 @@ mod tests {
         let mut emitted = 0;
         run(&mut Empty, &call, &stop, |_| emitted += 1);
         assert_eq!(emitted, 0);
+    }
+
+    fn wait_until_finished(control: &HeadsetControl) {
+        for _ in 0..1000 {
+            let done = control
+                .worker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .is_none_or(|w| w.handle.is_finished());
+            if done {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the worker did not finish");
+    }
+
+    #[test]
+    fn a_worker_that_could_not_start_is_replaced_on_the_next_enable() {
+        // The first worker ends at once, as it does when HID cannot start.
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let control = HeadsetControl::default();
+        let r = runs.clone();
+        control.set_enabled_with(true, move |_| {
+            r.fetch_add(1, Ordering::SeqCst);
+        });
+        wait_until_finished(&control);
+        // Re-enabling must start a new one, not treat the dead one as running.
+        let r = runs.clone();
+        control.set_enabled_with(true, move |_| {
+            r.fetch_add(1, Ordering::SeqCst);
+        });
+        wait_until_finished(&control);
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn toggling_fast_never_runs_two_workers_at_once() {
+        // Each worker holds the "devices" for a while. Two at once would show
+        // up as a peak above one.
+        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let control = HeadsetControl::default();
+        let start = |control: &HeadsetControl| {
+            let (active, peak, runs) = (active.clone(), peak.clone(), runs.clone());
+            control.set_enabled_with(true, move |_| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(40));
+                active.fetch_sub(1, Ordering::SeqCst);
+            });
+        };
+        start(&control);
+        control.set_enabled_with(false, |_| {});
+        start(&control);
+        control.set_enabled_with(false, |_| {});
+        start(&control);
+        wait_until_finished(&control);
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_running_worker_is_not_started_twice_and_turning_off_stops_it() {
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let control = HeadsetControl::default();
+        let worker = |control: &HeadsetControl| {
+            let r = runs.clone();
+            control.set_enabled_with(true, move |stop| {
+                r.fetch_add(1, Ordering::SeqCst);
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            });
+        };
+        worker(&control);
+        while runs.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        worker(&control);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        control.set_enabled_with(false, |_| {});
+        wait_until_finished(&control);
     }
 }
