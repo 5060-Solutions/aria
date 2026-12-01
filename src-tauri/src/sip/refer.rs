@@ -80,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn uri_headers_are_dropped_not_dialled() {
+    fn uri_headers_are_dropped_not_dialed() {
         assert_eq!(
             target("<sip:1002@pbx.example.com?Replaces=abc%3Bto-tag%3D1&Route=%3Csip:evil%3E>"),
             Ok("sip:1002@pbx.example.com".into())

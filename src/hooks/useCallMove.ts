@@ -19,12 +19,33 @@ export function useMoveMailbox(): Mailbox | null {
   return useMemo(() => JSON.parse(json) as Mailbox | null, [json]);
 }
 
-/** Report which network this computer is on, as a hash. */
+/**
+ * Report where this computer is: the network it is on, as a hash, and the
+ * Bluetooth tokens it has heard lately. A failed Bluetooth read costs only
+ * those tokens; the network still goes.
+ */
 export async function reportProximity(mailbox: Mailbox): Promise<void> {
   const hash = await invoke<string | null>("network_fingerprint", { mailbox });
-  if (!hash) return;
+  const heard = await invoke<string[]>("ble_sightings").catch((e) => {
+    log.warn("[callMove] Bluetooth sightings not read:", e);
+    return [] as string[];
+  });
+  if (!hash && heard.length === 0) return;
   const urn = await invoke<string>("sip_instance_urn");
-  await meRequest(mailbox, "POST", withSipInstance("/me/devices/current/proximity", urn), proximityBody(hash));
+  await meRequest(mailbox, "POST", withSipInstance("/me/devices/current/proximity", urn), proximityBody(hash, heard));
+}
+
+/**
+ * Hear nearby devices' Bluetooth tokens only while the person has opted in and
+ * this computer can. Off whenever there is no account to report for.
+ */
+export async function syncBleScanning(mailbox: Mailbox | null, bleOn: boolean, bleAvailable: boolean): Promise<void> {
+  if (!bleAvailable) return;
+  try {
+    await invoke("ble_set_scanning", { on: Boolean(mailbox) && bleOn });
+  } catch (e) {
+    log.warn("[callMove] Bluetooth scanning not changed:", e);
+  }
 }
 
 /**
@@ -63,6 +84,7 @@ export function useCallMove(): void {
     proximity();
     void store.loadDevices(mailbox);
     void store.loadHandoff(mailbox);
+    void store.loadBle();
     const onFocus = () => {
       refresh();
       proximity();
@@ -87,6 +109,12 @@ export function useCallMove(): void {
       clearInterval(proximityPoll);
     };
   }, [mailbox]);
+
+  const bleOn = useCallMoveStore((s) => s.handoff.bleOptIn);
+  const bleAvailable = useCallMoveStore((s) => s.bleAvailable);
+  useEffect(() => {
+    void syncBleScanning(mailbox, bleOn, bleAvailable);
+  }, [mailbox, bleOn, bleAvailable]);
 
   // A suggestion is about the call held here: once no call is, it is stale.
   const hasLive = useAppStore((s) => s.activeCalls.some((c) => c.state !== "ended"));

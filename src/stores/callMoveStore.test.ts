@@ -191,6 +191,16 @@ describe("callMoveStore", () => {
     expect(store().handoff.autoMoveOnLock).toBe(false);
   });
 
+  it("asks the desktop whether it can hear Bluetooth, and says no until it can", async () => {
+    expect(store().bleAvailable).toBe(false);
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "ble_available") return true;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    await store().loadBle();
+    expect(store().bleAvailable).toBe(true);
+  });
+
   it("shows a suggestion from handoff_suggested", () => {
     useCallMoveStore.setState({ devices: [{ registrationId: "r-ios", label: "Aria iOS", online: true }] });
     store().applyEvent({ type: "handoff_suggested", raw: { call_id: "c1", to_registration_id: "r-ios", reason: "nearby" } }, null);
