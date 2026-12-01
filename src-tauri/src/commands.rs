@@ -223,43 +223,47 @@ pub struct QrProvisionPayload {
     pub transport: Option<String>,
 }
 
-/// Provision an account from a scanned QR code or pasted aria:// URI.
-/// The frontend parses the URI and sends the structured payload.
-#[tauri::command]
-pub async fn provision_from_qr(
-    payload: QrProvisionPayload,
-    manager: State<'_, SipManager>,
-) -> Result<String, String> {
-    log::info!(
-        "provision_from_qr: server={}, username={}, port={}, transport={:?}",
-        payload.server,
-        payload.username,
-        payload.port,
-        payload.transport
-    );
-
+/// The account a QR code or `aria://provision` link describes, held to the
+/// same rules as a setup link (`provision.rs`): a plain host, a SIP user that
+/// needs no escaping, a cleaned display name and a known transport.
+fn qr_account(payload: QrProvisionPayload) -> Result<sip::AccountConfig, String> {
+    let server = payload.server.trim().to_ascii_lowercase();
+    if !crate::provision::is_host(&server) {
+        return Err("The code's server is not a valid host name".to_string());
+    }
+    let username = payload.username.trim().to_string();
+    if !crate::provision::is_sip_user(&username) {
+        return Err("The code's extension or user name is not valid".to_string());
+    }
+    if payload.port == 0 {
+        return Err("The code's port is not valid".to_string());
+    }
+    if payload.password.chars().any(char::is_control) {
+        return Err("The code's password is not valid".to_string());
+    }
     let transport = match payload.transport.as_deref().unwrap_or("udp") {
         "udp" => sip::TransportType::Udp,
         "tcp" => sip::TransportType::Tcp,
         "tls" => sip::TransportType::Tls,
         "auto" => sip::TransportType::Auto,
-        _ => sip::TransportType::Udp,
+        _ => return Err("The code's transport is not one Aria knows".to_string()),
     };
-
-    let account_id = uuid::Uuid::new_v4().to_string();
     let display_name = payload
         .display_name
-        .unwrap_or_else(|| payload.username.clone());
+        .as_deref()
+        .map(|d| crate::provision::clean_text(d, 100))
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| username.clone());
 
-    let account = sip::AccountConfig {
-        id: account_id.clone(),
+    Ok(sip::AccountConfig {
+        id: uuid::Uuid::new_v4().to_string(),
         display_name,
-        username: payload.username.clone(),
-        domain: payload.server.clone(),
+        username,
+        domain: server.clone(),
         password: payload.password,
         transport,
         port: payload.port,
-        registrar: Some(payload.server),
+        registrar: Some(server),
         outbound_proxy: None,
         auth_username: None,
         auth_realm: None,
@@ -275,8 +279,26 @@ pub async fn provision_from_qr(
         tls_insecure: false,
         srtp_mode: Default::default(),
         codecs: sip::account::default_codec_preferences(),
-    };
+    })
+}
 
+/// Provision an account from a scanned QR code or pasted aria:// URI.
+/// The frontend parses the URI and sends the structured payload.
+#[tauri::command]
+pub async fn provision_from_qr(
+    payload: QrProvisionPayload,
+    manager: State<'_, SipManager>,
+) -> Result<String, String> {
+    log::info!(
+        "provision_from_qr: server={}, username={}, port={}, transport={:?}",
+        payload.server,
+        payload.username,
+        payload.port,
+        payload.transport
+    );
+
+    let account = qr_account(payload)?;
+    let account_id = account.id.clone();
     manager.register(account).await?;
     Ok(account_id)
 }
@@ -1541,6 +1563,57 @@ pub fn play_test_tone(
 mod tests {
     use super::*;
     use crate::sip::diagnostics::{DiagnosticLog, MessageDirection};
+
+    fn qr(server: &str, user: &str, name: Option<&str>, transport: Option<&str>) -> QrProvisionPayload {
+        QrProvisionPayload {
+            server: server.into(),
+            port: 5060,
+            username: user.into(),
+            password: format!("pw-{}", uuid::Uuid::new_v4()),
+            display_name: name.map(Into::into),
+            transport: transport.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_qr_account_keeps_valid_fields_and_cleans_the_name() {
+        let a = qr_account(qr("PBX.Example.com", "1001", Some("Front \"Desk\" <1>\r\n"), Some("tls"))).unwrap();
+        assert_eq!(a.domain, "pbx.example.com");
+        assert_eq!(a.registrar.as_deref(), Some("pbx.example.com"));
+        assert_eq!(a.username, "1001");
+        assert_eq!(a.display_name, "Front Desk 1");
+        assert_eq!(a.transport, sip::TransportType::Tls);
+        assert!(!a.tls_insecure && !a.auto_record);
+        let b = qr_account(qr("10.0.0.5", "alice.smith", None, None)).unwrap();
+        assert_eq!(b.display_name, "alice.smith");
+        assert_eq!(b.transport, sip::TransportType::Udp);
+    }
+
+    #[test]
+    fn a_qr_account_with_a_bad_field_is_refused() {
+        for (server, user, transport) in [
+            ("pbx.example.com\r\nVia: x", "1001", None),
+            ("pbx.example.com:5061", "1001", None),
+            ("sip:pbx.example.com", "1001", None),
+            ("", "1001", None),
+            ("pbx.example.com", "10 01", None),
+            ("pbx.example.com", "1001@evil", None),
+            ("pbx.example.com", "1001<", None),
+            ("pbx.example.com", "", None),
+            ("pbx.example.com", "1001", Some("sctp")),
+        ] {
+            assert!(
+                qr_account(qr(server, user, None, transport)).is_err(),
+                "accepted {server:?} {user:?} {transport:?}"
+            );
+        }
+        let mut zero_port = qr("pbx.example.com", "1001", None, None);
+        zero_port.port = 0;
+        assert!(qr_account(zero_port).is_err());
+        let mut bad_password = qr("pbx.example.com", "1001", None, None);
+        bad_password.password = "a\r\nb".into();
+        assert!(qr_account(bad_password).is_err());
+    }
 
     #[test]
     fn build_info_serializes_for_the_about_screen() {
