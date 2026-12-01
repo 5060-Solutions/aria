@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
+import { useSearchUiStore, type FocusRequest } from "../../stores/searchStore";
 import {
   Box,
   List,
@@ -103,6 +104,23 @@ export function CallHistory() {
   const defaultCountry = useAppStore((s) => s.defaultCountry) as CountryCode;
   const theme = useTheme();
   const [selectedEntry, setSelectedEntry] = useState<CallHistoryEntry | null>(null);
+
+  // A call the search palette chose opens its detail here, once. The
+  // adjustment is made while rendering, the way React documents for state that
+  // follows a prop, and the request is cleared from the store afterwards.
+  const focus = useSearchUiStore((s) => s.focus);
+  const clearFocus = useSearchUiStore((s) => s.clearFocus);
+  const [seenFocus, setSeenFocus] = useState<FocusRequest | null>(null);
+  if (focus !== seenFocus) {
+    setSeenFocus(focus);
+    if (focus?.view === "history") {
+      const entry = callHistory.find((e) => e.id === focus.entryId);
+      if (entry) setSelectedEntry(entry);
+    }
+  }
+  useEffect(() => {
+    if (focus?.view === "history") clearFocus();
+  }, [focus, clearFocus]);
 
   const accounts = useAppStore((s) => s.accounts);
   const activeAccountId = useAppStore((s) => s.activeAccountId);

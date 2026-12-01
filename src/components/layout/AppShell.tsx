@@ -19,7 +19,8 @@ import { Settings } from "../settings/Settings";
 import { AppLockOverlay } from "../applock/AppLockOverlay";
 import { useAppLockIdle } from "../applock/useAppLockIdle";
 import { useAppLockStore } from "../../stores/appLockStore";
-import { appLockCovers } from "../../utils/appLock";
+import { appLockCovers, searchAvailable } from "../../utils/appLock";
+import { CommandPalette } from "../search/CommandPalette";
 
 const views = {
   dialer: Dialer,
@@ -103,6 +104,7 @@ export function AppShell() {
       </Box>
       <UpdateDialog />
       <AssistantCallDialog />
+      {searchAvailable({ locked: appLocked }) && <CommandPalette />}
     </Box>
   );
 }

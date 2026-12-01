@@ -27,6 +27,15 @@ export function appLockCovers(input: { locked: boolean; callVisible: boolean }):
 }
 
 /**
+ * Whether the search palette may open. Search reaches texts and voicemail
+ * transcriptions, which the lock hides, so it is closed while locked, even
+ * when an incoming or active call keeps the overlay out of the way.
+ */
+export function searchAvailable(input: { locked: boolean }): boolean {
+  return !input.locked;
+}
+
+/**
  * Whether the app should lock now: the lock is on, the app is open, and no
  * activity has been seen for the idle time.
  */

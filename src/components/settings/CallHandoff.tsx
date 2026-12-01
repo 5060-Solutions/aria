@@ -47,6 +47,7 @@ export function CallHandoff() {
   const handoff = useCallMoveStore((s) => s.handoff);
   const loaded = useCallMoveStore((s) => s.handoffLoaded);
   const save = useCallMoveStore((s) => s.saveHandoff);
+  const bleAvailable = useCallMoveStore((s) => s.bleAvailable);
 
   if (!mailbox) return null;
   const set = (patch: Partial<HandoffSettings>) => void save(mailbox, { ...handoff, ...patch });
@@ -87,16 +88,15 @@ export function CallHandoff() {
             disabled={disabled}
             onChange={(on) => set({ autoMoveOnLock: on })}
           />
-          {/* Bluetooth proximity needs a native BLE layer the desktop app does
-              not have yet; the switch is shown, off and unavailable, rather
-              than saved and silently doing nothing. */}
+          {/* Shown off and unavailable on a build whose desktop cannot hear
+              Bluetooth, rather than saved and silently doing nothing. */}
           <Row
             id="handoff-ble"
             label={t("callMove.ble")}
-            hint={t("callMove.bleUnavailable")}
-            checked={false}
-            disabled
-            onChange={() => {}}
+            hint={bleAvailable ? t("callMove.bleHint") : t("callMove.bleUnavailable")}
+            checked={bleAvailable && handoff.bleOptIn}
+            disabled={disabled || !bleAvailable}
+            onChange={(on) => set({ bleOptIn: on })}
           />
         </Box>
       </Collapse>

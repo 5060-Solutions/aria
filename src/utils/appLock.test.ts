@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   appLockCovers,
+  searchAvailable,
   DEFAULT_APP_LOCK_IDLE_MINUTES,
   parseAppLockIdleMinutes,
   shouldRelock,
@@ -49,5 +50,12 @@ describe("appLockCovers", () => {
 
   it("does not cover an unlocked app", () => {
     expect(appLockCovers({ locked: false, callVisible: false })).toBe(false);
+  });
+});
+
+describe("searchAvailable", () => {
+  it("hides search while locked, even when a call keeps the overlay away", () => {
+    expect(searchAvailable({ locked: true })).toBe(false);
+    expect(searchAvailable({ locked: false })).toBe(true);
   });
 });

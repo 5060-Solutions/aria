@@ -474,7 +474,12 @@
     "audioFailed": "Das Audio konnte nicht geladen werden.",
     "unread_one": "{{count}} neue Nachricht",
     "unread_other": "{{count}} neue Nachrichten",
-    "back": "Zurück"
+    "back": "Zurück",
+    "loadAudio": "Nachricht abspielen",
+    "transcribeHere": "Auf diesem Gerät transkribieren",
+    "transcribing": "Wird transkribiert…",
+    "transcribeFailed": "Diese Nachricht konnte auf diesem Gerät nicht transkribiert werden.",
+    "transcribedHere": "Auf diesem Gerät transkribiert"
   },
   "messages": {
     "title": "Nachrichten",
@@ -657,6 +662,42 @@
     "autoMoveOnLockHint": "Wenn Sie diesen Computer während eines Anrufs sperren, wechselt der Anruf auf Ihr Telefon.",
     "ble": "Bluetooth-Nähe",
     "bleUnavailable": "In der Desktop-App noch nicht verfügbar.",
+    "bleHint": "Lässt diesen Computer deine anderen Geräte in der Nähe über Bluetooth erkennen. Standardmäßig aus.",
     "devicesUnavailable": "Deine anderen Geräte konnten nicht von der PBX gelesen werden. Prüfe die Verbindung und versuche es erneut."
+  },
+  "search": {
+    "title": "Suche",
+    "placeholder": "Kontakte, Anrufe, Nachrichten und Voicemails durchsuchen",
+    "hint": "Gib einen Namen, eine Nummer oder ein Wort aus einer Nachricht, einem Anruf oder einer Voicemail ein.",
+    "noResults": "Nichts gefunden.",
+    "unknownCaller": "Unbekannter Anrufer",
+    "scope": "Durchsucht Kontakte, die letzten 1.000 Anrufe, geladene Nachrichten und Voicemails. Anruf-Transkripte werden nicht durchsucht.",
+    "kind": {
+      "contact": "Kontakt",
+      "call": "Anruf",
+      "sms": "Nachricht",
+      "voicemail": "Voicemail"
+    }
+  },
+  "insights": {
+    "followUps": "Nachfassen",
+    "degraded": "Die Zusammenfassung hatte nicht das erwartete Format, daher sind diese Punkte möglicherweise unvollständig.",
+    "copy": "Liste kopieren",
+    "copied": "Kopiert",
+    "copyFailed": "Die Liste konnte nicht kopiert werden.",
+    "addReminder": "Erinnerung hinzufügen",
+    "reminderFailed": "Die Erinnerung konnte nicht geöffnet werden.",
+    "reminderFrom": "Aus dem Anruf vom {{date}}",
+    "sendText": "Nachfass-Nachricht senden",
+    "noTexting": "Für dieses Konto ist kein Nachrichtenversand eingerichtet.",
+    "followUpOpening": "Hallo, ich melde mich wegen unseres Anrufs:"
+  },
+  "ergonomics": {
+    "settingsTitle": "Headset und System-Fokus",
+    "settingsIntro": "Headset-Tasten und Fokus als Nicht stören",
+    "headsetControl": "Anruftasten am Headset",
+    "headsetControlHint": "Annehmen, auflegen, stummschalten und halten mit einem USB-Telefonie-Headset (Jabra, Poly, Yealink). Standardmäßig aus.",
+    "focusDnd": "System-Fokus übernehmen",
+    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Unter macOS und Windows noch nicht verfügbar."
   }
 }
