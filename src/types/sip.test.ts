@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { CODEC_INFO, DEFAULT_CODECS, normalizeCodecs } from "./sip";
+import { CODEC_INFO, DEFAULT_CODECS, normalizeCodecs, normalizeSrtpMode } from "./sip";
+
+describe("normalizeSrtpMode", () => {
+  it("keeps the three modes it knows, including fail-closed sdes-required", () => {
+    expect(normalizeSrtpMode("disabled")).toBe("disabled");
+    expect(normalizeSrtpMode("sdes")).toBe("sdes");
+    expect(normalizeSrtpMode("sdes-required")).toBe("sdes-required");
+  });
+
+  it("reads anything else as disabled", () => {
+    expect(normalizeSrtpMode("dtls")).toBe("disabled");
+    expect(normalizeSrtpMode(undefined)).toBe("disabled");
+  });
+});
 
 describe("codecs", () => {
   it("carries Opus, G.711 and G.729, with G.729 last by default", () => {

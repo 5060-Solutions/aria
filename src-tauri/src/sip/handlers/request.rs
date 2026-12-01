@@ -6,6 +6,7 @@ use tokio::sync::{mpsc, RwLock};
 
 use crate::sip::builder::{self, build_200_ok_subscribe, extract_header, extract_method};
 use crate::sip::call_move::MoveInvite;
+use crate::sip::srtp_policy;
 use crate::sip::state::{CallFSM, CallFSMEvent, InboundCallParams};
 use crate::sip::transfer;
 use crate::sip::{CallEvent, ManagerState, SipEvent, VoicemailStatusEvent};
@@ -125,6 +126,32 @@ pub async fn handle_incoming_request(
                     return;
                 }
 
+                // A required account refuses an offer it could not encrypt
+                // before anything rings: 488, and no call is created.
+                let srtp_mode = {
+                    let s = state.read().await;
+                    s.get_account(account_id)
+                        .map(|a| a.config.srtp_mode)
+                        .unwrap_or_default()
+                };
+                let offer = builder::request_body(text);
+                let savp_with_key = builder::sdp_offers_savp(offer)
+                    && crate::sip::srtp::parse_sdp_crypto(offer).is_some();
+                if let Some(reason) = srtp_policy::refuse_unencrypted(srtp_mode, savp_with_key) {
+                    log::warn!("Incoming INVITE from {} refused: {}", remote, reason);
+                    let s = state.read().await;
+                    if let Some(transport) =
+                        s.get_account(account_id).and_then(|a| a.transport.clone())
+                    {
+                        if let Some(resp) =
+                            builder::build_simple_response(text, 488, "Not Acceptable Here")
+                        {
+                            let _ = transport.send_to(resp.as_bytes(), remote).await;
+                        }
+                    }
+                    return;
+                }
+
                 let from = extract_header(text, "From").unwrap_or_default();
                 let from_tag = from
                     .find("tag=")
@@ -213,6 +240,35 @@ pub async fn handle_incoming_request(
                     "inbound",
                 )
                 .with_sip_call_id(&sip_call_id);
+                // The evidence is believed only from the registrar over TLS;
+                // see `sip::attestation`.
+                let event = {
+                    let s = state.read().await;
+                    let (tls, registrar) = s
+                        .get_account(account_id)
+                        .map(|a| {
+                            (
+                                matches!(
+                                    a.transport,
+                                    Some(crate::sip::transport::SipTransport::Tls(_))
+                                ),
+                                a.server_addr,
+                            )
+                        })
+                        .unwrap_or((false, None));
+                    let trusted = crate::sip::attestation::trusted_source(tls, remote, registrar);
+                    let identity = extract_header(text, "Identity");
+                    let indicator = extract_header(text, "P-Attestation-Indicator");
+                    let asserted = extract_header(text, "P-Asserted-Identity");
+                    let from_value = extract_header(text, "From");
+                    let evidence = crate::sip::attestation::Evidence {
+                        identity: identity.as_deref(),
+                        p_attestation_indicator: indicator.as_deref(),
+                        asserted_identity: asserted.as_deref(),
+                        from: from_value.as_deref(),
+                    };
+                    event.with_caller_trust(crate::sip::attestation::assess(&evidence, trusted))
+                };
                 let move_header = extract_header(text, crate::sip::call_move::HEADER);
                 if move_header.is_none() {
                     let _ = event_tx.send(SipEvent::CallStateChanged(event));

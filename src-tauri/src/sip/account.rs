@@ -7,14 +7,20 @@ pub enum SrtpMode {
     /// No SRTP - plain RTP only
     #[default]
     Disabled,
-    /// SDES-SRTP key exchange (RFC 4568)
+    /// SDES-SRTP key exchange (RFC 4568), best-effort: a call whose peer
+    /// answers without a key still connects, in the clear.
     Sdes,
+    /// SDES-SRTP, fail-closed: outbound offers are RTP/SAVP only, and any
+    /// call, answer or media change that would be unencrypted is refused or
+    /// ended. See `sip::srtp_policy`.
+    Required,
 }
 
 impl SrtpMode {
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "sdes" | "optional" | "required" => SrtpMode::Sdes,
+            "sdes-required" => SrtpMode::Required,
             // DTLS-SRTP was offered as a setting but never implemented: it sent
             // plain RTP. Stored accounts that still say "dtls" keep that
             // behaviour rather than silently changing what goes on the wire.

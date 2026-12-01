@@ -1,12 +1,18 @@
+import type { CallerTrust } from "../utils/callerTrust";
+
 /** `auto` lets DNS SRV pick TLS, TCP or UDP, in that order of preference. */
 export type TransportType = "udp" | "tcp" | "tls" | "auto";
 
-/** SRTP mode for media encryption */
-export type SrtpMode = "disabled" | "sdes";
+/**
+ * SRTP mode for media encryption. "sdes" is best-effort: a peer that answers in the clear still connects.
+ * "sdes-required" is fail-closed: the backend refuses or ends any call that
+ * would not be encrypted (see src-tauri/src/sip/srtp_policy.rs).
+ */
+export type SrtpMode = "disabled" | "sdes" | "sdes-required";
 
 /** Stored accounts may still say "dtls", a mode that was never implemented and sent plain RTP. */
 export function normalizeSrtpMode(mode: string | undefined): SrtpMode {
-  return mode === "sdes" ? "sdes" : "disabled";
+  return mode === "sdes" || mode === "sdes-required" ? mode : "disabled";
 }
 
 /**
@@ -210,6 +216,10 @@ export interface ActiveCall {
   signalingTls?: boolean;
   /** SIP Call-ID header (for linking to PCAP/diagnostic traces) */
   sipCallId?: string;
+  /** On an incoming call: the caller's STIR/SHAKEN trust, from the backend. */
+  callerTrust?: CallerTrust;
+  /** With callerTrust: the attestation letter (A, B or C), when there was one. */
+  attestation?: string;
   /**
    * Whether early media is active on this call (180/183 with SDP).
    * When true, in-band network audio from the carrier is playing,
@@ -243,6 +253,8 @@ export interface CallHistoryEntry {
   recordingPath?: string;
   /** SIP Call-ID header (for retrieving per-call PCAP from diagnostics) */
   sipCallId?: string;
+  /** The caller's STIR/SHAKEN trust, for an inbound call that carried it. */
+  callerTrust?: CallerTrust;
 }
 
 export type ContactSource = "local" | "google" | "system";

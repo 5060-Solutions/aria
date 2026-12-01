@@ -1,4 +1,5 @@
 mod ai;
+mod app_lock;
 mod audio_test;
 mod commands;
 mod desktop_context;
@@ -345,6 +346,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_lock::app_lock_availability,
+            app_lock::app_lock_unlock,
             commands::provision_from_qr,
             commands::take_launch_links,
             provision::provision_link_preview,

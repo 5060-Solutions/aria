@@ -1,5 +1,10 @@
 pub mod account;
+pub mod attestation;
 pub mod auth;
+// Not reached from the media path yet: rtp-engine has no hook to mix into
+// the outgoing audio. See the module docs.
+#[allow(dead_code)]
+pub mod consent_tone;
 pub mod builder;
 pub mod call_move;
 pub mod codec;
@@ -21,6 +26,7 @@ pub mod replaces;
 mod signaling;
 #[allow(dead_code)]
 pub mod srtp;
+pub(crate) mod srtp_policy;
 pub mod srv;
 pub mod state;
 pub(crate) mod transaction;
@@ -98,6 +104,9 @@ impl CallEventPayload {
             has_early_media: Some(call.has_early_media()),
             move_id: None,
             move_auto_answer: None,
+            reason: None,
+            caller_trust: None,
+            attestation: None,
         }
     }
 
@@ -123,6 +132,9 @@ impl CallEventPayload {
             has_early_media: None,
             move_id: None,
             move_auto_answer: None,
+            reason: None,
+            caller_trust: None,
+            attestation: None,
         }
     }
 
@@ -149,6 +161,19 @@ impl CallEventPayload {
     pub fn with_move(mut self, move_id: impl Into<String>, auto_answer: bool) -> Self {
         self.move_id = Some(move_id.into());
         self.move_auto_answer = Some(auto_answer);
+        self
+    }
+
+    /// Why the call ended, on the event that ends it.
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
+    /// The caller's assessed STIR/SHAKEN trust, on an incoming call.
+    pub fn with_caller_trust(mut self, trust: attestation::CallerTrust) -> Self {
+        self.caller_trust = Some(trust.trust.as_str().to_string());
+        self.attestation = trust.attestation.map(String::from);
         self
     }
 
@@ -198,6 +223,17 @@ pub struct CallEventPayload {
     /// without ringing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub move_auto_answer: Option<bool>,
+    /// Why the call ended, when it ended for a reason the user should see
+    /// (a required-encryption call the far end answered in the clear).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// On an incoming call: how far the caller's STIR/SHAKEN evidence goes,
+    /// "verified", "partial" or "unverified". See `sip::attestation`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caller_trust: Option<String>,
+    /// With `caller_trust`: the attestation letter (A, B or C), when there was one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attestation: Option<String>,
 }
 
 /// Protocol timers.
@@ -2312,7 +2348,7 @@ impl SipManager {
         // the session with both contexts. Inbound calls used to be answered
         // RTP/AVP whatever the offer said, so a call to an SRTP extension was
         // always plaintext — and a PBX that requires SRTP rejected it.
-        let use_srtp = srtp_mode == crate::sip::account::SrtpMode::Sdes
+        let use_srtp = srtp_mode != crate::sip::account::SrtpMode::Disabled
             && builder::sdp_offers_savp(sdp)
             && remote.srtp_key.is_some();
         let our_srtp_key = if use_srtp {
@@ -2326,6 +2362,17 @@ impl SipManager {
         } else {
             None
         };
+
+        // A required account answers only encrypted, and only when it can
+        // key its own side. Declined before any media starts.
+        if let Some(reason) = srtp_policy::refuse_unencrypted(
+            srtp_mode,
+            use_srtp && our_srtp_key.is_some(),
+        ) {
+            self.decline_incoming(call_id, &raw_invite, &to_tag, 488, "Not Acceptable Here")
+                .await;
+            return Err(reason.into());
+        }
 
         let (input_dev, output_dev) = {
             let s = self.state.read().await;

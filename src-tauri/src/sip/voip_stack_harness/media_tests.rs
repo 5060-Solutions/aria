@@ -938,3 +938,149 @@ async fn a_200_that_moves_early_media_restarts_on_the_offered_port() {
     assert_eq!(call, Some((offered_port, true)));
     mgr.hangup(&call_id).await.unwrap();
 }
+
+/// A required account refuses a new call whose offer has no SAVP key: 488,
+/// and nothing rings.
+#[tokio::test]
+async fn a_required_account_refuses_a_plain_inbound_offer_with_488() {
+    let (mgr, mut rx, seen, sock, pbx, client) =
+        client(SrtpMode::Required, InviteReply::Busy).await;
+    let offer = pbx_sdp(40000, "RTP/AVP", "0", "");
+    sock.send_to(
+        invite(pbx, client, "required-plain@pbx", 1, None, &offer).as_bytes(),
+        client,
+    )
+    .await
+    .unwrap();
+    let refusal = final_response(&seen, 1).await;
+    assert!(refusal.starts_with("SIP/2.0 488"), "{refusal}");
+    let rang = tokio::time::timeout(Duration::from_millis(300), async {
+        loop {
+            if let Some(crate::sip::SipEvent::CallStateChanged(e)) = rx.recv().await {
+                if e.state == "incoming" {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(rang.is_err(), "a refused offer still rang");
+    assert!(mgr
+        .state
+        .read()
+        .await
+        .find_call_by_header("required-plain@pbx")
+        .is_none());
+}
+
+/// The same account answers an offer that carries a key, encrypted. The 488
+/// above is not a blanket refusal of incoming calls.
+#[tokio::test]
+async fn a_required_account_answers_an_encrypted_offer_encrypted() {
+    let (mgr, mut rx, seen, sock, pbx, client) =
+        client(SrtpMode::Required, InviteReply::Busy).await;
+    let offer = pbx_sdp(40000, "RTP/SAVP", "0", &crypto(&srtp_key()));
+    let (call_id, ok) = answered(
+        &mgr,
+        &mut rx,
+        &seen,
+        &sock,
+        (pbx, client),
+        "required-savp@pbx",
+        &offer,
+    )
+    .await;
+    assert!(body(&ok).contains("RTP/SAVP"), "{ok}");
+    let srtp = mgr
+        .state
+        .read()
+        .await
+        .find_call(&call_id)
+        .map(|(_, c)| c.srtp_active);
+    assert_eq!(srtp, Some(true));
+    mgr.hangup(&call_id).await.unwrap();
+}
+
+/// A re-INVITE that would move a required call to plain RTP is refused with
+/// 488, and the call keeps its encrypted session.
+#[tokio::test]
+async fn a_required_call_refuses_a_reinvite_that_drops_encryption() {
+    let (mgr, mut rx, seen, sock, pbx, client) =
+        client(SrtpMode::Required, InviteReply::Busy).await;
+    let offer = pbx_sdp(40000, "RTP/SAVP", "0", &crypto(&srtp_key()));
+    let sip_call_id = "required-downgrade@pbx";
+    let (call_id, ok1) = answered(
+        &mgr,
+        &mut rx,
+        &seen,
+        &sock,
+        (pbx, client),
+        sip_call_id,
+        &offer,
+    )
+    .await;
+    let to_tag = header(&ok1, "To").and_then(|t| param(t, "tag")).unwrap();
+
+    let plain = pbx_sdp(40000, "RTP/AVP", "0", "");
+    sock.send_to(
+        invite(pbx, client, sip_call_id, 2, Some(&to_tag), &plain).as_bytes(),
+        client,
+    )
+    .await
+    .unwrap();
+    let refusal = final_response(&seen, 2).await;
+    assert!(refusal.starts_with("SIP/2.0 488"), "{refusal}");
+    let srtp = mgr
+        .state
+        .read()
+        .await
+        .find_call(&call_id)
+        .map(|(_, c)| c.srtp_active);
+    assert_eq!(srtp, Some(true), "the encrypted session was torn down");
+    mgr.hangup(&call_id).await.unwrap();
+}
+
+/// A required account places its call with an SAVP offer. A far end that
+/// answers without a key ends the call with a reason, never connected in the
+/// clear.
+#[tokio::test]
+async fn a_required_outbound_call_is_ended_when_answered_in_the_clear() {
+    let (pbx, seen) = start_pbx_with(InviteReply::AnswerTwiceThenHangUp).await;
+    let (mgr, mut rx) = manager();
+    let mut cfg = account(pbx, None, PASSWORD);
+    cfg.srtp_mode = SrtpMode::Required;
+    register(&mgr, cfg).await.expect("registered");
+    let call_id = mgr
+        .make_call("sip:11@harness.lan")
+        .await
+        .unwrap_or_else(|e| panic!("call placed: {e}"));
+
+    let mut connected = false;
+    let mut reason = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while reason.is_none() {
+        let event = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .expect("the call ended within 10s")
+            .expect("event channel open");
+        if let crate::sip::SipEvent::CallStateChanged(e) = event {
+            if e.call_id == call_id {
+                connected |= e.state == "connected";
+                if e.state == "ended" {
+                    reason = e.reason.clone();
+                }
+            }
+        }
+    }
+    assert!(!connected, "a required call connected in the clear");
+    assert_eq!(reason.as_deref(), Some("encryption-required"));
+    let offer = seen
+        .lock()
+        .unwrap()
+        .invites
+        .first()
+        .cloned()
+        .expect("an INVITE went out");
+    assert!(body(&offer).contains("RTP/SAVP"), "{offer}");
+    assert!(!body(&offer).contains("RTP/AVP"), "{offer}");
+}

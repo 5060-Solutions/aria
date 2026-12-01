@@ -82,8 +82,10 @@ import { getVersion } from "@tauri-apps/api/app";
 import { sipRegister, sipUnregisterAccount, sipSetActiveAccount } from "../../hooks/useSip";
 import { keptProvisioning } from "../../utils/accountEdit";
 import { sdesKeysExposed } from "../../utils/callSecurity";
+import { AppLockSetting } from "../applock/AppLockSetting";
 import type {
   SipAccount,
+  SrtpMode,
   TransportType,
   CodecConfig,
   VoiceProcessingSettings,
@@ -119,7 +121,7 @@ interface AccountFormData {
   outboundProxy: string;
   pbxApiUrl: string;
   autoRecord: boolean;
-  srtpMode: "disabled" | "sdes";
+  srtpMode: SrtpMode;
   codecs: CodecConfig[];
   autoCountryCode: boolean;
   stripPrefix: string;
@@ -1258,6 +1260,8 @@ export function Settings() {
 
           <Collapse in={showContactsSettings}>
             <Box sx={{ px: 2, pb: 2 }}>
+              <AppLockSetting />
+
               {/* System Contacts (macOS only for now) */}
               <Box
                 sx={{
@@ -1738,7 +1742,7 @@ export function Settings() {
                     {t("settings.srtpMode")}
                   </Typography>
                   <Box sx={{ display: "flex", gap: 1 }}>
-                    {(["disabled", "sdes"] as const).map((mode) => (
+                    {(["disabled", "sdes", "sdes-required"] as const).map((mode) => (
                       <Chip
                         key={mode}
                         label={t(`settings.srtp.${mode}`)}
@@ -1756,6 +1760,11 @@ export function Settings() {
                   <Typography variant="caption" sx={{ color: "text.disabled", mt: 0.5, display: "block" }}>
                     {t("settings.srtpModeNote")}
                   </Typography>
+                  {form.srtpMode === "sdes-required" && (
+                    <Typography variant="caption" sx={{ color: "text.secondary", mt: 0.5, display: "block" }}>
+                      {t("settings.srtpRequiredNote")}
+                    </Typography>
+                  )}
                   {/* SDES keys ride in the signalling: without TLS they are readable. */}
                   {sdesKeysExposed(form.srtpMode, form.transport) && (
                     <Typography

@@ -25,6 +25,11 @@ describe("sdesKeysExposed", () => {
     expect(sdesKeysExposed("sdes", "tls")).toBe(false);
   });
 
+  it("warns for required SDES on anything but TLS too", () => {
+    expect(sdesKeysExposed("sdes-required", "udp")).toBe(true);
+    expect(sdesKeysExposed("sdes-required", "tls")).toBe(false);
+  });
+
   it("does not warn when SRTP is off", () => {
     expect(sdesKeysExposed("disabled", "udp")).toBe(false);
     expect(sdesKeysExposed(undefined, "udp")).toBe(false);

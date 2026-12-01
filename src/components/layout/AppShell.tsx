@@ -16,6 +16,8 @@ import { Voicemail } from "../voicemail/Voicemail";
 import { Messages } from "../messages/Messages";
 import { Recordings } from "../recordings/Recordings";
 import { Settings } from "../settings/Settings";
+import { AppLockOverlay } from "../applock/AppLockOverlay";
+import { useAppLockIdle } from "../applock/useAppLockIdle";
 
 const views = {
   dialer: Dialer,
@@ -30,6 +32,7 @@ const views = {
 export function AppShell() {
   useKeyboardShortcuts();
   useUpdateOnLaunch();
+  useAppLockIdle();
 
   const currentView = useAppStore((s) => s.currentView);
   const activeCall = useAppStore((s) => s.activeCall);
@@ -53,6 +56,7 @@ export function AppShell() {
         overflow: "hidden",
       }}
     >
+      <AppLockOverlay />
       <NavRail />
       <Box
         sx={{
