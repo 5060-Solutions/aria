@@ -83,8 +83,10 @@ import { getVersion } from "@tauri-apps/api/app";
 import { sipRegister, sipUnregisterAccount, sipSetActiveAccount } from "../../hooks/useSip";
 import { keptProvisioning } from "../../utils/accountEdit";
 import { sdesKeysExposed } from "../../utils/callSecurity";
+import { AppLockSetting } from "../applock/AppLockSetting";
 import type {
   SipAccount,
+  SrtpMode,
   TransportType,
   CodecConfig,
   VoiceProcessingSettings,
@@ -120,7 +122,8 @@ interface AccountFormData {
   outboundProxy: string;
   pbxApiUrl: string;
   autoRecord: boolean;
-  srtpMode: "disabled" | "sdes";
+  srtpMode: SrtpMode;
+  showCallerVerification: boolean;
   codecs: CodecConfig[];
   autoCountryCode: boolean;
   stripPrefix: string;
@@ -151,6 +154,7 @@ const emptyForm: AccountFormData = {
   pbxApiUrl: "",
   autoRecord: false,
   srtpMode: "disabled",
+  showCallerVerification: false,
   codecs: [...DEFAULT_CODECS],
   autoCountryCode: false,
   stripPrefix: "",
@@ -304,6 +308,7 @@ export function Settings() {
           pbxApiUrl: editingAccount.pbxApiUrl || "",
           autoRecord: editingAccount.autoRecord ?? false,
           srtpMode: normalizeSrtpMode(editingAccount.srtpMode),
+          showCallerVerification: editingAccount.showCallerVerification ?? false,
           codecs: normalizeCodecs(editingAccount.codecs),
           autoCountryCode: editingAccount.autoCountryCode ?? false,
           stripPrefix: editingAccount.stripPrefix || "",
@@ -412,6 +417,7 @@ export function Settings() {
       enabled: editingAccount?.enabled ?? true,
       autoRecord: form.autoRecord,
       srtpMode: form.srtpMode,
+      showCallerVerification: form.showCallerVerification,
       codecs: form.codecs,
       autoCountryCode: form.autoCountryCode,
       stripPrefix: form.stripPrefix.trim() || undefined,
@@ -1259,6 +1265,8 @@ export function Settings() {
 
           <Collapse in={showContactsSettings}>
             <Box sx={{ px: 2, pb: 2 }}>
+              <AppLockSetting />
+
               {/* System Contacts (macOS only for now) */}
               <Box
                 sx={{
@@ -1692,6 +1700,20 @@ export function Settings() {
                   {t("settings.autoRecordNote")}
                 </Typography>
 
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: 1 }}>
+                  <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                    {t("settings.callerVerification")}
+                  </Typography>
+                  <Switch
+                    checked={form.showCallerVerification}
+                    onChange={(e) => setForm(f => ({ ...f, showCallerVerification: e.target.checked }))}
+                    size="small"
+                  />
+                </Box>
+                <Typography variant="caption" sx={{ color: "text.disabled", mt: -0.5 }}>
+                  {t("settings.callerVerificationNote")}
+                </Typography>
+
                 {/* Dialing Rules */}
                 <Divider sx={{ my: 1.5 }} />
                 <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
@@ -1742,7 +1764,7 @@ export function Settings() {
                     {t("settings.srtpMode")}
                   </Typography>
                   <Box sx={{ display: "flex", gap: 1 }}>
-                    {(["disabled", "sdes"] as const).map((mode) => (
+                    {(["disabled", "sdes", "sdes-required"] as const).map((mode) => (
                       <Chip
                         key={mode}
                         label={t(`settings.srtp.${mode}`)}
@@ -1760,6 +1782,11 @@ export function Settings() {
                   <Typography variant="caption" sx={{ color: "text.disabled", mt: 0.5, display: "block" }}>
                     {t("settings.srtpModeNote")}
                   </Typography>
+                  {form.srtpMode === "sdes-required" && (
+                    <Typography variant="caption" sx={{ color: "text.secondary", mt: 0.5, display: "block" }}>
+                      {t("settings.srtpRequiredNote")}
+                    </Typography>
+                  )}
                   {/* SDES keys ride in the signalling: without TLS they are readable. */}
                   {sdesKeysExposed(form.srtpMode, form.transport) && (
                     <Typography

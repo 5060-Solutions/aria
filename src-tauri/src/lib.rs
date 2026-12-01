@@ -1,4 +1,5 @@
 mod ai;
+mod app_lock;
 mod audio_test;
 mod ble;
 mod calendar_file;
@@ -351,6 +352,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_lock::app_lock_availability,
+            app_lock::app_lock_unlock,
             focus::os_focus_state,
             commands::pbx_me_extension_id,
             headset::headset_set_enabled,

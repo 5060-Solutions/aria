@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { parseAppLockIdleMinutes } from "../utils/appLock";
 import type {
   SipAccount,
   StoredAccount,
@@ -181,6 +182,12 @@ interface AppState {
   // Recordings
   recordingsDirectory: string | null;
   setRecordingsDirectory: (path: string | null) => void;
+
+  // App lock: off by default. See src/components/applock.
+  appLockEnabled: boolean;
+  appLockIdleMinutes: number;
+  setAppLockEnabled: (enabled: boolean) => void;
+  setAppLockIdleMinutes: (minutes: number) => void;
 
   // Presence
   presenceMap: Record<string, PresenceState>;
@@ -739,6 +746,17 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     // Recordings
+    appLockEnabled: localStorage.getItem("aria_app_lock_enabled") === "true",
+    appLockIdleMinutes: parseAppLockIdleMinutes(localStorage.getItem("aria_app_lock_idle_minutes")),
+    setAppLockEnabled: (enabled) => {
+      localStorage.setItem("aria_app_lock_enabled", String(enabled));
+      set({ appLockEnabled: enabled });
+    },
+    setAppLockIdleMinutes: (minutes) => {
+      const value = parseAppLockIdleMinutes(String(minutes));
+      localStorage.setItem("aria_app_lock_idle_minutes", String(value));
+      set({ appLockIdleMinutes: value });
+    },
     recordingsDirectory: localStorage.getItem("aria_recordings_dir"),
     setRecordingsDirectory: (path) => {
       if (path) {

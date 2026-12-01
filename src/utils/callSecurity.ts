@@ -25,5 +25,5 @@ export function mediaSecurity(srtpActive: boolean, signalingTls: boolean | undef
  * record makes it fall back to TCP or UDP.
  */
 export function sdesKeysExposed(srtpMode: SrtpMode | undefined, transport: TransportType): boolean {
-  return srtpMode === "sdes" && transport !== "tls";
+  return (srtpMode === "sdes" || srtpMode === "sdes-required") && transport !== "tls";
 }
