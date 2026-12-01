@@ -82,7 +82,7 @@ export function useHeadsetControl(): void {
   useEffect(() => {
     if (!enabled) return;
     let unlisten: (() => void) | undefined;
-    let cancelled = false;
+    let canceled = false;
     void listen<HeadsetAction>("headset-action", (e) => {
       // Read the primary call at the moment of the press, not when the
       // listener was set up, so a press after a call change acts on the
@@ -90,11 +90,11 @@ export function useHeadsetControl(): void {
       const plan = planHeadsetAction(e.payload, primaryCall());
       if (plan) void perform(plan).catch((err) => log.error("[headset] action failed:", err));
     }).then((fn) => {
-      if (cancelled) fn();
+      if (canceled) fn();
       else unlisten = fn;
     });
     return () => {
-      cancelled = true;
+      canceled = true;
       unlisten?.();
     };
   }, [enabled]);
