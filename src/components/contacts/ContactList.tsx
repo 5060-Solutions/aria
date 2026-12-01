@@ -1,4 +1,5 @@
-import { useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
+import { useSearchUiStore, type FocusRequest } from "../../stores/searchStore";
 import {
   Box,
   List,
@@ -420,6 +421,19 @@ export function ContactList() {
   const activeAccount = accounts.find((a) => a.id === activeAccountId);
 
   const [search, setSearch] = useState("");
+  // A contact the search palette chose: the list filters to it. Applied while
+  // rendering, as React documents for state that follows a changed input, and
+  // the request is cleared from the store afterwards.
+  const focus = useSearchUiStore((s) => s.focus);
+  const clearFocus = useSearchUiStore((s) => s.clearFocus);
+  const [seenFocus, setSeenFocus] = useState<FocusRequest | null>(null);
+  if (focus !== seenFocus) {
+    setSeenFocus(focus);
+    if (focus?.view === "contacts") setSearch(focus.query);
+  }
+  useEffect(() => {
+    if (focus?.view === "contacts") clearFocus();
+  }, [focus, clearFocus]);
   const ownDomain = useAppStore((s) => s.accounts.find((a) => a.id === s.activeAccountId)?.domain ?? "");
   const defaultCountry = useAppStore((s) => s.defaultCountry) as CountryCode;
   const [dialogOpen, setDialogOpen] = useState(false);

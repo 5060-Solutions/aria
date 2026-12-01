@@ -1995,7 +1995,17 @@ pub async fn voicemail_delete(
 ) -> Result<(), VoicemailError> {
     let mailbox = bindings.resolve(&mailbox.account_id)?;
     let password = voicemail_password(&mailbox.account_id).await?;
-    state.delete(&mailbox, &password, &message_id).await
+    state.delete(&mailbox, &password, &message_id).await?;
+    // The message is gone from the PBX, so its on-device transcript goes too.
+    // A failure here leaves a stale row, which does no harm, so it is only logged.
+    if let Err(e) = crate::ai::forget_voicemail_transcript(
+        &mailbox.account_id,
+        &message_id,
+        crate::ai::delete_insight,
+    ) {
+        log::warn!("could not remove the transcript of a deleted voicemail: {e}");
+    }
+    Ok(())
 }
 
 /// The message's audio (WAV) as raw bytes over the binary IPC channel; the
@@ -2011,6 +2021,85 @@ pub async fn voicemail_audio(
     let password = voicemail_password(&mailbox.account_id).await?;
     let bytes = state.audio(&mailbox, &password, &message_id).await?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Transcribe a voicemail with the speech model on this device.
+///
+/// A transcript already stored is returned without fetching the audio again.
+/// The audio is read from the PBX as it already is for playback, and the
+/// transcription runs locally; nothing new is sent anywhere.
+#[tauri::command]
+pub async fn voicemail_transcribe_local(
+    mailbox: Mailbox,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    message_id: String,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+) -> Result<crate::ai::AiInsightDto, String> {
+    if !crate::ai::ai_available() {
+        return Err("this build was made without transcription support".to_string());
+    }
+    let key = crate::ai::voicemail_call_id(&mailbox.account_id, &message_id);
+    if let Some(stored) = crate::ai::insight(&key)? {
+        if crate::ai::is_voicemail_transcript_cached(&stored) {
+            return Ok(stored);
+        }
+    }
+    let mailbox = bindings
+        .resolve(&mailbox.account_id)
+        .map_err(|e| e.to_string())?;
+    let password = voicemail_password(&mailbox.account_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let wav = state
+        .audio(&mailbox, &password, &message_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    // Inference takes seconds to minutes, so it runs off the async runtime.
+    let account_id = mailbox.account_id.clone();
+    match tokio::task::spawn_blocking(move || {
+        crate::ai::transcribe_voicemail(&account_id, &message_id, &wav)
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(e) => Err(format!("transcription task failed: {e}")),
+    }
+}
+
+/// The transcript already made for this voicemail on this device, or null.
+/// Never fetches audio and never runs the model.
+#[tauri::command]
+pub fn voicemail_stored_transcript(
+    mailbox: Mailbox,
+    message_id: String,
+) -> Result<Option<crate::ai::AiInsightDto>, String> {
+    if !crate::ai::ai_available() {
+        return Ok(None);
+    }
+    let key = crate::ai::voicemail_call_id(&mailbox.account_id, &message_id);
+    Ok(crate::ai::insight(&key)?.filter(crate::ai::is_voicemail_transcript_cached))
+}
+
+/// Write an iCalendar file to the app's private cache folder and hand it to the
+/// OS, which opens it in the user's calendar app. Going through the OS needs no
+/// calendar permission, and the user confirms the event in their own app.
+#[tauri::command]
+pub fn open_calendar_file(
+    app: tauri::AppHandle,
+    file_name: String,
+    contents: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join(crate::calendar_file::DIR_NAME);
+    let stem = crate::ai::safe_file_stem(&file_name);
+    let path = crate::calendar_file::write_new(&dir, &stem, &contents)?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 // ── Business texting (Aria PBX) ─────────────────────────────────────────────
