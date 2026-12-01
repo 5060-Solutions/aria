@@ -699,5 +699,20 @@
     "headsetControlHint": "Answer, hang up, mute and hold from a USB telephony headset (Jabra, Poly, Yealink). Off by default.",
     "focusDnd": "Match OS Focus",
     "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Works on macOS 12 or later, where Aria asks your permission the first time, and on GNOME. Not available on Windows yet."
+  },
+  "captions": {
+    "enable": "Live captions",
+    "enableHint": "Caption the other person on the call screen, using the on-device speech model from Transcription. Nothing is saved. Off by default.",
+    "includeMine": "Caption my side too",
+    "includeMineHint": "Also caption what your microphone picks up. This transcribes your own voice, on this computer only. Off by default.",
+    "notBuiltHint": "This build was made without on-device transcription.",
+    "panelTitle": "Live captions",
+    "listening": "Listening...",
+    "you": "You",
+    "them": "Them",
+    "modelMissing": "Live captions need the on-device speech model. Download one under Transcription in Settings.",
+    "notBuilt": "This build of Aria was made without on-device transcription, so live captions are not available.",
+    "unavailable": "Live captions could not start for this call.",
+    "missed": "Some speech was skipped because captions fell behind."
   }
 }
