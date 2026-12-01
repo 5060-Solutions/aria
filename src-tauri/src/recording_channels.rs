@@ -5,6 +5,14 @@
 //! as decoded from RTP (its RX path). Both are at the codec's rate, so the
 //! recording keeps the two sides apart and transcription can say who spoke.
 //!
+//! The two channels share one clock: rtp-engine places each side's audio at
+//! the moment it was heard, padding gaps with silence, so sample N of both
+//! channels is the same instant of the call. A segment's start time is
+//! measured from sample 0, so it is the same instant on either side. That
+//! holds for recordings made by rtp-engine builds with time-aligned recording
+//! (the rtp-engine change this one depends on). Earlier stereo recordings
+//! were not aligned, and their segments cannot be ordered against each other.
+//!
 //! Recordings from older builds are mono: one mixed track, with both sides in
 //! it. They are transcribed as they always were, every segment attributed to
 //! the remote side, because there is nothing to separate them with.
@@ -20,7 +28,13 @@ pub enum Legs {
     /// A single mixed track: a mono recording.
     Mixed { rate: u32, samples: Vec<i16> },
     /// rtp-engine's stereo layout, one leg per channel. Both legs have the
-    /// same length: a stereo frame carries one sample for each side.
+    /// same length, and sample N of each is the same instant of the call.
+    ///
+    /// The local leg is tapped after rtp-engine's echo cancellation and noise
+    /// suppression, when the host has them on. So remote speech that leaks
+    /// from the speaker into the microphone is reduced on that leg, but not
+    /// guaranteed to be gone: with echo cancellation off, or when the canceller
+    /// misses, the same words can still appear on both legs.
     Split {
         rate: u32,
         local: Vec<i16>,
@@ -85,8 +99,7 @@ pub fn merge_by_start<T>(legs: Vec<Vec<T>>, start_ms: impl Fn(&T) -> u32) -> Vec
 /// Read a recording file as its legs.
 ///
 /// # Errors
-/// A message naming the file when it cannot be read or is not 16-bit PCM with
-/// one or two channels.
+/// A message naming the file when it cannot be read or is not 16-bit PCM.
 pub fn read_legs(path: &Path) -> Result<Legs, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     parse_legs(&bytes).map_err(|e| format!("{}: {e}", path.display()))
@@ -95,8 +108,9 @@ pub fn read_legs(path: &Path) -> Result<Legs, String> {
 /// Decode a WAV file's bytes into its legs.
 ///
 /// # Errors
-/// If the bytes are not RIFF/WAVE, are not uncompressed 16-bit PCM, have
-/// anything but one or two channels, or have no data chunk.
+/// If the bytes are not RIFF/WAVE, are not uncompressed 16-bit PCM, or have no
+/// data chunk. Two channels are split into legs; any other count is averaged
+/// to one mixed track.
 pub fn parse_legs(bytes: &[u8]) -> Result<Legs, String> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("not a RIFF/WAVE file".to_string());
@@ -153,26 +167,41 @@ fn u32_at(bytes: &[u8], o: usize) -> u32 {
 fn decode(data: &[u8], channels: u16, rate: u32) -> Result<Legs, String> {
     // A trailing odd byte is not a whole sample, so `as_chunks` leaves it out.
     let (words, _) = data.as_chunks::<2>();
-    let samples = words.iter().map(|&b| i16::from_le_bytes(b));
+    let samples: Vec<i16> = words.iter().map(|&b| i16::from_le_bytes(b)).collect();
     match channels {
-        1 => Ok(Legs::Mixed {
-            rate,
-            samples: samples.collect(),
-        }),
+        // A zero channel count is read as mono, as it always was.
+        0 | 1 => Ok(Legs::Mixed { rate, samples }),
         2 => {
             // Frame by frame: a trailing partial frame is dropped, so the two
             // legs always come out the same length.
-            let frames: Vec<i16> = samples.collect();
-            let pairs = frames.len() / 2;
-            let local = (0..pairs).map(|i| frames[2 * i]).collect();
-            let remote = (0..pairs).map(|i| frames[2 * i + 1]).collect();
+            let pairs = samples.len() / 2;
+            let local = (0..pairs).map(|i| samples[2 * i]).collect();
+            let remote = (0..pairs).map(|i| samples[2 * i + 1]).collect();
             Ok(Legs::Split {
                 rate,
                 local,
                 remote,
             })
         }
-        n => Err(format!("{n} channels is not a call recording")),
+        // Not a layout rtp-engine writes, but a file with more channels is
+        // still audio: average them to one mixed track, as the mono reader
+        // always did, rather than refusing the recording.
+        n => {
+            let channels = usize::from(n);
+            let divisor = i32::from(n);
+            let mixed = samples
+                .chunks_exact(channels)
+                .map(|frame| {
+                    let sum: i32 = frame.iter().map(|&s| i32::from(s)).sum();
+                    // The mean of i16 values always fits in i16.
+                    i16::try_from(sum / divisor).unwrap_or(0)
+                })
+                .collect();
+            Ok(Legs::Mixed {
+                rate,
+                samples: mixed,
+            })
+        }
     }
 }
 
@@ -435,13 +464,33 @@ mod tests {
         let err = parse_legs(&float).expect_err("float");
         assert!(err.contains("uncompressed"), "{err}");
 
-        let three = wav(3, 8_000, &[1, 2, 3]);
-        assert!(parse_legs(&three).is_err());
-
         let mut no_data = wav(1, 8_000, &[1]);
         let data_at = no_data.windows(4).position(|w| w == b"data").expect("data");
         no_data[data_at..data_at + 4].copy_from_slice(b"junk");
         assert!(parse_legs(&no_data).is_err());
+    }
+
+    #[test]
+    fn more_than_two_channels_are_averaged_to_one_mixed_track_as_before() {
+        // Frames of three channels: (3, 6, 9) averages to 6, (-3, 0, 3) to 0.
+        let three = wav(3, 8_000, &[3, 6, 9, -3, 0, 3]);
+        assert_eq!(
+            parse_legs(&three).expect("three channels"),
+            Legs::Mixed {
+                rate: 8_000,
+                samples: vec![6, 0],
+            }
+        );
+
+        // Four channels, all equal: the average is the value itself.
+        let four = wav(4, 8_000, &[4, 4, 4, 4, -8, -8, -8, -8]);
+        assert_eq!(
+            parse_legs(&four).expect("four channels"),
+            Legs::Mixed {
+                rate: 8_000,
+                samples: vec![4, -8],
+            }
+        );
     }
 
     #[test]
