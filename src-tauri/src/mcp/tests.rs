@@ -960,3 +960,61 @@ async fn hangup_and_hold_do_not_ask() {
 
     h.stop().await;
 }
+
+#[tokio::test]
+async fn a_request_naming_a_foreign_host_or_origin_is_refused() {
+    let h = Harness::start().await;
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initialize_params() });
+    // What a DNS-rebinding page would send: the right port, the wrong name.
+    let rebound = h
+        .request(body.clone())
+        .bearer_auth(&h.token)
+        .header("Host", "attacker.example:80")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rebound.status(), 403);
+    let cross_site = h
+        .request(body.clone())
+        .bearer_auth(&h.token)
+        .header("Origin", "https://attacker.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_site.status(), 403);
+    // A local page or a client that sends no Origin is fine.
+    let local = h
+        .request(body)
+        .bearer_auth(&h.token)
+        .header("Origin", "http://localhost:1420")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(local.status(), 200);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn an_emergency_call_cannot_be_ended_held_or_transferred() {
+    let fake = FakeCalls::new(&[("c1", "connected", "sip:911@pbx")]);
+    let h = Harness::start_with(Some(fake.clone())).await;
+    h.settings.write().await.allow_call_control = true;
+    let dialogs = answer_dialogs(&h, allow);
+
+    for (n, (tool, args)) in [
+        ("hangup_call", json!({ "call_id": "c1" })),
+        ("hold_call", json!({ "call_id": "c1", "held": true })),
+        ("transfer_call", json!({ "call_id": "c1", "target": "200" })),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let reply = h.call_tool(n as u64 + 1, tool, args).await;
+        assert!(error_message(&reply).contains("emergency"), "{tool}: {reply}");
+    }
+    assert!(fake.done().is_empty(), "acted on the emergency call: {:?}", fake.done());
+    assert!(requests(&h).is_empty(), "asked the user instead of refusing");
+
+    dialogs.abort();
+    h.stop().await;
+}

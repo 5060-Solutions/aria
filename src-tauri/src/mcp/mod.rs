@@ -219,7 +219,45 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// Reject anything without the right `Authorization: Bearer` header. The
 /// token itself is never written to the log, whichever way this goes.
+/// Whether `authority` (a `Host` value, or an `Origin` without its scheme)
+/// names this machine's loopback, whatever the port.
+fn is_loopback_authority(authority: &str) -> bool {
+    let host = match authority.strip_prefix('[') {
+        // [::1]:port
+        Some(rest) => rest.split(']').next().unwrap_or_default(),
+        None => authority.rsplit_once(':').map_or(authority, |(h, _)| h),
+    };
+    matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1")
+}
+
+/// Whether a request's `Host` and `Origin` (when it has one) name loopback.
+/// The listener only binds loopback, but a page that rebinds its own name to
+/// 127.0.0.1 reaches it with that name in `Host`; and a browser page anywhere
+/// sends its `Origin`. Both are refused, before the token is looked at.
+fn names_loopback(headers: &axum::http::HeaderMap) -> bool {
+    let host_ok = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_loopback_authority);
+    let origin_ok = match headers.get(header::ORIGIN) {
+        None => true,
+        Some(v) => v
+            .to_str()
+            .ok()
+            .and_then(|o| o.split_once("://"))
+            .is_some_and(|(_, authority)| is_loopback_authority(authority)),
+    };
+    host_ok && origin_ok
+}
+
 async fn require_bearer(State(token): State<SharedToken>, req: Request, next: Next) -> Response {
+    if !names_loopback(req.headers()) {
+        return (
+            StatusCode::FORBIDDEN,
+            "Forbidden: the Aria MCP server only answers requests addressed to this machine",
+        )
+            .into_response();
+    }
     let presented = req
         .headers()
         .get(header::AUTHORIZATION)
