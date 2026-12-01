@@ -680,12 +680,10 @@
     "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Pas encore disponible sur macOS ni Windows."
   },
   "captions": {
-    "settingsTitle": "Sous-titres en direct",
-    "settingsIntro": "Affiche ce qui se dit pendant un appel, sur cet appareil",
     "enable": "Sous-titres en direct",
     "enableHint": "Sous-titre votre interlocuteur sur l'écran d'appel avec le modèle vocal de l'appareil de la Transcription. Rien n'est enregistré. Désactivé par défaut.",
     "includeMine": "Sous-titrer aussi ma voix",
-    "includeMineHint": "Sous-titre aussi ce que capte votre micro. Désactivé par défaut.",
+    "includeMineHint": "Sous-titre aussi ce que capte votre micro. Cela transcrit votre propre voix, uniquement sur cet ordinateur. Désactivé par défaut.",
     "notBuiltHint": "Cette version a été créée sans transcription sur l'appareil.",
     "panelTitle": "Sous-titres en direct",
     "listening": "À l'écoute...",

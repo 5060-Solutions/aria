@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_CAPTION_LINES,
   appendCaptionLine,
+  callsToRetry,
   captionNotice,
+  hasSpeechModel,
   shouldCaption,
   type CaptionLine,
 } from "./liveCaptions";
@@ -55,6 +57,29 @@ describe("appendCaptionLine", () => {
   });
 });
 
+describe("hasSpeechModel", () => {
+  it("is true once a speech model is installed", () => {
+    expect(hasSpeechModel([{ kind: "stt", installed: true }])).toBe(true);
+  });
+
+  it("ignores models that are not speech models or not installed", () => {
+    expect(hasSpeechModel([])).toBe(false);
+    expect(hasSpeechModel([{ kind: "stt", installed: false }])).toBe(false);
+    expect(hasSpeechModel([{ kind: "llm", installed: true }])).toBe(false);
+  });
+});
+
+describe("callsToRetry", () => {
+  it("lists the wanted calls that stopped for want of a model", () => {
+    const notice = { a: "model-missing", b: "no-media", c: "model-missing" };
+    expect(callsToRetry(notice, ["a", "b"])).toEqual(["a"]);
+  });
+
+  it("is empty when no call is waiting for a model", () => {
+    expect(callsToRetry({ a: "disabled" }, ["a"])).toEqual([]);
+  });
+});
+
 describe("captionNotice", () => {
   it("names the problem the person can fix", () => {
     expect(captionNotice("model-missing")).toBe("captions.modelMissing");
@@ -63,6 +88,10 @@ describe("captionNotice", () => {
 
   it("says nothing for a setting that is simply off", () => {
     expect(captionNotice("disabled")).toBeNull();
+  });
+
+  it("says nothing for a start that a stop or a newer start replaced", () => {
+    expect(captionNotice("canceled")).toBeNull();
   });
 
   it("falls back to a generic message for anything else", () => {

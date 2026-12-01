@@ -1,10 +1,18 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "../stores/appStore";
 import { useCaptionsStore } from "../stores/captionsStore";
-import { shouldCaption, type CaptionLine } from "../utils/liveCaptions";
+import {
+  callsToRetry,
+  hasSpeechModel,
+  shouldCaption,
+  type CaptionLine,
+} from "../utils/liveCaptions";
 import { log } from "../utils/log";
+
+/** How often to look for a newly installed speech model while captions wait for one. */
+const MODEL_RECHECK_MS = 3000;
 
 interface LineEvent extends CaptionLine {
   callId: string;
@@ -37,6 +45,11 @@ export function useLiveCaptions(): void {
     ),
   );
   const present = useAppStore((s) => JSON.stringify(s.activeCalls.map((c) => c.id).sort()));
+  // Calls stopped for want of a speech model, as a string for the same reason.
+  const waitingForModel = useCaptionsStore((s) =>
+    JSON.stringify(callsToRetry(s.notice, JSON.parse(wanted) as string[]).sort()),
+  );
+  const [retry, setRetry] = useState(0);
   const started = useRef(new Map<string, boolean>());
 
   useEffect(() => {
@@ -81,11 +94,38 @@ export function useLiveCaptions(): void {
       running.set(id, includeMine);
       useCaptionsStore.getState().setNotice(id, null);
       void invoke("captions_start", { callId: id }).catch((code: unknown) => {
+        // A stop or a newer start replaced this one while the model loaded.
+        // Whatever replaced it owns the state now.
+        if (code === "canceled") return;
         running.delete(id);
         useCaptionsStore.getState().setNotice(id, String(code));
       });
     }
-  }, [wanted, includeMine]);
+  }, [wanted, includeMine, retry]);
+
+  // A model installed mid-call, while the notice says there is none: start the
+  // captions that were refused. There is no install event, so look now and then.
+  useEffect(() => {
+    const waiting: string[] = JSON.parse(waitingForModel);
+    if (waiting.length === 0) return;
+    let canceled = false;
+    const timer = setInterval(() => {
+      invoke<Array<{ kind: string; installed: boolean }>>("ai_models")
+        .then((models) => {
+          if (canceled || !hasSpeechModel(models)) return;
+          for (const id of waiting) {
+            started.current.delete(id);
+            useCaptionsStore.getState().setNotice(id, null);
+          }
+          setRetry((n) => n + 1);
+        })
+        .catch((e) => log.warn("[captions] could not check for a speech model:", e));
+    }, MODEL_RECHECK_MS);
+    return () => {
+      canceled = true;
+      clearInterval(timer);
+    };
+  }, [waitingForModel]);
 
   useEffect(() => {
     const ids: string[] = JSON.parse(present);

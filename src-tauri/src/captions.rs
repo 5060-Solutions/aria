@@ -317,11 +317,60 @@ impl Shared {
     }
 }
 
-/// What the recognizer says about silence and music, which is not a caption.
-fn caption_text(raw: &str) -> Option<String> {
+/// A chunk quieter than this (RMS, 16-bit scale) is mostly line noise, and
+/// Whisper tends to invent sign-offs for it.
+const LOW_ENERGY_RMS: f32 = 200.0;
+
+/// Phrases Whisper is known to produce on silence and noise. Matched on the
+/// whole text, ignoring case and punctuation, whatever the chunk's energy.
+const FILLERS: [&str; 7] = [
+    "you",
+    "bye",
+    "bye bye",
+    "thank you",
+    "thanks",
+    "thanks for watching",
+    "thank you for watching",
+];
+
+/// Longer invented phrases, dropped only when the chunk is quiet.
+const QUIET_PHRASES: [&str; 4] = [
+    "thanks for watching",
+    "thank you for watching",
+    "subtitles by",
+    "amara org",
+];
+
+/// The text in lower case with punctuation and extra spaces removed.
+fn plain(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_lowercase().next().unwrap_or(c)
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What the recognizer says about silence and music, which is not a caption,
+/// and the stock phrases it makes up for noise. `samples` is the chunk the text
+/// came from: its energy tells a real sign-off from an invented one.
+fn caption_text(raw: &str, samples: &[i16]) -> Option<String> {
     let text = raw.trim();
     let bracketed = |open: char, close: char| text.starts_with(open) && text.ends_with(close);
     if text.is_empty() || bracketed('[', ']') || bracketed('(', ')') || bracketed('*', '*') {
+        return None;
+    }
+    let plain = plain(text);
+    if FILLERS.contains(&plain.as_str()) {
+        return None;
+    }
+    if rms(samples) < LOW_ENERGY_RMS && QUIET_PHRASES.iter().any(|p| plain.contains(p)) {
         return None;
     }
     Some(text.to_string())
@@ -490,7 +539,7 @@ fn transcribe_loop(
         }
         match result {
             Ok(raw) => {
-                if let Some(text) = caption_text(&raw) {
+                if let Some(text) = caption_text(&raw, &job.chunk.samples) {
                     sink.line(CaptionLine {
                         call_id: call_id.to_string(),
                         id: shared.next_id.fetch_add(1, Relaxed),
@@ -561,6 +610,9 @@ pub enum CaptionError {
     NoMedia,
     /// The recognizer could not be started.
     Engine(String),
+    /// A stop (hold, hang-up, setting change) or a newer start came while this
+    /// one was loading the model, so it was abandoned.
+    Canceled,
 }
 
 impl CaptionError {
@@ -571,6 +623,7 @@ impl CaptionError {
             Self::ModelMissing => "model-missing".to_string(),
             Self::NoMedia => "no-media".to_string(),
             Self::Engine(e) => format!("engine: {e}"),
+            Self::Canceled => "canceled".to_string(),
         }
     }
 }
@@ -585,6 +638,51 @@ pub fn gate(settings: &CaptionSettings, ai_built: bool) -> Result<(), CaptionErr
         return Err(CaptionError::AiUnavailable);
     }
     Ok(())
+}
+
+/// One loaded recognizer shared by every session that uses the same model.
+/// It holds only a weak reference, so the model is freed when the last session
+/// drops it, and the lock is held across a load, so two starts at once never
+/// leave two copies resident.
+#[cfg(any(feature = "ai", test))]
+pub struct ModelCache<T: ?Sized> {
+    slot: std::sync::Mutex<Option<(String, std::sync::Weak<T>)>>,
+}
+
+#[cfg(any(feature = "ai", test))]
+impl<T: ?Sized> ModelCache<T> {
+    pub const fn new() -> Self {
+        Self {
+            slot: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The model called `key`: the loaded one if some session still holds it,
+    /// else whatever `load` makes.
+    pub fn get_or_load(
+        &self,
+        key: &str,
+        load: impl FnOnce() -> Result<std::sync::Arc<T>, CaptionError>,
+    ) -> Result<std::sync::Arc<T>, CaptionError> {
+        let mut slot = self.slot.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((k, weak)) = slot.as_ref() {
+            if k == key {
+                if let Some(model) = weak.upgrade() {
+                    return Ok(model);
+                }
+            }
+        }
+        let model = load()?;
+        *slot = Some((key.to_string(), std::sync::Arc::downgrade(&model)));
+        Ok(model)
+    }
+}
+
+#[cfg(any(feature = "ai", test))]
+impl<T: ?Sized> Default for ModelCache<T> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Hands out a call's taps. The SIP manager is the real one.
@@ -632,6 +730,11 @@ pub struct CaptionManager {
     settings_path: Option<std::path::PathBuf>,
     settings: std::sync::Mutex<CaptionSettings>,
     sessions: std::sync::Mutex<std::collections::HashMap<String, CaptionSession>>,
+    /// The start in flight for each call, by ticket. A stop, or a newer start,
+    /// takes the ticket away, and the start then abandons itself instead of
+    /// subscribing to a call that has since been held or ended.
+    pending: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    next_ticket: std::sync::atomic::AtomicU64,
 }
 
 impl CaptionManager {
@@ -644,6 +747,8 @@ impl CaptionManager {
             settings_path,
             settings: std::sync::Mutex::new(settings),
             sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
+            pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            next_ticket: std::sync::atomic::AtomicU64::new(1),
         }
     }
 
@@ -678,20 +783,75 @@ impl CaptionManager {
         handle: tokio::runtime::Handle,
     ) -> Result<(), CaptionError> {
         gate(&self.settings(), ai_built)?;
+        let ticket = self
+            .next_ticket
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(call_id.to_string(), ticket);
+        let result = self
+            .start_with_ticket(
+                call_id,
+                ticket,
+                ai_built,
+                load_transcriber,
+                provider,
+                sink,
+                handle,
+            )
+            .await;
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        if pending.get(call_id) == Some(&ticket) {
+            pending.remove(call_id);
+        }
+        result
+    }
+
+    fn is_current(&self, call_id: &str, ticket: u64) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(call_id)
+            == Some(&ticket)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn start_with_ticket<P: TapProvider>(
+        &self,
+        call_id: &str,
+        ticket: u64,
+        ai_built: bool,
+        load_transcriber: impl FnOnce() -> Result<Box<dyn ChunkTranscriber>, CaptionError>
+            + Send
+            + 'static,
+        provider: &P,
+        sink: std::sync::Arc<dyn CaptionSink>,
+        handle: tokio::runtime::Handle,
+    ) -> Result<(), CaptionError> {
         let transcriber = tokio::task::spawn_blocking(load_transcriber)
             .await
             .map_err(|e| CaptionError::Engine(e.to_string()))??;
         // Loading takes seconds, during which the setting may have been
-        // turned off. Read it again; off wins.
+        // turned off, or the call held or ended. Check again; the stop wins.
         let settings = self.settings();
         gate(&settings, ai_built)?;
+        if !self.is_current(call_id, ticket) {
+            return Err(CaptionError::Canceled);
+        }
         let sources = provider
             .subscribe(call_id, settings.include_mine)
             .await
             .ok_or(CaptionError::NoMedia)?;
+        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        // The subscribe above is another await, so look once more. `stop`
+        // revokes the ticket before it takes this lock, so a stop either
+        // lands before this check or finds the session inserted below.
+        if !self.is_current(call_id, ticket) {
+            return Err(CaptionError::Canceled);
+        }
         let session =
             CaptionSession::start(call_id.to_string(), sources, transcriber, sink, handle);
-        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         sessions.retain(|_, s| !s.is_finished());
         if let Some(old) = sessions.insert(call_id.to_string(), session) {
             old.stop();
@@ -707,6 +867,10 @@ impl CaptionManager {
     }
 
     pub fn stop(&self, call_id: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(call_id);
         let removed = self
             .sessions
             .lock()
@@ -718,6 +882,10 @@ impl CaptionManager {
     }
 
     pub fn stop_all(&self) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
         let all: Vec<CaptionSession> = self
             .sessions
             .lock()
@@ -748,7 +916,7 @@ struct StatusEvent<'a> {
 impl CaptionSink for TauriSink {
     fn line(&self, line: CaptionLine) {
         use tauri::Emitter;
-        if let Err(e) = self.app.emit("call-caption", &line) {
+        if let Err(e) = self.app.emit_to("main", "call-caption", &line) {
             log::warn!("captions: could not emit a line: {e}");
         }
     }
@@ -760,7 +928,7 @@ impl CaptionSink for TauriSink {
             running,
             stats,
         };
-        if let Err(e) = self.app.emit("call-caption-status", &event) {
+        if let Err(e) = self.app.emit_to("main", "call-caption-status", &event) {
             log::warn!("captions: could not emit status: {e}");
         }
     }
@@ -1148,7 +1316,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn when_the_call_ends_the_tap_closes_and_everything_is_released() {
         let (mut feed, src) = fake_tap(16_000, 64);
-        let (t, _) = scripted(&["bye"]);
+        let (t, _) = scripted(&["see you tomorrow"]);
         let (session, sink) = start(
             Sources {
                 remote: Box::new(src),
@@ -1160,7 +1328,7 @@ mod tests {
         feed.send(&[silence(300), tone(900)].concat()).await;
         drop(feed);
         wait_until("session end", || session.is_finished());
-        assert_eq!(sink.texts(), vec!["bye"]);
+        assert_eq!(sink.texts(), vec!["see you tomorrow"]);
         assert!(sink.ended());
     }
 
@@ -1747,5 +1915,217 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(before, after);
+    }
+
+    // ── stale starts, hallucinations, model sharing ─────────────────────────
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stopping_while_the_model_loads_wins() {
+        let m = manager(true, false);
+        let provider = FakeProvider::new(true);
+        let m2 = m.clone();
+        let r = m
+            .start(
+                "c1",
+                true,
+                move || -> Loaded {
+                    // The call went on hold while the model was loading.
+                    m2.stop("c1");
+                    Ok(scripted(&[]).0)
+                },
+                &provider,
+                Arc::new(TestSink::default()),
+                tokio::runtime::Handle::current(),
+            )
+            .await;
+        assert_eq!(r, Err(CaptionError::Canceled));
+        assert!(provider.asks().is_empty(), "a stopped call was tapped");
+        assert!(!m.is_running("c1"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ending_every_session_while_the_model_loads_wins() {
+        let m = manager(true, false);
+        let provider = FakeProvider::new(true);
+        let m2 = m.clone();
+        let r = m
+            .start(
+                "c1",
+                true,
+                move || -> Loaded {
+                    m2.stop_all();
+                    Ok(scripted(&[]).0)
+                },
+                &provider,
+                Arc::new(TestSink::default()),
+                tokio::runtime::Handle::current(),
+            )
+            .await;
+        assert_eq!(r, Err(CaptionError::Canceled));
+        assert!(provider.asks().is_empty());
+        assert!(!m.is_running("c1"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stopping_another_call_does_not_cancel_a_load() {
+        let m = manager(true, false);
+        let provider = FakeProvider::new(true);
+        let m2 = m.clone();
+        let r = m
+            .start(
+                "c1",
+                true,
+                move || -> Loaded {
+                    m2.stop("c2");
+                    Ok(scripted(&[]).0)
+                },
+                &provider,
+                Arc::new(TestSink::default()),
+                tokio::runtime::Handle::current(),
+            )
+            .await;
+        assert_eq!(r, Ok(()));
+        assert!(m.is_running("c1"));
+        m.stop("c1");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stop_then_a_new_start_during_a_load_leaves_only_the_new_one() {
+        let m = manager(true, false);
+        let provider = FakeProvider::new(true);
+        let m2 = m.clone();
+        // The first start is slow and the call is held while it loads. Then
+        // the call resumes and starts again.
+        let r1 = m
+            .start(
+                "c1",
+                true,
+                move || -> Loaded {
+                    m2.stop("c1");
+                    Ok(scripted(&[]).0)
+                },
+                &provider,
+                Arc::new(TestSink::default()),
+                tokio::runtime::Handle::current(),
+            )
+            .await;
+        assert_eq!(r1, Err(CaptionError::Canceled));
+        let loads = Arc::new(AtomicU64::new(0));
+        let r2 = m
+            .start(
+                "c1",
+                true,
+                loader(&loads),
+                &provider,
+                Arc::new(TestSink::default()),
+                tokio::runtime::Handle::current(),
+            )
+            .await;
+        assert_eq!(r2, Ok(()));
+        assert!(m.is_running("c1"));
+        m.stop("c1");
+    }
+
+    fn quiet() -> Vec<i16> {
+        vec![40; 16_000]
+    }
+
+    #[test]
+    fn whisper_sign_offs_are_not_captions() {
+        let loud = tone(900);
+        for filler in ["Thank you.", "you", "Bye.", "Thanks for watching!", " thank you "] {
+            assert_eq!(caption_text(filler, &loud), None, "{filler}");
+            assert_eq!(caption_text(filler, &quiet()), None, "{filler}");
+        }
+    }
+
+    #[test]
+    fn invented_phrases_on_a_quiet_chunk_are_dropped_but_speech_is_kept() {
+        let text = "Thanks for watching, see you next time";
+        assert_eq!(caption_text(text, &quiet()), None);
+        assert_eq!(caption_text(text, &tone(900)).as_deref(), Some(text));
+        assert_eq!(
+            caption_text("Thank you for calling", &tone(900)).as_deref(),
+            Some("Thank you for calling")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hallucinated_filler_never_reaches_the_sink() {
+        let (mut feed, src) = fake_tap(16_000, 64);
+        let (t, _) = scripted(&["Thank you.", "real words"]);
+        let (session, sink) = start(
+            Sources {
+                remote: Box::new(src),
+                mic: None,
+            },
+            t,
+        );
+        for _ in 0..2 {
+            feed.send(&utterance()).await;
+        }
+        wait_until("the real line", || !sink.texts().is_empty());
+        assert_eq!(sink.texts(), vec!["real words"]);
+        session.stop();
+    }
+
+    #[test]
+    fn one_model_is_loaded_for_all_users_and_freed_after_the_last() {
+        let cache: ModelCache<String> = ModelCache::new();
+        let loads = AtomicU64::new(0);
+        let load = |name: &str| {
+            let name = name.to_string();
+            let loads = &loads;
+            move || {
+                loads.fetch_add(1, Ordering::Relaxed);
+                Ok(Arc::new(name))
+            }
+        };
+        let a = cache.get_or_load("base", load("base")).unwrap();
+        let b = cache.get_or_load("base", load("base")).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(loads.load(Ordering::Relaxed), 1);
+        let weak = Arc::downgrade(&a);
+        drop(a);
+        assert!(weak.upgrade().is_some(), "freed while still in use");
+        drop(b);
+        assert!(weak.upgrade().is_none(), "the cache kept the model alive");
+        let _c = cache.get_or_load("base", load("base")).unwrap();
+        assert_eq!(loads.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_different_model_is_not_served_from_the_cache() {
+        let cache: ModelCache<String> = ModelCache::new();
+        let a = cache
+            .get_or_load("tiny", || Ok(Arc::new("tiny".to_string())))
+            .unwrap();
+        let b = cache
+            .get_or_load("base", || Ok(Arc::new("base".to_string())))
+            .unwrap();
+        assert_eq!((a.as_str(), b.as_str()), ("tiny", "base"));
+    }
+
+    #[test]
+    fn concurrent_starts_load_the_model_once() {
+        let cache: Arc<ModelCache<String>> = Arc::new(ModelCache::new());
+        let loads = Arc::new(AtomicU64::new(0));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let (cache, loads) = (cache.clone(), loads.clone());
+                std::thread::spawn(move || {
+                    cache
+                        .get_or_load("base", || {
+                            loads.fetch_add(1, Ordering::Relaxed);
+                            std::thread::sleep(Duration::from_millis(50));
+                            Ok(Arc::new("base".to_string()))
+                        })
+                        .unwrap()
+                })
+            })
+            .collect();
+        let models: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(loads.load(Ordering::Relaxed), 1);
+        assert!(models.windows(2).all(|w| Arc::ptr_eq(&w[0], &w[1])));
     }
 }

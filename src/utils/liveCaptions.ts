@@ -31,6 +31,16 @@ export function appendCaptionLine(lines: CaptionLine[], next: CaptionLine): Capt
   return all.length > MAX_CAPTION_LINES ? all.slice(all.length - MAX_CAPTION_LINES) : all;
 }
 
+/** Whether a speech-to-text model is installed, from the model list the Transcription settings use. */
+export function hasSpeechModel(models: Array<{ kind: string; installed: boolean }>): boolean {
+  return models.some((m) => m.kind === "stt" && m.installed);
+}
+
+/** The wanted calls whose captions stopped because no model was installed. */
+export function callsToRetry(notice: Record<string, string>, wanted: string[]): string[] {
+  return wanted.filter((id) => notice[id] === "model-missing");
+}
+
 /**
  * The locale key explaining why captions did not start, from the backend's
  * refusal code. `null` for a setting that is simply off: nothing to explain.
@@ -38,6 +48,7 @@ export function appendCaptionLine(lines: CaptionLine[], next: CaptionLine): Capt
 export function captionNotice(code: string): string | null {
   switch (code) {
     case "disabled":
+    case "canceled":
       return null;
     case "model-missing":
       return "captions.modelMissing";

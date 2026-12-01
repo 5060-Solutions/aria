@@ -680,12 +680,10 @@
     "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Unter macOS und Windows noch nicht verfügbar."
   },
   "captions": {
-    "settingsTitle": "Live-Untertitel",
-    "settingsIntro": "Zeigt auf diesem Gerät, was im Gespräch gesagt wird",
     "enable": "Live-Untertitel",
     "enableHint": "Untertitelt die Gegenseite auf dem Anrufbildschirm mit dem Sprachmodell des Geräts aus der Transkription. Es wird nichts gespeichert. Standardmäßig aus.",
     "includeMine": "Auch meine Seite untertiteln",
-    "includeMineHint": "Untertitelt auch, was Ihr Mikrofon aufnimmt. Standardmäßig aus.",
+    "includeMineHint": "Untertitelt auch, was Ihr Mikrofon aufnimmt. Dabei wird Ihre eigene Stimme transkribiert, nur auf diesem Computer. Standardmäßig aus.",
     "notBuiltHint": "Diese Version wurde ohne Transkription auf dem Gerät erstellt.",
     "panelTitle": "Live-Untertitel",
     "listening": "Hört zu...",

@@ -680,12 +680,10 @@
     "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Not available on macOS or Windows yet."
   },
   "captions": {
-    "settingsTitle": "Live captions",
-    "settingsIntro": "Show what is said during a call, on this device",
     "enable": "Live captions",
     "enableHint": "Caption the other person on the call screen, using the on-device speech model from Transcription. Nothing is saved. Off by default.",
     "includeMine": "Caption my side too",
-    "includeMineHint": "Also caption what your microphone picks up. Off by default.",
+    "includeMineHint": "Also caption what your microphone picks up. This transcribes your own voice, on this computer only. Off by default.",
     "notBuiltHint": "This build was made without on-device transcription.",
     "panelTitle": "Live captions",
     "listening": "Listening...",

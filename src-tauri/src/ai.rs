@@ -344,13 +344,20 @@ mod enabled {
             .or_else(|| installed.first().cloned())
     }
 
+    /// The loaded caption recognizer, shared by every call captioning with the
+    /// same model and freed when the last of them stops.
+    static CAPTION_MODEL: crate::captions::ModelCache<dyn aria_ai_core::stt::Transcriber> =
+        crate::captions::ModelCache::new();
+
     /// The recognizer for live captions, from the installed speech models.
     /// Loading takes seconds and memory in proportion to the model, so callers
-    /// run it off the runtime.
+    /// run it off the runtime. Calls share one loaded copy: holding and
+    /// resuming a call does not load the model again while another call still
+    /// uses it.
     pub fn caption_transcriber(
     ) -> Result<Box<dyn crate::captions::ChunkTranscriber>, crate::captions::CaptionError> {
         use crate::captions::CaptionError;
-        let loaded = with(|d| {
+        let id = with(|d| {
             let installed: Vec<String> = d
                 .engine
                 .installed_models()
@@ -362,16 +369,14 @@ mod enabled {
                         .is_ok_and(|m| m.kind == ModelKind::Stt)
                 })
                 .collect();
-            let Some(id) = pick_caption_model(&installed) else {
-                return Ok(None);
-            };
-            d.engine
-                .transcriber(&id)
-                .map(Some)
-                .map_err(|e| e.to_string())
+            Ok(pick_caption_model(&installed))
         })
-        .map_err(CaptionError::Engine)?;
-        let transcriber = loaded.ok_or(CaptionError::ModelMissing)?;
+        .map_err(CaptionError::Engine)?
+        .ok_or(CaptionError::ModelMissing)?;
+        let transcriber = CAPTION_MODEL.get_or_load(&id, || {
+            with(|d| d.engine.transcriber(&id).map_err(|e| e.to_string()))
+                .map_err(CaptionError::Engine)
+        })?;
         Ok(Box::new(WhisperChunks(transcriber)))
     }
 

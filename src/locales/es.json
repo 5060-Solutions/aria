@@ -680,12 +680,10 @@
     "focusDndHint": "Activa No molestar en esta cuenta mientras el equipo está en Foco, y lo desactiva después. Todavía no disponible en macOS ni en Windows."
   },
   "captions": {
-    "settingsTitle": "Subtítulos en vivo",
-    "settingsIntro": "Muestra lo que se dice durante una llamada, en este dispositivo",
     "enable": "Subtítulos en vivo",
     "enableHint": "Subtitula a la otra persona en la pantalla de la llamada con el modelo de voz del dispositivo de Transcripción. No se guarda nada. Desactivado de forma predeterminada.",
     "includeMine": "Subtitular también mi voz",
-    "includeMineHint": "Subtitula también lo que capta su micrófono. Desactivado de forma predeterminada.",
+    "includeMineHint": "Subtitula también lo que capta su micrófono. Transcribe su propia voz, solo en este equipo. Desactivado de forma predeterminada.",
     "notBuiltHint": "Esta versión se creó sin transcripción en el dispositivo.",
     "panelTitle": "Subtítulos en vivo",
     "listening": "Escuchando...",
