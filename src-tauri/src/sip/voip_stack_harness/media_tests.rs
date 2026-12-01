@@ -1040,6 +1040,36 @@ async fn a_required_call_refuses_a_reinvite_that_drops_encryption() {
     mgr.hangup(&call_id).await.unwrap();
 }
 
+/// A required account rings on a 183 that carries plain RTP. The 183 is a
+/// ring, not media: no early-media session starts, so nothing plays in the
+/// clear. The caller still hears ringing locally.
+#[tokio::test]
+async fn a_required_account_does_not_start_plain_early_media_on_a_183() {
+    let (pbx, _seen) = start_pbx_with(InviteReply::PlainEarlyMediaUntilCancelled).await;
+    let (mgr, mut rx) = manager();
+    let mut cfg = account(pbx, None, PASSWORD);
+    cfg.srtp_mode = SrtpMode::Required;
+    register(&mgr, cfg).await.expect("registered");
+    let call_id = mgr
+        .make_call("sip:11@harness.lan")
+        .await
+        .unwrap_or_else(|e| panic!("call placed: {e}"));
+    let ringing = wait_for_call_state(&mut rx, "ringing").await;
+    assert_eq!(ringing, call_id);
+    assert!(
+        session(&mgr, &call_id).await.is_none(),
+        "a required call started plain early media on a 183"
+    );
+    let early = mgr
+        .state
+        .read()
+        .await
+        .find_call(&call_id)
+        .map(|(_, c)| c.has_early_media());
+    assert_eq!(early, Some(false));
+    mgr.hangup(&call_id).await.unwrap();
+}
+
 /// A required account places its call with an SAVP offer. A far end that
 /// answers without a key ends the call with a reason, never connected in the
 /// clear.

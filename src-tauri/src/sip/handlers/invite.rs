@@ -148,10 +148,30 @@ pub async fn handle_invite_response(
                     s.preferred_input_device.clone(),
                     s.preferred_output_device.clone(),
                 );
+                // A required account must not play early media unless both
+                // sides have a key; otherwise the caller rings locally and
+                // no session starts.
+                let srtp_mode = s
+                    .find_call_by_header(&call_id_header)
+                    .map(|(account, _)| account.config.srtp_mode);
+                let remote_key = builder::sdp_offers_savp(sdp)
+                    && rtp_engine::srtp::parse_sdp_crypto(sdp).is_some();
                 s.find_call_by_header_mut(&call_id_header)
                     .and_then(|(_, call)| {
                         if call.has_early_media() {
                             return None; // Already have early media
+                        }
+                        if let Some(mode) = srtp_mode {
+                            if !srtp_policy::early_media_allowed(
+                                mode,
+                                call.local_srtp_key.is_some(),
+                                remote_key,
+                            ) {
+                                log::info!(
+                                    "Not starting early media: this account requires encryption and the {status} carries none"
+                                );
+                                return None;
+                            }
                         }
                         let remote = media::remote_media(sdp, None)?;
                         let plan = media::MediaPlan {

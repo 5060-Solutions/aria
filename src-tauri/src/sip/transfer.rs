@@ -23,7 +23,7 @@ pub async fn handle_incoming_refer(
         Some(c) => c,
         None => return,
     };
-    // Refused before anything is dialled: answered with `code`, and dropped.
+    // Refused before anything is dialed: answered with `code`, and dropped.
     let refuse = |code: u16, reason: &'static str| async move {
         let Some(resp) = super::builder::build_simple_response(text, code, reason) else {
             return;

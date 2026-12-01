@@ -1,5 +1,5 @@
 //! What "require encryption" means at each point where a call's media is set
-//! up or changed. The rules are pure so the fail-closed behaviour is tested
+//! up or changed. The rules are pure so the fail-closed behavior is tested
 //! without sockets; the call paths only ask these questions and act on them.
 //!
 //! `Sdes` is best-effort: an offer carries a key, and a peer that answers in
@@ -43,6 +43,13 @@ pub fn end_outbound_unencrypted(
     }
 }
 
+/// Whether early media (media from a 180 or 183 that carries SDP) may play on
+/// an outbound call. A required account never plays early media in the clear;
+/// it rings on local ringback instead.
+pub fn early_media_allowed(mode: SrtpMode, local_key_made: bool, remote_has_key: bool) -> bool {
+    end_outbound_unencrypted(mode, local_key_made, remote_has_key).is_none()
+}
+
 /// Whether a re-INVITE that would change a call's media may go ahead. A
 /// required account refuses one that drops encryption, which includes one
 /// offering plain RTP on a call that was never encrypted.
@@ -82,6 +89,15 @@ mod tests {
         assert!(!allow_media_change(SrtpMode::Required, false));
         assert!(allow_media_change(SrtpMode::Required, true));
         assert!(allow_media_change(SrtpMode::Sdes, false));
+    }
+
+    #[test]
+    fn a_required_account_plays_early_media_only_when_both_sides_have_keys() {
+        assert!(!early_media_allowed(SrtpMode::Required, true, false));
+        assert!(!early_media_allowed(SrtpMode::Required, false, true));
+        assert!(early_media_allowed(SrtpMode::Required, true, true));
+        assert!(early_media_allowed(SrtpMode::Sdes, true, false));
+        assert!(early_media_allowed(SrtpMode::Disabled, false, false));
     }
 
     #[test]

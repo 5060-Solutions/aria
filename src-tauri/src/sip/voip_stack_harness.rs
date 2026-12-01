@@ -93,6 +93,9 @@ enum InviteReply {
     /// A 407 for an INVITE without credentials, but only after this long;
     /// 200 OK for the authenticated one.
     DelayedChallenge(Duration),
+    /// 100 Trying, then a 183 Session Progress carrying plain RTP (`RTP/AVP`,
+    /// no key), and nothing more until a CANCEL gets its 487.
+    PlainEarlyMediaUntilCancelled,
     /// No response to an INVITE at all.
     Silent,
 }
@@ -689,6 +692,24 @@ async fn start_pbx_with_options(
                         .await;
                     respond(&msg, 180, "Ringing", &[])
                 }
+                "INVITE" if invite_reply == InviteReply::PlainEarlyMediaUntilCancelled => {
+                    rec.lock().unwrap().invites.push(msg.clone());
+                    let _ = sock
+                        .send_to(respond(&msg, 100, "Trying", &[]).as_bytes(), from)
+                        .await;
+                    let sdp = "v=0\r\no=pbx 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 40500 RTP/AVP 0\r\n";
+                    let head = respond(
+                        &msg,
+                        183,
+                        "Session Progress",
+                        &[
+                            format!("Contact: <sip:11@{addr}>"),
+                            "Content-Type: application/sdp".to_owned(),
+                        ],
+                    );
+                    let head = head.trim_end_matches("Content-Length: 0\r\n\r\n");
+                    format!("{head}Content-Length: {}\r\n\r\n{sdp}", sdp.len())
+                }
                 "INVITE" if invite_reply == InviteReply::SilentUntilCancelled => {
                     rec.lock().unwrap().invites.push(msg.clone());
                     continue;
@@ -696,7 +717,9 @@ async fn start_pbx_with_options(
                 "CANCEL"
                     if matches!(
                         invite_reply,
-                        InviteReply::RingUntilCancelled | InviteReply::SilentUntilCancelled
+                        InviteReply::RingUntilCancelled
+                            | InviteReply::SilentUntilCancelled
+                            | InviteReply::PlainEarlyMediaUntilCancelled
                     ) =>
                 {
                     let invite = rec.lock().unwrap().invites.last().cloned();
