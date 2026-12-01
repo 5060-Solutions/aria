@@ -347,6 +347,8 @@ mod tests {
             auth_realm: None,
             enabled: true,
             auto_record: false,
+            recording_tone: false,
+            recording_tone_repeat_secs: 0,
             tls_insecure: false,
             tls_server_name: None,
             srtp_mode: Default::default(),

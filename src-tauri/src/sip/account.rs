@@ -119,6 +119,10 @@ pub struct AccountConfig {
     pub enabled: bool,
     /// Whether to automatically record calls for this account
     pub auto_record: bool,
+    /// Play a consent tone to the other party when a recording starts.
+    pub recording_tone: bool,
+    /// Repeat that tone every this many seconds (15, 30 or 60); 0 plays it once.
+    pub recording_tone_repeat_secs: u32,
     /// Disable TLS certificate/hostname verification for this account.
     ///
     /// Defaults to `false`. Only for deployments with a private PBX certificate
@@ -200,6 +204,8 @@ mod tests {
             tls_server_name: None,
             enabled: true,
             auto_record: false,
+            recording_tone: false,
+            recording_tone_repeat_secs: 0,
             tls_insecure: false,
             srtp_mode: SrtpMode::Disabled,
             codecs: default_codec_preferences(),

@@ -1,168 +1,248 @@
-//! The recording consent tone: a short beep played to both parties when a
-//! recording starts, and again every period if the user chose that.
+//! The recording consent tone: a short beep that lets the other party know the
+//! call is being recorded, played when a recording starts and, if the user
+//! chose that, again at a fixed interval until it stops.
 //!
-//! This is the signal and its mixing only. It produces 16-bit PCM bursts and
-//! adds them into a frame of samples, so the outgoing audio and the local
-//! playback can both carry it. Wiring it into the media path needs a hook in
-//! rtp-engine (mixing into the outgoing PCM and into local playback), which
-//! this crate does not own; see the PR.
+//! rtp-engine does the audio: the tone is mixed into the outgoing stream (also
+//! while muted), into local playback, and into the recording. This module
+//! decides *when* to play or stop it, as a pure function over the account's
+//! setting, so the rules are testable without a call. A call that is not
+//! recording never gets a tone.
 
-/// The beep's pitch, in hertz.
-const TONE_HZ: f64 = 1000.0;
-/// How long each beep lasts, in milliseconds.
-const BURST_MS: u32 = 300;
-/// The beep's level as a fraction of full scale, so it sits under the call.
-const LEVEL: f64 = 0.25;
+use std::time::Duration;
 
-/// A consent beep that restarts every `period` and is mixed into a stream of
-/// PCM frames. It is fed the frames in order, so a beep that straddles two
-/// frames comes out the same as one in a single frame.
-#[derive(Debug, Clone)]
-pub struct ConsentTone {
-    burst: Vec<i16>,
-    period_samples: u64,
-    /// Samples of the stream fed so far; the position within the period is
-    /// this modulo `period_samples`.
-    position: u64,
+use rtp_engine::{MediaSession, ToneSpec};
+
+/// The beep's pitch, in hertz. Well inside the narrowest codec's band
+/// (4 kHz at 8 kHz sampling) and clear of speech's loudest region.
+const TONE_HZ: f32 = 1400.0;
+/// How long each beep lasts.
+const TONE_DURATION: Duration = Duration::from_millis(200);
+/// The beep's peak level in dBFS: audible over speech, not startling.
+const TONE_LEVEL_DBFS: f32 = -15.0;
+
+/// The repeat intervals the settings offer, in seconds.
+pub const REPEAT_CHOICES_SECS: [u32; 3] = [15, 30, 60];
+
+/// An account's consent tone choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ConsentToneSetting {
+    /// Play a tone when recording starts.
+    pub enabled: bool,
+    /// Repeat the tone at this interval while recording. `None` plays it once.
+    pub repeat: Option<Duration>,
 }
 
-impl ConsentTone {
-    /// A tone for a stream at `sample_rate`, repeated every `period_secs`
-    /// seconds. A period of 0 plays once, at the start, and never again.
-    pub fn new(sample_rate: u32, period_secs: u32) -> Self {
-        let burst_len = (sample_rate * BURST_MS / 1000) as usize;
-        let burst = (0..burst_len)
-            .map(|n| {
-                let t = n as f64 / f64::from(sample_rate);
-                let envelope = fade(n, burst_len);
-                let s = (2.0 * std::f64::consts::PI * TONE_HZ * t).sin();
-                (s * envelope * LEVEL * f64::from(i16::MAX)) as i16
-            })
-            .collect();
-        let period_samples = if period_secs == 0 {
-            u64::MAX
-        } else {
-            u64::from(sample_rate) * u64::from(period_secs)
-        };
-        Self {
-            burst,
-            period_samples,
-            position: 0,
-        }
+impl ConsentToneSetting {
+    /// The setting an account has chosen.
+    pub fn of(account: &super::account::AccountConfig) -> Self {
+        Self::from_config(account.recording_tone, account.recording_tone_repeat_secs)
     }
 
-    /// Mixes the tone into `frame` in place and advances the stream by its
-    /// length. Samples outside a beep are left as they are.
-    pub fn mix_into(&mut self, frame: &mut [i16]) {
-        for (i, sample) in frame.iter_mut().enumerate() {
-            let at = self.position.wrapping_add(i as u64) % self.period_samples;
-            if let Ok(offset) = usize::try_from(at) {
-                if let Some(&tone) = self.burst.get(offset) {
-                    *sample = sample.saturating_add(tone);
-                }
+    /// Builds the setting from the account's two fields. A repeat value that
+    /// is not one of the offered choices (including 0) means "once".
+    pub fn from_config(enabled: bool, repeat_secs: u32) -> Self {
+        let repeat = REPEAT_CHOICES_SECS
+            .contains(&repeat_secs)
+            .then(|| Duration::from_secs(u64::from(repeat_secs)));
+        Self { enabled, repeat }
+    }
+
+    fn spec(self) -> ToneSpec {
+        let spec = ToneSpec::new(TONE_HZ, TONE_DURATION, TONE_LEVEL_DBFS);
+        match self.repeat {
+            Some(every) => spec.repeating(every),
+            None => spec,
+        }
+    }
+}
+
+/// What just happened to a call's recording or media.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moment {
+    /// Recording started on the call's current session.
+    RecordingStarted,
+    /// Recording stopped, or the call is ending.
+    RecordingStopped,
+    /// The session was replaced (re-INVITE, move, transfer) and the recording
+    /// carries on in the new one.
+    MediaReplaced,
+}
+
+/// What to do with the tone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ToneAction {
+    Nothing,
+    Play(ToneSpec),
+    Stop,
+}
+
+/// Decides the tone's action. `recording` is whether the session in question
+/// is recording right now.
+///
+/// A one-shot tone is not repeated when the media is replaced: the other
+/// party already heard it when the recording began. A repeating tone starts
+/// over on the new session, which has no timer of its own.
+pub fn decide(setting: ConsentToneSetting, moment: Moment, recording: bool) -> ToneAction {
+    match moment {
+        Moment::RecordingStopped => ToneAction::Stop,
+        _ if !recording || !setting.enabled => ToneAction::Nothing,
+        Moment::RecordingStarted => ToneAction::Play(setting.spec()),
+        Moment::MediaReplaced if setting.repeat.is_some() => ToneAction::Play(setting.spec()),
+        Moment::MediaReplaced => ToneAction::Nothing,
+    }
+}
+
+/// Something a tone can be played on: a media session, or a fake in tests.
+pub trait ToneSink {
+    fn play(&self, spec: ToneSpec) -> Result<(), String>;
+    fn stop(&self);
+}
+
+impl ToneSink for MediaSession {
+    fn play(&self, spec: ToneSpec) -> Result<(), String> {
+        self.play_tone(spec).map_err(|e| e.to_string())
+    }
+    fn stop(&self) {
+        self.stop_tone();
+    }
+}
+
+/// Carries out `action` on `sink`. A tone that cannot play is logged, never
+/// an error: the recording matters more than the beep.
+pub fn perform(sink: &impl ToneSink, action: ToneAction) {
+    match action {
+        ToneAction::Nothing => {}
+        ToneAction::Stop => sink.stop(),
+        ToneAction::Play(spec) => {
+            if let Err(e) = sink.play(spec) {
+                log::warn!("Could not play the recording consent tone: {}", e);
             }
         }
-        self.position = self.position.wrapping_add(frame.len() as u64);
     }
 }
 
-/// A short linear fade in and out, so the beep does not click.
-fn fade(n: usize, len: usize) -> f64 {
-    let ramp = (len / 20).max(1);
-    let edge = n.min(len - 1 - n).min(ramp);
-    edge as f64 / ramp as f64
+/// Decides and performs in one step, reading the session's recording state.
+pub fn apply(setting: ConsentToneSetting, moment: Moment, session: &MediaSession) {
+    perform(session, decide(setting, moment, session.is_recording()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
 
-    const RATE: u32 = 8000;
-
-    fn silence(len: usize) -> Vec<i16> {
-        vec![0; len]
+    #[derive(Default)]
+    struct FakeSink {
+        played: RefCell<Vec<ToneSpec>>,
+        stops: RefCell<u32>,
+        fail: bool,
     }
 
-    #[test]
-    fn a_beep_is_300_ms_at_the_stream_rate() {
-        let tone = ConsentTone::new(RATE, 15);
-        assert_eq!(tone.burst.len(), 2400);
-    }
-
-    #[test]
-    fn the_beep_starts_at_the_start_of_the_stream() {
-        let mut tone = ConsentTone::new(RATE, 15);
-        let mut frame = silence(160);
-        tone.mix_into(&mut frame);
-        assert!(frame.iter().any(|&s| s != 0), "no beep in the first frame");
-    }
-
-    #[test]
-    fn the_stream_is_silent_between_beeps() {
-        let mut tone = ConsentTone::new(RATE, 1);
-        // Run past the 300 ms beep; the next 160 samples are the gap.
-        let mut beep = silence(2400);
-        tone.mix_into(&mut beep);
-        let mut gap = silence(160);
-        tone.mix_into(&mut gap);
-        assert!(gap.iter().all(|&s| s == 0));
-    }
-
-    #[test]
-    fn the_beep_repeats_every_period() {
-        let mut tone = ConsentTone::new(RATE, 1);
-        let mut frame = silence(RATE as usize * 2);
-        tone.mix_into(&mut frame);
-        let period = RATE as usize;
-        assert_eq!(&frame[..2400], &frame[period..period + 2400]);
-    }
-
-    #[test]
-    fn a_zero_period_plays_once() {
-        let mut tone = ConsentTone::new(RATE, 0);
-        let mut frame = silence(RATE as usize * 60);
-        tone.mix_into(&mut frame);
-        assert!(frame[..2400].iter().any(|&s| s != 0));
-        assert!(frame[2400..].iter().all(|&s| s == 0));
-    }
-
-    #[test]
-    fn splitting_the_stream_does_not_change_the_mix() {
-        let mut whole = ConsentTone::new(RATE, 1);
-        let mut one = silence(RATE as usize);
-        whole.mix_into(&mut one);
-
-        let mut split = ConsentTone::new(RATE, 1);
-        let mut out = Vec::new();
-        for chunk in silence(RATE as usize).chunks(160) {
-            let mut frame = chunk.to_vec();
-            split.mix_into(&mut frame);
-            out.extend(frame);
+    impl ToneSink for FakeSink {
+        fn play(&self, spec: ToneSpec) -> Result<(), String> {
+            if self.fail {
+                return Err("no audio".into());
+            }
+            self.played.borrow_mut().push(spec);
+            Ok(())
         }
-        assert_eq!(one, out);
+        fn stop(&self) {
+            *self.stops.borrow_mut() += 1;
+        }
+    }
+
+    fn on(repeat_secs: u32) -> ConsentToneSetting {
+        ConsentToneSetting::from_config(true, repeat_secs)
     }
 
     #[test]
-    fn mixing_into_full_scale_audio_clips_instead_of_wrapping() {
-        let mut tone = ConsentTone::new(RATE, 1);
-        let mut loud = vec![i16::MAX; 2400];
-        tone.mix_into(&mut loud);
-        // A wrapping add would turn the top of the range negative.
-        assert!(loud.iter().all(|&s| s > 0));
+    fn off_by_default() {
+        assert!(!ConsentToneSetting::default().enabled);
+        assert_eq!(
+            decide(ConsentToneSetting::default(), Moment::RecordingStarted, true),
+            ToneAction::Nothing
+        );
     }
 
     #[test]
-    fn the_beep_fades_in_and_out() {
-        let tone = ConsentTone::new(RATE, 1);
-        let peak = |range: std::ops::Range<usize>| {
-            tone.burst[range]
-                .iter()
-                .map(|s| s.unsigned_abs())
-                .max()
-                .unwrap()
+    fn repeat_must_be_an_offered_choice() {
+        assert_eq!(on(0).repeat, None);
+        assert_eq!(on(7).repeat, None);
+        for secs in REPEAT_CHOICES_SECS {
+            assert_eq!(on(secs).repeat, Some(Duration::from_secs(u64::from(secs))));
+        }
+    }
+
+    #[test]
+    fn plays_once_when_recording_starts() {
+        let ToneAction::Play(spec) = decide(on(0), Moment::RecordingStarted, true) else {
+            panic!("expected a tone");
         };
-        let last = tone.burst.len();
-        assert!(peak(0..10) < peak(1000..1200));
-        assert!(peak(last - 10..last) < peak(last - 1200..last - 1000));
+        assert_eq!(spec.repeat_every, None);
+        assert_eq!(spec.frequency_hz, 1400.0);
+        assert_eq!(spec.duration, Duration::from_millis(200));
+        assert_eq!(spec.level_dbfs, -15.0);
+    }
+
+    #[test]
+    fn repeats_at_the_chosen_interval() {
+        let ToneAction::Play(spec) = decide(on(30), Moment::RecordingStarted, true) else {
+            panic!("expected a tone");
+        };
+        assert_eq!(spec.repeat_every, Some(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn never_plays_when_not_recording() {
+        for moment in [Moment::RecordingStarted, Moment::MediaReplaced] {
+            assert_eq!(decide(on(15), moment, false), ToneAction::Nothing);
+        }
+    }
+
+    #[test]
+    fn disabled_never_plays() {
+        let off = ConsentToneSetting::from_config(false, 30);
+        for moment in [Moment::RecordingStarted, Moment::MediaReplaced] {
+            assert_eq!(decide(off, moment, true), ToneAction::Nothing);
+        }
+    }
+
+    #[test]
+    fn stopping_always_stops_the_tone() {
+        for setting in [ConsentToneSetting::default(), on(0), on(60)] {
+            assert_eq!(
+                decide(setting, Moment::RecordingStopped, false),
+                ToneAction::Stop
+            );
+        }
+    }
+
+    #[test]
+    fn replaced_media_restarts_only_a_repeating_tone() {
+        assert_eq!(decide(on(0), Moment::MediaReplaced, true), ToneAction::Nothing);
+        assert!(matches!(
+            decide(on(60), Moment::MediaReplaced, true),
+            ToneAction::Play(_)
+        ));
+    }
+
+    #[test]
+    fn perform_drives_the_sink() {
+        let sink = FakeSink::default();
+        perform(&sink, decide(on(15), Moment::RecordingStarted, true));
+        perform(&sink, decide(on(15), Moment::RecordingStopped, false));
+        perform(&sink, ToneAction::Nothing);
+        assert_eq!(sink.played.borrow().len(), 1);
+        assert_eq!(*sink.stops.borrow(), 1);
+    }
+
+    #[test]
+    fn a_failed_tone_is_not_fatal() {
+        let sink = FakeSink {
+            fail: true,
+            ..Default::default()
+        };
+        perform(&sink, decide(on(0), Moment::RecordingStarted, true));
+        assert!(sink.played.borrow().is_empty());
     }
 }
