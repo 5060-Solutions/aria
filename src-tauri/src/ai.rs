@@ -338,7 +338,7 @@ mod enabled {
         })?;
 
         // Stereo recordings keep each side on its own channel, so each is
-        // transcribed separately and labelled. A mono recording is one mixed
+        // transcribed separately and labeled. A mono recording is one mixed
         // track and comes back attributed to the remote side, as it always has.
         let legs = crate::recording_channels::read_legs(wav_path)?;
         let duration_secs = legs.duration_secs();
