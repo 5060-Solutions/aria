@@ -1,14 +1,28 @@
 import { useEffect, useCallback } from "react";
 import { useAppStore } from "../stores/appStore";
 import { hangupCall, sipMute, sipHold, sipStartRecording, sipStopRecording, sipAnswer } from "./useSip";
+import { useSearchUiStore } from "../stores/searchStore";
 import { log } from "../utils/log";
+
+/**
+ * Whether a Mod shortcut still fires while a text field has focus. Call
+ * control shortcuts stay live in inputs so a call can be ended, muted or
+ * answered mid-typing. Everything else is left to the field.
+ */
+export function shortcutAllowedInEditable(e: Pick<KeyboardEvent, "key" | "shiftKey">): boolean {
+  const key = e.key.toLowerCase();
+  if (key === "k" || key === "enter") return true;
+  // End call is Mod+Shift+E. Shift upper-cases e.key, so match case-insensitively.
+  return key === "e" && e.shiftKey;
+}
 
 /**
  * Global keyboard shortcuts for Aria
  *
  * ⌘/Ctrl + D - Open dialer
  * ⌘/Ctrl + Enter - Make/answer call
- * ⌘/Ctrl + K - End call
+ * ⌘/Ctrl + K - Search contacts, calls, texts and voicemails
+ * ⌘/Ctrl + Shift + E - End call
  * ⌘/Ctrl + M - Toggle mute
  * ⌘/Ctrl + H - Toggle hold
  * ⌘/Ctrl + R - Toggle recording
@@ -100,8 +114,8 @@ export function useKeyboardShortcuts() {
         target.tagName === "TEXTAREA" ||
         target.isContentEditable
       ) {
-        // Allow ⌘K and ⌘Enter even in inputs (for call control)
-        if (e.key !== "k" && e.key !== "Enter") {
+        // Allow ⌘K, ⌘Enter and ⌘⇧E even in inputs (for call control)
+        if (!shortcutAllowedInEditable(e)) {
           return;
         }
       }
@@ -118,6 +132,15 @@ export function useKeyboardShortcuts() {
           break;
 
         case "k":
+          // Plain ⌘K opens search from anywhere. Ending a call moved to
+          // ⌘⇧E, because ⌘K was the end-call key before search took it.
+          if (e.shiftKey) break;
+          e.preventDefault();
+          useSearchUiStore.getState().toggleOpen();
+          break;
+
+        case "e":
+          if (!e.shiftKey) break;
           e.preventDefault();
           handleHangup();
           break;
