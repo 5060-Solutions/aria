@@ -3,6 +3,7 @@ mod audio_test;
 mod commands;
 mod desktop_context;
 mod diagnostics_window;
+mod focus;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -345,6 +346,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            focus::os_focus_state,
+            commands::pbx_me_extension_id,
             commands::provision_from_qr,
             commands::take_launch_links,
             provision::provision_link_preview,

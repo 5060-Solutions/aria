@@ -2291,6 +2291,19 @@ pub async fn network_fingerprint(
     .flatten())
 }
 
+/// The signed-in user's extension id on the PBX, for the routes that name
+/// it (the features of the extension, for Do Not Disturb).
+#[tauri::command]
+pub async fn pbx_me_extension_id(
+    mailbox: Mailbox,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+) -> Result<String, MessagingError> {
+    let mailbox = bindings.resolve(&mailbox.account_id)?;
+    let password = messaging_password(&mailbox.account_id).await?;
+    crate::pbx_me::extension_id(&state, &mailbox, &password).await
+}
+
 // ── Which PBX API an account's password may go to ───────────────────────────
 
 /// Record the PBX API address for an account (from its Settings), after which
