@@ -272,6 +272,8 @@ fn qr_account(payload: QrProvisionPayload) -> Result<sip::AccountConfig, String>
         // QR provisioning carries no consent to record, so it must not enable
         // recording. The user can turn it on per-account in Settings.
         auto_record: false,
+        recording_tone: false,
+        recording_tone_repeat_secs: 0,
         // Always verify TLS on a provisioned account. Per AccountConfig's
         // contract this must never be settable from provisioning input, since
         // disabling it exposes digest credentials and SDES-SRTP keys to an
@@ -357,6 +359,11 @@ pub struct SipAccountConfig {
     pub enabled: bool,
     #[serde(default = "default_auto_record")]
     pub auto_record: bool,
+    /// Off unless the user turns it on: the tone is opt-in.
+    #[serde(default)]
+    pub recording_tone: bool,
+    #[serde(default)]
+    pub recording_tone_repeat_secs: u32,
     #[serde(default)]
     pub srtp_mode: Option<String>,
     #[serde(default)]
@@ -483,6 +490,8 @@ fn account_from_config(config: SipAccountConfig) -> Result<sip::AccountConfig, S
         tls_server_name: config.tls_server_name.filter(|s| !s.trim().is_empty()),
         enabled: config.enabled,
         auto_record: config.auto_record,
+        recording_tone: config.recording_tone,
+        recording_tone_repeat_secs: config.recording_tone_repeat_secs,
         // Secure by default. There is deliberately no path from the frontend
         // config to this flag; enabling it is an explicit, local-only escape
         // hatch for a private PBX certificate.
@@ -1677,6 +1686,25 @@ mod tests {
                 serde_json::from_value(json).expect("payload should deserialize");
             assert_eq!(config.auto_record, enabled);
         }
+    }
+
+    #[test]
+    fn recording_tone_is_off_unless_asked_for() {
+        let config: SipAccountConfig = serde_json::from_value(minimal_config_json())
+            .expect("minimal payload should deserialize");
+        assert!(!config.recording_tone);
+        assert_eq!(config.recording_tone_repeat_secs, 0);
+    }
+
+    #[test]
+    fn recording_tone_round_trips_when_present() {
+        let mut json = minimal_config_json();
+        json["recordingTone"] = serde_json::Value::Bool(true);
+        json["recordingToneRepeatSecs"] = serde_json::json!(30);
+        let config: SipAccountConfig =
+            serde_json::from_value(json).expect("payload should deserialize");
+        assert!(config.recording_tone);
+        assert_eq!(config.recording_tone_repeat_secs, 30);
     }
 
     #[test]

@@ -1778,6 +1778,8 @@ mod tests {
             tls_server_name: None,
             enabled: true,
             auto_record: false,
+            recording_tone: false,
+            recording_tone_repeat_secs: 0,
             tls_insecure: false,
             srtp_mode: SrtpMode::Disabled,
             codecs: default_codec_preferences(),

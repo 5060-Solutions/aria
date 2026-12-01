@@ -802,6 +802,8 @@ fn account(pbx: SocketAddr, auth_realm: Option<&str>, password: &str) -> Account
         tls_server_name: None,
         enabled: true,
         auto_record: false,
+        recording_tone: false,
+        recording_tone_repeat_secs: 0,
         tls_insecure: false,
         srtp_mode: Default::default(),
         codecs: default_codec_preferences(),

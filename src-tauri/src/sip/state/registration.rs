@@ -584,6 +584,8 @@ mod tests {
             outbound_proxy: None,
             enabled: true,
             auto_record: false,
+            recording_tone: false,
+            recording_tone_repeat_secs: 0,
             // The secure default, matching what a real account gets: these
             // tests exercise registration, not certificate handling.
             tls_insecure: false,

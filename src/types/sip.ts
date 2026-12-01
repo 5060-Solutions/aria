@@ -112,6 +112,10 @@ export interface SipAccount {
   authRealm?: string;
   enabled: boolean;
   autoRecord?: boolean;
+  /** Play a consent tone to the other party when a recording starts. Off by default. */
+  recordingTone?: boolean;
+  /** Repeat the tone every 15, 30 or 60 seconds; 0 or absent plays it once. */
+  recordingToneRepeatSecs?: number;
   /** SRTP mode - disabled, optional (offer but accept plain), or required */
   srtpMode?: SrtpMode;
   /**
@@ -161,6 +165,8 @@ export interface StoredAccount {
   authRealm?: string;
   enabled: boolean;
   autoRecord?: boolean;
+  recordingTone?: boolean;
+  recordingToneRepeatSecs?: number;
   srtpMode?: SrtpMode;
   codecs?: CodecConfig[];
   voicemailNumber?: string;

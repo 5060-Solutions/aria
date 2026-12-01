@@ -735,6 +735,8 @@ function toSipConfig(account: SipAccount) {
     tlsServerName: account.tlsServerName ?? null,
     enabled: account.enabled,
     autoRecord: account.autoRecord ?? false,
+    recordingTone: account.recordingTone ?? false,
+    recordingToneRepeatSecs: account.recordingToneRepeatSecs ?? 0,
     srtpMode: account.srtpMode ?? null,
     codecs: account.codecs ?? null,
   };

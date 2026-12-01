@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, RwLock};
 
 use crate::sip::account::SrtpMode;
 use crate::sip::builder;
+use crate::sip::consent_tone;
 use crate::sip::media::{self, MediaPlan};
 use crate::sip::recording_parts;
 use crate::sip::srtp_policy;
@@ -286,6 +287,10 @@ pub(crate) async fn answer_reinvite(
     let (answer, old, continued_in, security_changed) = {
         let mut s = state.write().await;
         let recordings_dir = s.recordings_dir.clone();
+        let tone_setting = s
+            .find_call(call_id)
+            .map(|(account, _)| consent_tone::ConsentToneSetting::of(&account.config))
+            .unwrap_or_default();
         let (_, call) = s.find_call_mut(call_id)?;
         let mut old = None;
         let mut continued_in = None;
@@ -311,6 +316,12 @@ pub(crate) async fn answer_reinvite(
                     Ok(()) => {
                         recording_parts::expect(&path);
                         continued_in = Some(path);
+                        // The new session has no tone of its own yet.
+                        consent_tone::apply(
+                            tone_setting,
+                            consent_tone::Moment::MediaReplaced,
+                            &started.session,
+                        );
                     }
                     Err(e) => {
                         log::warn!(

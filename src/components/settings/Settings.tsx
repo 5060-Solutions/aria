@@ -83,6 +83,14 @@ import { useAboutStore } from "../../stores/aboutStore";
 import { getVersion } from "@tauri-apps/api/app";
 import { sipRegister, sipUnregisterAccount, sipSetActiveAccount } from "../../hooks/useSip";
 import { keptProvisioning } from "../../utils/accountEdit";
+import {
+  DEFAULT_RECORDING_TONE,
+  REPEAT_CHOICES,
+  toneFieldsToSave,
+  toneFormFrom,
+  withRepeat,
+  withRepeatSecs,
+} from "../../utils/recordingTone";
 import { sdesKeysExposed } from "../../utils/callSecurity";
 import { AppLockSetting } from "../applock/AppLockSetting";
 import type {
@@ -123,6 +131,8 @@ interface AccountFormData {
   outboundProxy: string;
   pbxApiUrl: string;
   autoRecord: boolean;
+  recordingTone: boolean;
+  recordingToneRepeatSecs: number;
   srtpMode: SrtpMode;
   showCallerVerification: boolean;
   codecs: CodecConfig[];
@@ -154,6 +164,7 @@ const emptyForm: AccountFormData = {
   outboundProxy: "",
   pbxApiUrl: "",
   autoRecord: false,
+  ...DEFAULT_RECORDING_TONE,
   srtpMode: "disabled",
   showCallerVerification: false,
   codecs: [...DEFAULT_CODECS],
@@ -308,6 +319,7 @@ export function Settings() {
           outboundProxy: editingAccount.outboundProxy || "",
           pbxApiUrl: editingAccount.pbxApiUrl || "",
           autoRecord: editingAccount.autoRecord ?? false,
+          ...toneFormFrom(editingAccount),
           srtpMode: normalizeSrtpMode(editingAccount.srtpMode),
           showCallerVerification: editingAccount.showCallerVerification ?? false,
           codecs: normalizeCodecs(editingAccount.codecs),
@@ -417,6 +429,7 @@ export function Settings() {
       authRealm: form.authRealm.trim() || undefined,
       enabled: editingAccount?.enabled ?? true,
       autoRecord: form.autoRecord,
+      ...toneFieldsToSave(form),
       srtpMode: form.srtpMode,
       showCallerVerification: form.showCallerVerification,
       codecs: form.codecs,
@@ -1701,6 +1714,49 @@ export function Settings() {
                 <Typography variant="caption" sx={{ color: "text.disabled", mt: -0.5 }}>
                   {t("settings.autoRecordNote")}
                 </Typography>
+
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: 1 }}>
+                  <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                    {t("settings.recordingTone")}
+                  </Typography>
+                  <Switch
+                    checked={form.recordingTone}
+                    onChange={(e) => setForm(f => ({ ...f, recordingTone: e.target.checked }))}
+                    size="small"
+                  />
+                </Box>
+                <Typography variant="caption" sx={{ color: "text.disabled", mt: -0.5 }}>
+                  {t("settings.recordingToneNote")}
+                </Typography>
+                {form.recordingTone && (
+                  <>
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                        {t("settings.recordingToneRepeat")}
+                      </Typography>
+                      <Switch
+                        checked={form.recordingToneRepeatSecs > 0}
+                        onChange={(e) => setForm(f => ({ ...f, ...withRepeat(f, e.target.checked) }))}
+                        size="small"
+                      />
+                    </Box>
+                    {form.recordingToneRepeatSecs > 0 && (
+                      <Box sx={{ display: "flex", gap: 1 }}>
+                        {REPEAT_CHOICES.map((secs) => (
+                          <Chip
+                            key={secs}
+                            label={t("settings.recordingToneEvery", { secs })}
+                            size="small"
+                            onClick={() => setForm(f => ({ ...f, ...withRepeatSecs(f, secs) }))}
+                            color={form.recordingToneRepeatSecs === secs ? "primary" : "default"}
+                            variant={form.recordingToneRepeatSecs === secs ? "filled" : "outlined"}
+                            sx={{ borderRadius: "8px", cursor: "pointer" }}
+                          />
+                        ))}
+                      </Box>
+                    )}
+                  </>
+                )}
 
                 <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: 1 }}>
                   <Typography variant="body2" sx={{ color: "text.secondary" }}>

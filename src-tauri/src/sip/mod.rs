@@ -415,6 +415,8 @@ pub(crate) fn save_recording(
     call_id: &str,
     media: &media::MediaSession,
 ) -> Result<Option<std::path::PathBuf>, String> {
+    // The tone belongs to the recording: it stops with it, and with the call.
+    consent_tone::perform(media, consent_tone::ToneAction::Stop);
     let path = media
         .stop_recording()
         .map_err(|e| format!("Failed to stop recording: {}", e))?
@@ -511,10 +513,8 @@ impl ManagerState {
         call_id: &str,
         media: &media::MediaSession,
     ) -> Option<RecordingEvent> {
-        let auto_record = self
-            .get_account(account_id)
-            .map(|a| a.config.auto_record)
-            .unwrap_or(false);
+        let account = self.get_account(account_id).map(|a| &a.config);
+        let auto_record = account.map(|a| a.auto_record).unwrap_or(false);
         if !auto_record {
             return None;
         }
@@ -538,6 +538,13 @@ impl ManagerState {
         }
 
         log::info!("Auto-recording started for call {}", call_id);
+        if let Some(account) = account {
+            consent_tone::apply(
+                consent_tone::ConsentToneSetting::of(account),
+                consent_tone::Moment::RecordingStarted,
+                media,
+            );
+        }
         Some(RecordingEvent {
             account_id: account_id.to_string(),
             call_id: call_id.to_string(),
@@ -2642,12 +2649,17 @@ impl SipManager {
     ) -> Result<String, String> {
         log::info!("Starting recording for call {}", call_id);
         let s = self.state.read().await;
-        let (_, call) = s.find_call(call_id).ok_or("Call not found")?;
+        let (account, call) = s.find_call(call_id).ok_or("Call not found")?;
         if let Some(media) = call.media() {
             let output_path = rtp_engine::generate_recording_filename(call_id, recordings_dir);
             media
                 .start_recording(output_path.clone())
                 .map_err(|e| format!("Failed to start recording: {}", e))?;
+            consent_tone::apply(
+                consent_tone::ConsentToneSetting::of(&account.config),
+                consent_tone::Moment::RecordingStarted,
+                media,
+            );
             Ok(output_path.to_string_lossy().to_string())
         } else {
             Err("No active media session".into())
