@@ -1,9 +1,13 @@
 mod ai;
+mod app_lock;
 mod audio_test;
 mod ble;
+mod calendar_file;
 mod commands;
 mod desktop_context;
 mod diagnostics_window;
+mod focus;
+mod headset;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -159,6 +163,7 @@ pub fn run() {
         .manage(audio_test_manager)
         .manage(std::sync::Arc::new(voicemail::VoicemailState::new()))
         .manage(messaging::MessagingLive::default())
+        .manage(headset::HeadsetControl::default())
         .manage(std::sync::Arc::new(ble::BleState::new(Box::new(ble::NoScanner))))
         .manage(std::sync::Arc::new(pbx_binding::PbxBindings::load(
             app_data_root().map(|d| d.join("pbx_bindings.json")),
@@ -349,6 +354,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_lock::app_lock_availability,
+            app_lock::app_lock_unlock,
+            focus::os_focus_state,
+            commands::pbx_me_extension_id,
+            headset::headset_set_enabled,
+            headset::headset_set_call_state,
             commands::provision_from_qr,
             commands::take_launch_links,
             provision::provision_link_preview,
@@ -431,6 +442,9 @@ pub fn run() {
             commands::voicemail_mark_read,
             commands::voicemail_delete,
             commands::voicemail_audio,
+            commands::voicemail_transcribe_local,
+            commands::voicemail_stored_transcript,
+            commands::open_calendar_file,
             commands::messaging_inboxes,
             commands::messaging_conversations,
             commands::messaging_thread,

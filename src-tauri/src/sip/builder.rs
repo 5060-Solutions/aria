@@ -308,7 +308,9 @@ pub fn build_invite_with_public_ip(
         account.srtp_mode
     );
     let crypto_key = match account.srtp_mode {
-        SrtpMode::Sdes => match rtp_engine::srtp::SrtpContext::generate() {
+        // A required account offers RTP/SAVP only: a key always means SAVP
+        // (see build_sdp_offer_with_origin), so there is no plain fallback.
+        SrtpMode::Sdes | SrtpMode::Required => match rtp_engine::srtp::SrtpContext::generate() {
             Ok((_, key)) => {
                 log::info!("Generated SRTP key for call");
                 Some(key)
@@ -1454,7 +1456,7 @@ pub fn build_invite_with_replaces(
 
     // Generate SRTP key if account has SRTP enabled
     let crypto_key = match account.srtp_mode {
-        SrtpMode::Sdes => rtp_engine::srtp::SrtpContext::generate()
+        SrtpMode::Sdes | SrtpMode::Required => rtp_engine::srtp::SrtpContext::generate()
             .ok()
             .map(|(_, key)| key),
         SrtpMode::Disabled => None,

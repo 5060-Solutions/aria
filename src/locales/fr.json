@@ -97,7 +97,11 @@
     "encrypted": "Chiffré",
     "notEncrypted": "Non chiffré",
     "encryptedTooltip": "Votre voix est chiffrée (SRTP) entre Aria et le serveur.",
-    "notEncryptedRefused": "Aria a proposé le chiffrement, mais le serveur a répondu sans. Votre voix est transmise en clair.",
+    "endedEncryptionRequired": "Appel terminé : ce compte exige le chiffrement, et l’autre partie a répondu sans.",
+    "callerVerified": "Appelant vérifié",
+    "callerPartial": "Partiellement vérifié",
+    "callerUnverified": "Appelant non vérifié",
+    "notEncryptedRefused":"Aria a proposé le chiffrement, mais le serveur a répondu sans. Votre voix est transmise en clair.",
     "notEncryptedOff": "Le chiffrement des médias est désactivé pour ce compte. Votre voix est transmise en clair.",
     "dial": "Composer",
     "inConference": "Conférence téléphonique",
@@ -203,6 +207,8 @@
     "delete": "Supprimer",
     "autoRecord": "Enregistrement automatique",
     "autoRecordNote": "Enregistrer automatiquement tous les appels de ce compte",
+    "callerVerification": "Afficher la vérification de l'appelant",
+    "callerVerificationNote": "Affiche un badge pour la vérification STIR/SHAKEN de l'appelant. Nécessite un PBX qui vérifie STIR/SHAKEN ; sans lui, les en-têtes de l'appelant ne sont pas contrôlés, laissez donc cette option désactivée.",
     "srtpTlsHint": "Cette ligne utilise TLS. Activez SDES pour chiffrer aussi l'audio des appels.",
     "codecPriority": "Priorité des codecs",
     "codecPriorityNote": "Utilisez les flèches pour réorganiser ou activer/désactiver les codecs",
@@ -226,8 +232,23 @@
     "srtpModeNote": "Chiffre le trafic vocal entre Aria et votre serveur. SDES échange les clés dans le SDP ; le serveur doit le prendre en charge.",
     "srtp": {
       "disabled": "Désactivé",
-      "sdes": "SDES"
+      "sdes": "SDES",
+      "sdes-required": "SDES, obligatoire"
     },
+    "appLock": {
+      "title": "Verrouillage de l’app",
+      "hint": "Verrouille Aria après une période sans utilisation. Confirmation par Touch ID, Windows Hello ou votre mot de passe.",
+      "unavailable": "Pas encore disponible sur cet appareil.",
+      "checking": "Vérification…",
+      "idleLabel": "Verrouiller après",
+      "idle": "{{minutes}} min",
+      "lockedTitle": "Aria est verrouillée",
+      "lockedBody": "Confirmez votre identité pour voir les enregistrements, transcriptions et messages.",
+      "unlock": "Déverrouiller",
+      "failed": "La vérification n’a pas abouti. Réessayez.",
+      "prompt": "Déverrouiller Aria pour voir les enregistrements et messages"
+    },
+    "srtpRequiredNote":"Les appels de ce compte ne sont passés et reçus que chiffrés. Un appel que l’autre partie ne chiffre pas est refusé ou terminé, jamais connecté en clair.",
     "srtpNoTlsWarning": "Sans TLS, SDES envoie la clé de chiffrement en clair lors de l'établissement de l'appel : toute personne sur le chemin réseau peut déchiffrer l'audio. Utilisez SDES avec TLS.",
     "pbxApiUrl": "API du PBX Aria",
     "pbxApiUrlHelper": "Affiche votre messagerie vocale dans l'application au lieu de l'appeler. Rempli par un lien de configuration ; laissez vide avec un autre PBX."
@@ -453,7 +474,12 @@
     "audioFailed": "Impossible de charger l'audio.",
     "unread_one": "{{count}} nouveau message",
     "unread_other": "{{count}} nouveaux messages",
-    "back": "Retour"
+    "back": "Retour",
+    "loadAudio": "Lire le message",
+    "transcribeHere": "Transcrire sur cet appareil",
+    "transcribing": "Transcription en cours…",
+    "transcribeFailed": "Impossible de transcrire ce message sur cet appareil.",
+    "transcribedHere": "Transcrit sur cet appareil"
   },
   "messages": {
     "title": "Messages",
@@ -638,5 +664,40 @@
     "bleUnavailable": "Pas encore disponible dans l'application de bureau.",
     "bleHint": "Permet à cet ordinateur de détecter vos autres appareils à proximité par Bluetooth. Désactivé par défaut.",
     "devicesUnavailable": "Vos autres appareils n'ont pas pu être lus depuis le PBX. Vérifiez la connexion et réessayez."
+  },
+  "search": {
+    "title": "Rechercher",
+    "placeholder": "Rechercher contacts, appels, messages et messageries vocales",
+    "hint": "Saisissez un nom, un numéro ou un mot d'un message, d'un appel ou d'une messagerie vocale.",
+    "noResults": "Aucun résultat.",
+    "unknownCaller": "Appelant inconnu",
+    "scope": "Recherche dans vos contacts, les 1 000 derniers appels, les messages chargés et les messageries vocales. Les transcriptions d'appels ne sont pas recherchées.",
+    "kind": {
+      "contact": "Contact",
+      "call": "Appel",
+      "sms": "Message",
+      "voicemail": "Messagerie vocale"
+    }
+  },
+  "insights": {
+    "followUps": "Suites à donner",
+    "degraded": "Le résumé n'avait pas la forme attendue, ces suites sont peut-être incomplètes.",
+    "copy": "Copier la liste",
+    "copied": "Copié",
+    "copyFailed": "Impossible de copier la liste.",
+    "addReminder": "Ajouter un rappel",
+    "reminderFailed": "Impossible d'ouvrir le rappel.",
+    "reminderFrom": "Suite à l'appel du {{date}}",
+    "sendText": "Envoyer un SMS de suivi",
+    "noTexting": "La messagerie SMS n'est pas configurée pour ce compte.",
+    "followUpOpening": "Bonjour, je fais suite à notre appel :"
+  },
+  "ergonomics": {
+    "settingsTitle": "Casque et concentration système",
+    "settingsIntro": "Boutons du casque et Concentration comme Ne pas déranger",
+    "headsetControl": "Boutons d'appel du casque",
+    "headsetControlHint": "Répondre, raccrocher, couper le micro et mettre en attente avec un casque USB de téléphonie (Jabra, Poly, Yealink). Désactivé par défaut.",
+    "focusDnd": "Suivre la Concentration système",
+    "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Pas encore disponible sur macOS ni Windows."
   }
 }

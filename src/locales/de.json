@@ -97,7 +97,11 @@
     "encrypted": "Verschlüsselt",
     "notEncrypted": "Unverschlüsselt",
     "encryptedTooltip": "Ihre Sprache wird zwischen Aria und dem Server verschlüsselt (SRTP).",
-    "notEncryptedRefused": "Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
+    "endedEncryptionRequired": "Gespräch beendet: Dieses Konto erfordert Verschlüsselung, und die Gegenseite hat ohne sie geantwortet.",
+    "callerVerified": "Anrufer verifiziert",
+    "callerPartial": "Teilweise verifiziert",
+    "callerUnverified": "Anrufer nicht verifiziert",
+    "notEncryptedRefused":"Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
     "notEncryptedOff": "Die Medienverschlüsselung ist für dieses Konto ausgeschaltet. Ihre Sprache wird unverschlüsselt übertragen.",
     "dial": "Wählen",
     "inConference": "Konferenzgespräch",
@@ -203,6 +207,8 @@
     "delete": "Löschen",
     "autoRecord": "Automatisch aufnehmen",
     "autoRecordNote": "Alle Anrufe dieses Kontos automatisch aufnehmen",
+    "callerVerification": "Anruferverifizierung anzeigen",
+    "callerVerificationNote": "Zeigt ein Abzeichen für die STIR/SHAKEN-Verifizierung des Anrufers. Erfordert eine PBX, die STIR/SHAKEN verifiziert; ohne sie werden die Angaben des Anrufers nicht geprüft, daher ausgeschaltet lassen.",
     "srtpTlsHint": "Diese Leitung nutzt TLS. Schalten Sie SDES ein, um auch den Anruf-Ton zu verschlüsseln.",
     "codecPriority": "Codec-Priorität",
     "codecPriorityNote": "Pfeile verwenden um Reihenfolge zu ändern oder aktivieren/deaktivieren",
@@ -226,8 +232,23 @@
     "srtpModeNote": "Verschlüsselt den Sprachverkehr zwischen Aria und Ihrem Server. SDES tauscht die Schlüssel im SDP aus; der Server muss dies unterstützen.",
     "srtp": {
       "disabled": "Aus",
-      "sdes": "SDES"
+      "sdes": "SDES",
+      "sdes-required": "SDES, erzwungen"
     },
+    "appLock": {
+      "title": "App-Sperre",
+      "hint": "Sperrt Aria nach einer Zeit ohne Nutzung. Bestätigung mit Touch ID, Windows Hello oder Ihrem Passwort.",
+      "unavailable": "Auf diesem Gerät noch nicht verfügbar.",
+      "checking": "Wird geprüft…",
+      "idleLabel": "Sperren nach",
+      "idle": "{{minutes}} Min.",
+      "lockedTitle": "Aria ist gesperrt",
+      "lockedBody": "Bestätigen Sie, dass Sie es sind, um Aufnahmen, Transkripte und Nachrichten zu sehen.",
+      "unlock": "Entsperren",
+      "failed": "Die Prüfung wurde nicht abgeschlossen. Versuchen Sie es erneut.",
+      "prompt": "Aria entsperren, um Aufnahmen und Nachrichten zu sehen"
+    },
+    "srtpRequiredNote":"Gespräche dieses Kontos werden nur verschlüsselt aufgebaut und angenommen. Ein Gespräch, das die Gegenseite nicht verschlüsselt, wird abgelehnt oder beendet, niemals unverschlüsselt verbunden.",
     "srtpNoTlsWarning": "Ohne TLS überträgt SDES den Schlüssel im Klartext beim Verbindungsaufbau, sodass jeder auf dem Netzwerkpfad das Gespräch entschlüsseln kann. Verwenden Sie SDES zusammen mit TLS.",
     "pbxApiUrl": "Aria-PBX-API",
     "pbxApiUrlHelper": "Zeigt Ihre Voicemail in der App statt per Anruf abzufragen. Wird von einem Einrichtungslink ausgefüllt; bei anderen PBX-Systemen leer lassen."
@@ -453,7 +474,12 @@
     "audioFailed": "Das Audio konnte nicht geladen werden.",
     "unread_one": "{{count}} neue Nachricht",
     "unread_other": "{{count}} neue Nachrichten",
-    "back": "Zurück"
+    "back": "Zurück",
+    "loadAudio": "Nachricht abspielen",
+    "transcribeHere": "Auf diesem Gerät transkribieren",
+    "transcribing": "Wird transkribiert…",
+    "transcribeFailed": "Diese Nachricht konnte auf diesem Gerät nicht transkribiert werden.",
+    "transcribedHere": "Auf diesem Gerät transkribiert"
   },
   "messages": {
     "title": "Nachrichten",
@@ -638,5 +664,40 @@
     "bleUnavailable": "In der Desktop-App noch nicht verfügbar.",
     "bleHint": "Lässt diesen Computer deine anderen Geräte in der Nähe über Bluetooth erkennen. Standardmäßig aus.",
     "devicesUnavailable": "Deine anderen Geräte konnten nicht von der PBX gelesen werden. Prüfe die Verbindung und versuche es erneut."
+  },
+  "search": {
+    "title": "Suche",
+    "placeholder": "Kontakte, Anrufe, Nachrichten und Voicemails durchsuchen",
+    "hint": "Gib einen Namen, eine Nummer oder ein Wort aus einer Nachricht, einem Anruf oder einer Voicemail ein.",
+    "noResults": "Nichts gefunden.",
+    "unknownCaller": "Unbekannter Anrufer",
+    "scope": "Durchsucht Kontakte, die letzten 1.000 Anrufe, geladene Nachrichten und Voicemails. Anruf-Transkripte werden nicht durchsucht.",
+    "kind": {
+      "contact": "Kontakt",
+      "call": "Anruf",
+      "sms": "Nachricht",
+      "voicemail": "Voicemail"
+    }
+  },
+  "insights": {
+    "followUps": "Nachfassen",
+    "degraded": "Die Zusammenfassung hatte nicht das erwartete Format, daher sind diese Punkte möglicherweise unvollständig.",
+    "copy": "Liste kopieren",
+    "copied": "Kopiert",
+    "copyFailed": "Die Liste konnte nicht kopiert werden.",
+    "addReminder": "Erinnerung hinzufügen",
+    "reminderFailed": "Die Erinnerung konnte nicht geöffnet werden.",
+    "reminderFrom": "Aus dem Anruf vom {{date}}",
+    "sendText": "Nachfass-Nachricht senden",
+    "noTexting": "Für dieses Konto ist kein Nachrichtenversand eingerichtet.",
+    "followUpOpening": "Hallo, ich melde mich wegen unseres Anrufs:"
+  },
+  "ergonomics": {
+    "settingsTitle": "Headset und System-Fokus",
+    "settingsIntro": "Headset-Tasten und Fokus als Nicht stören",
+    "headsetControl": "Anruftasten am Headset",
+    "headsetControlHint": "Annehmen, auflegen, stummschalten und halten mit einem USB-Telefonie-Headset (Jabra, Poly, Yealink). Standardmäßig aus.",
+    "focusDnd": "System-Fokus übernehmen",
+    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Unter macOS und Windows noch nicht verfügbar."
   }
 }

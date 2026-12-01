@@ -97,7 +97,11 @@
     "encrypted": "Cifrada",
     "notEncrypted": "Sin cifrar",
     "encryptedTooltip": "Tu voz viaja cifrada (SRTP) entre Aria y el servidor.",
-    "notEncryptedRefused": "Aria ofreció cifrado, pero el servidor respondió sin él. Tu voz se envía sin cifrar.",
+    "endedEncryptionRequired": "Llamada terminada: esta cuenta exige cifrado y el otro extremo contestó sin él.",
+    "callerVerified": "Llamante verificado",
+    "callerPartial": "Verificación parcial",
+    "callerUnverified": "Llamante no verificado",
+    "notEncryptedRefused":"Aria ofreció cifrado, pero el servidor respondió sin él. Tu voz se envía sin cifrar.",
     "notEncryptedOff": "El cifrado de medios está desactivado para esta cuenta. Tu voz se envía sin cifrar.",
     "dial": "Marcar",
     "inConference": "Llamada de conferencia",
@@ -203,6 +207,8 @@
     "delete": "Eliminar",
     "autoRecord": "Grabar automáticamente",
     "autoRecordNote": "Graba automáticamente todas las llamadas de esta cuenta",
+    "callerVerification": "Mostrar verificación del llamante",
+    "callerVerificationNote": "Muestra una insignia con la verificación STIR/SHAKEN del llamante. Requiere una PBX que verifique STIR/SHAKEN; sin ella, las cabeceras del llamante no se comprueban, así que déjalo desactivado.",
     "srtpTlsHint": "Esta línea usa TLS. Activa SDES para cifrar también el audio de las llamadas.",
     "codecPriority": "Prioridad de códecs",
     "codecPriorityNote": "Usa las flechas para reordenar o el interruptor para habilitar/deshabilitar",
@@ -226,8 +232,23 @@
     "srtpModeNote": "Cifra el tráfico de voz entre Aria y tu servidor. SDES intercambia las claves en el SDP; el servidor debe admitirlo.",
     "srtp": {
       "disabled": "Desactivado",
-      "sdes": "SDES"
+      "sdes": "SDES",
+      "sdes-required": "SDES, obligatorio"
     },
+    "appLock": {
+      "title": "Bloqueo de la app",
+      "hint": "Bloquea Aria tras un tiempo sin uso. Confirma con Touch ID, Windows Hello o tu contraseña.",
+      "unavailable": "Todavía no disponible en este dispositivo.",
+      "checking": "Comprobando…",
+      "idleLabel": "Bloquear tras",
+      "idle": "{{minutes}} min",
+      "lockedTitle": "Aria está bloqueada",
+      "lockedBody": "Confirma que eres tú para ver grabaciones, transcripciones y mensajes.",
+      "unlock": "Desbloquear",
+      "failed": "La comprobación no se completó. Inténtalo de nuevo.",
+      "prompt": "Desbloquea Aria para ver grabaciones y mensajes"
+    },
+    "srtpRequiredNote":"Las llamadas de esta cuenta solo se realizan y contestan cifradas. Una llamada que el otro extremo no cifra se rechaza o se termina; nunca se conecta sin cifrar.",
     "srtpNoTlsWarning": "Sin TLS, SDES envía la clave de cifrado en texto plano al establecer la llamada, así que cualquiera en la ruta de red puede descifrar el audio. Usa SDES con TLS.",
     "pbxApiUrl": "API de la centralita Aria",
     "pbxApiUrlHelper": "Permite ver el buzón de voz en la aplicación en lugar de llamar. Lo rellena un enlace de configuración; déjalo vacío con otras centralitas."
@@ -453,7 +474,12 @@
     "audioFailed": "No se pudo cargar el audio.",
     "unread_one": "{{count}} mensaje nuevo",
     "unread_other": "{{count}} mensajes nuevos",
-    "back": "Atrás"
+    "back": "Atrás",
+    "loadAudio": "Reproducir mensaje",
+    "transcribeHere": "Transcribir en este dispositivo",
+    "transcribing": "Transcribiendo…",
+    "transcribeFailed": "No se pudo transcribir este mensaje en este dispositivo.",
+    "transcribedHere": "Transcrito en este dispositivo"
   },
   "messages": {
     "title": "Mensajes",
@@ -638,5 +664,40 @@
     "bleUnavailable": "Aún no está disponible en la aplicación de escritorio.",
     "bleHint": "Permite que este equipo detecte tus otros dispositivos cercanos por Bluetooth. Desactivado por defecto.",
     "devicesUnavailable": "No se pudieron leer tus otros dispositivos desde la PBX. Comprueba la conexión e inténtalo de nuevo."
+  },
+  "search": {
+    "title": "Buscar",
+    "placeholder": "Buscar contactos, llamadas, mensajes y buzón de voz",
+    "hint": "Escribe un nombre, un número o una palabra de un mensaje, una llamada o un buzón de voz.",
+    "noResults": "No hay coincidencias.",
+    "unknownCaller": "Persona desconocida",
+    "scope": "Busca en tus contactos, las últimas 1.000 llamadas, los mensajes cargados y los buzones de voz. Las transcripciones de llamadas no se buscan.",
+    "kind": {
+      "contact": "Contacto",
+      "call": "Llamada",
+      "sms": "Mensaje",
+      "voicemail": "Buzón de voz"
+    }
+  },
+  "insights": {
+    "followUps": "Seguimientos",
+    "degraded": "El resumen no tenía el formato esperado, así que estos seguimientos pueden estar incompletos.",
+    "copy": "Copiar lista",
+    "copied": "Copiado",
+    "copyFailed": "No se pudo copiar la lista.",
+    "addReminder": "Añadir recordatorio",
+    "reminderFailed": "No se pudo abrir el recordatorio.",
+    "reminderFrom": "De la llamada del {{date}}",
+    "sendText": "Enviar mensaje de seguimiento",
+    "noTexting": "Los mensajes no están configurados para esta cuenta.",
+    "followUpOpening": "Hola, le escribo para seguir con nuestra llamada:"
+  },
+  "ergonomics": {
+    "settingsTitle": "Auricular y foco del sistema",
+    "settingsIntro": "Botones del auricular y el Foco como No molestar",
+    "headsetControl": "Botones de llamada del auricular",
+    "headsetControlHint": "Contestar, colgar, silenciar y poner en espera desde un auricular USB de telefonía (Jabra, Poly, Yealink). Desactivado por defecto.",
+    "focusDnd": "Igualar el Foco del sistema",
+    "focusDndHint": "Activa No molestar en esta cuenta mientras el equipo está en Foco, y lo desactiva después. Todavía no disponible en macOS ni en Windows."
   }
 }
