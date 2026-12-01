@@ -644,8 +644,6 @@
     "headsetControl": "Boutons d'appel du casque",
     "headsetControlHint": "Répondre, raccrocher, couper le micro et mettre en attente avec un casque USB de téléphonie (Jabra, Poly, Yealink). Désactivé par défaut.",
     "focusDnd": "Suivre la Concentration système",
-    "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Pas encore disponible sur macOS ni Windows.",
-    "liveCaptions": "Sous-titres en direct",
-    "liveCaptionsUnavailable": "Pas encore disponible. Nécessite l'audio de l'appel sur cet appareil, pas encore branché."
+    "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Pas encore disponible sur macOS ni Windows."
   }
 }

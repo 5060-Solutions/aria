@@ -79,17 +79,6 @@ export function Ergonomics() {
             checked={focusDnd}
             onChange={setFocusDnd}
           />
-          {/* Captions need the call's audio on the transcriber, which the media
-              path does not expose yet. Shown off and unavailable, like the
-              Bluetooth proximity switch, rather than a setting that does nothing. */}
-          <Row
-            id="ergonomics-captions"
-            label={t("ergonomics.liveCaptions")}
-            hint={t("ergonomics.liveCaptionsUnavailable")}
-            checked={false}
-            disabled
-            onChange={() => {}}
-          />
         </Box>
       </Collapse>
     </>

@@ -644,8 +644,6 @@
     "headsetControl": "Anruftasten am Headset",
     "headsetControlHint": "Annehmen, auflegen, stummschalten und halten mit einem USB-Telefonie-Headset (Jabra, Poly, Yealink). Standardmäßig aus.",
     "focusDnd": "System-Fokus übernehmen",
-    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Unter macOS und Windows noch nicht verfügbar.",
-    "liveCaptions": "Live-Untertitel",
-    "liveCaptionsUnavailable": "Noch nicht verfügbar. Benötigt das Anrufaudio auf diesem Gerät, das noch nicht angebunden ist."
+    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Unter macOS und Windows noch nicht verfügbar."
   }
 }
