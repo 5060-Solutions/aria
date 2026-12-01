@@ -309,9 +309,16 @@ export function withSipInstance(path: string, sipInstance: string): string {
   return `${path}?sip_instance=${encodeURIComponent(sipInstance)}`;
 }
 
-/** Body of `POST /me/devices/current/proximity`: a hash, never raw network details. */
-export function proximityBody(networkHash: string) {
-  return { network_hash: networkHash };
+/**
+ * Body of `POST /me/devices/current/proximity`: a network hash (never raw
+ * network details; absent with no IPv4 route) and the Bluetooth tokens this
+ * computer heard. The PBX matches the tokens only among the person's own devices.
+ */
+export function proximityBody(networkHash: string | null, bleSeen: string[] = []) {
+  return {
+    ...(networkHash ? { network_hash: networkHash } : {}),
+    ble_seen: bleSeen.map((token) => ({ token })),
+  };
 }
 
 /** Body of `POST /me/devices/current/context`. */

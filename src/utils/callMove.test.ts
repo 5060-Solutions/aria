@@ -172,7 +172,14 @@ describe("handoff", () => {
 
   it("names the device in the query and sends the proximity as a hash only", () => {
     expect(withSipInstance("/me/devices/current/proximity", "urn:uuid:a")).toBe("/me/devices/current/proximity?sip_instance=urn%3Auuid%3Aa");
-    expect(proximityBody("ab".repeat(32))).toEqual({ network_hash: "ab".repeat(32) });
+    expect(proximityBody("ab".repeat(32))).toEqual({ network_hash: "ab".repeat(32), ble_seen: [] });
+  });
+
+  it("carries the Bluetooth tokens heard, and still reports with no network hash", () => {
+    const token = "cd".repeat(16);
+    expect(proximityBody("ab".repeat(32), [token])).toEqual({ network_hash: "ab".repeat(32), ble_seen: [{ token }] });
+    expect(proximityBody(null, [token])).toEqual({ ble_seen: [{ token }] });
+    expect(proximityBody(null)).toEqual({ ble_seen: [] });
   });
 
   it("reads the context answer", () => {
