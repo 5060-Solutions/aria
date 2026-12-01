@@ -12,7 +12,12 @@ export type SrtpMode = "disabled" | "sdes" | "sdes-required";
 
 /** Stored accounts may still say "dtls", a mode that was never implemented and sent plain RTP. */
 export function normalizeSrtpMode(mode: string | undefined): SrtpMode {
-  return mode === "sdes" || mode === "sdes-required" ? mode : "disabled";
+  if (mode === "sdes" || mode === "sdes-required") return mode;
+  // Older builds stored "optional" and "required" for best-effort SDES; the
+  // store migrates them the same way. Never read them as "disabled", which
+  // would drop encryption on save.
+  if (mode === "optional" || mode === "required") return "sdes";
+  return "disabled";
 }
 
 /**

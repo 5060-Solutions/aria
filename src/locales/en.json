@@ -101,7 +101,7 @@
     "callerVerified": "Verified caller",
     "callerPartial": "Partly verified",
     "callerUnverified": "Unverified caller",
-    "notEncryptedRefused":"Aria offered encryption, but the server answered without it. Your voice is sent unencrypted.",
+    "notEncryptedRefused": "Aria offered encryption, but the server answered without it. Your voice is sent unencrypted.",
     "notEncryptedOff": "Media encryption is turned off for this account. Your voice is sent unencrypted.",
     "dial": "Dial",
     "inConference": "Conference Call",
@@ -230,7 +230,7 @@
       "failed": "The check did not complete. Try again.",
       "prompt": "Unlock Aria to see recordings and messages"
     },
-    "srtpRequiredNote":"Calls on this account are only placed and answered encrypted. A call the far end will not encrypt is refused or ended, never connected in the clear.",
+    "srtpRequiredNote": "Calls on this account are only placed and answered encrypted. A call the far end will not encrypt is refused or ended, never connected in the clear.",
     "codecPriority": "Codec Priority",
     "codecPriorityNote": "Drag to reorder or toggle to enable/disable codecs",
     "dialingRules": "Dialing Rules",

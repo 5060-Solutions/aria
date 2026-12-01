@@ -8,6 +8,11 @@ describe("normalizeSrtpMode", () => {
     expect(normalizeSrtpMode("sdes-required")).toBe("sdes-required");
   });
 
+  it("reads the legacy optional and required values as best-effort sdes, as the store migration does", () => {
+    expect(normalizeSrtpMode("optional")).toBe("sdes");
+    expect(normalizeSrtpMode("required")).toBe("sdes");
+  });
+
   it("reads anything else as disabled", () => {
     expect(normalizeSrtpMode("dtls")).toBe("disabled");
     expect(normalizeSrtpMode(undefined)).toBe("disabled");
