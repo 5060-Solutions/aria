@@ -698,6 +698,6 @@
     "headsetControl": "Botones de llamada del auricular",
     "headsetControlHint": "Contestar, colgar, silenciar y poner en espera desde un auricular USB de telefonía (Jabra, Poly, Yealink). Desactivado por defecto.",
     "focusDnd": "Igualar el Foco del sistema",
-    "focusDndHint": "Activa No molestar en esta cuenta mientras el equipo está en Foco, y lo desactiva después. Todavía no disponible en macOS ni en Windows."
+    "focusDndHint": "Activa No molestar en esta cuenta mientras el equipo está en Foco, y lo desactiva después. Funciona en macOS 12 o posterior, donde Aria pide tu permiso la primera vez, y en GNOME. Todavía no disponible en Windows."
   }
 }

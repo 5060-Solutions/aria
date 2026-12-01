@@ -698,6 +698,6 @@
     "headsetControl": "Anruftasten am Headset",
     "headsetControlHint": "Annehmen, auflegen, stummschalten und halten mit einem USB-Telefonie-Headset (Jabra, Poly, Yealink). Standardmäßig aus.",
     "focusDnd": "System-Fokus übernehmen",
-    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Unter macOS und Windows noch nicht verfügbar."
+    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Funktioniert unter macOS 12 oder neuer, wo Aria beim ersten Mal um Erlaubnis fragt, und unter GNOME. Unter Windows noch nicht verfügbar."
   }
 }
