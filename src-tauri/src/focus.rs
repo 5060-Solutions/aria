@@ -79,15 +79,51 @@ pub fn read_focus(source: &dyn FocusSource) -> FocusState {
     }
 }
 
-/// Called when the user turns the Focus sync on: shows the permission prompt
-/// if it has not been answered yet, then reads the state.
+/// Lets one permission prompt be open at a time. The prompt can wait minutes
+/// for an answer, and a second request while it is open must not queue another
+/// blocked thread behind it.
 #[cfg(any(target_os = "macos", test))]
-pub fn request_focus_access(source: &dyn FocusSource) -> FocusState {
+pub struct PromptGate(std::sync::atomic::AtomicBool);
+
+#[cfg(any(target_os = "macos", test))]
+pub struct PromptGuard<'a>(&'a PromptGate);
+
+#[cfg(any(target_os = "macos", test))]
+impl PromptGate {
+    pub const fn new() -> Self {
+        PromptGate(std::sync::atomic::AtomicBool::new(false))
+    }
+
+    /// `Some` for the one caller that may show the prompt; `None` while it is
+    /// already open. Dropping the guard frees the gate.
+    pub fn try_enter(&self) -> Option<PromptGuard<'_>> {
+        use std::sync::atomic::Ordering;
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| PromptGuard(self))
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Drop for PromptGuard<'_> {
+    fn drop(&mut self) {
+        self.0 .0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Called when the user turns the Focus sync on: shows the permission prompt
+/// if it has not been answered yet and no other request has it open, then
+/// reads the state.
+#[cfg(any(target_os = "macos", test))]
+pub fn request_focus_access(source: &dyn FocusSource, gate: &PromptGate) -> FocusState {
     // Only a never-answered prompt is shown. A refusal is final until the
     // person changes it in System Settings, and a restricted device cannot
     // grant it.
     if source.authorization() == FocusAuth::NotDetermined {
-        source.request_authorization();
+        if let Some(_open) = gate.try_enter() {
+            source.request_authorization();
+        }
     }
     read_focus(source)
 }
@@ -188,15 +224,19 @@ fn platform_state() -> FocusState {
     FocusState::Unknown
 }
 
-/// Called when the user turns the Focus sync on. On macOS this shows the
-/// Focus Status permission prompt the first time (and only then); elsewhere
-/// it is the same as [`os_focus_state`].
+#[cfg(target_os = "macos")]
+static PROMPT_GATE: PromptGate = PromptGate::new();
+
+/// Called only when the user turns the Focus sync on. On macOS this shows the
+/// Focus Status permission prompt the first time (and only then), with at
+/// most one prompt open at a time; elsewhere it is the same as
+/// [`os_focus_state`]. The caller must not hold anything up while it waits.
 #[tauri::command]
 pub async fn os_focus_request_access() -> FocusState {
     tokio::task::spawn_blocking(|| {
         #[cfg(target_os = "macos")]
         {
-            request_focus_access(&apple::SystemFocus)
+            request_focus_access(&apple::SystemFocus, &PROMPT_GATE)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -207,8 +247,8 @@ pub async fn os_focus_request_access() -> FocusState {
     .unwrap_or(FocusState::Unknown)
 }
 
-/// The OS Focus state now. Never blocks on the UI; gsettings answers in a few
-/// milliseconds.
+/// The OS Focus state now, read only: it never shows a permission prompt, so
+/// the poll uses it. Never blocks on the UI.
 #[tauri::command]
 pub async fn os_focus_state() -> FocusState {
     tokio::task::spawn_blocking(platform_state)
@@ -296,8 +336,8 @@ mod tests {
     #[test]
     fn turning_the_sync_on_prompts_once_and_then_reads() {
         let fake = Fake::new(FocusAuth::NotDetermined, Some(true));
-        assert_eq!(request_focus_access(&fake), FocusState::On);
-        assert_eq!(request_focus_access(&fake), FocusState::On);
+        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::On);
+        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::On);
         assert_eq!(fake.prompts.get(), 1);
     }
 
@@ -305,16 +345,64 @@ mod tests {
     fn a_refused_prompt_leaves_the_state_unknown_and_is_not_repeated() {
         let mut fake = Fake::new(FocusAuth::NotDetermined, Some(true));
         fake.granted_on_prompt = false;
-        assert_eq!(request_focus_access(&fake), FocusState::Unknown);
-        assert_eq!(request_focus_access(&fake), FocusState::Unknown);
+        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::Unknown);
+        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::Unknown);
         assert_eq!(fake.prompts.get(), 1);
         assert_eq!(fake.auth.get(), FocusAuth::Denied);
     }
 
     #[test]
+    fn a_second_request_while_the_prompt_is_open_does_not_prompt_again() {
+        let gate = PromptGate::new();
+        let fake = Fake::new(FocusAuth::NotDetermined, Some(true));
+        let _open = gate.try_enter().expect("gate is free");
+        // The prompt is already up: this call reads the state and returns.
+        assert_eq!(request_focus_access(&fake, &gate), FocusState::Unknown);
+        assert_eq!(fake.prompts.get(), 0);
+    }
+
+    #[test]
+    fn the_gate_is_released_when_the_prompt_is_answered() {
+        let gate = PromptGate::new();
+        let fake = Fake::new(FocusAuth::NotDetermined, Some(true));
+        request_focus_access(&fake, &gate);
+        assert!(gate.try_enter().is_some());
+    }
+
+    #[test]
+    fn a_request_made_from_inside_the_prompt_is_skipped() {
+        struct Reentrant<'a> {
+            inner: Fake,
+            gate: &'a PromptGate,
+            nested: Cell<Option<FocusState>>,
+        }
+        impl FocusSource for Reentrant<'_> {
+            fn authorization(&self) -> FocusAuth {
+                self.inner.authorization()
+            }
+            fn request_authorization(&self) -> FocusAuth {
+                self.nested.set(Some(request_focus_access(self, self.gate)));
+                self.inner.request_authorization()
+            }
+            fn is_focused(&self) -> Option<bool> {
+                self.inner.is_focused()
+            }
+        }
+        let gate = PromptGate::new();
+        let src = Reentrant {
+            inner: Fake::new(FocusAuth::NotDetermined, Some(true)),
+            gate: &gate,
+            nested: Cell::new(None),
+        };
+        assert_eq!(request_focus_access(&src, &gate), FocusState::On);
+        assert_eq!(src.nested.get(), Some(FocusState::Unknown));
+        assert_eq!(src.inner.prompts.get(), 1);
+    }
+
+    #[test]
     fn a_restricted_device_is_never_prompted() {
         let fake = Fake::new(FocusAuth::Restricted, Some(true));
-        assert_eq!(request_focus_access(&fake), FocusState::Unknown);
+        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::Unknown);
         assert_eq!(fake.prompts.get(), 0);
     }
 

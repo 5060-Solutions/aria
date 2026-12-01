@@ -18,6 +18,8 @@ const BASE_CONFIG: &str = include_str!("../tauri.conf.json");
 const INFO_PLIST: &str = include_str!("../Info.plist");
 const PROFILE: &[u8] = include_bytes!("../macos/embedded.provisionprofile");
 const RELEASE_WORKFLOW: &str = include_str!("../../.github/workflows/release.yml");
+const MACOS_CHECK_WORKFLOW: &str =
+    include_str!("../../.github/workflows/macos-signed-check.yml");
 const CI_WORKFLOW: &str = include_str!("../../.github/workflows/ci.yml");
 
 const COMMUNICATION: &str = "com.apple.developer.usernotifications.communication";
@@ -125,29 +127,81 @@ fn the_overlay_ties_the_focus_entitlements_to_the_profile() {
     assert!(dir.join("macos/embedded.provisionprofile").is_file());
 }
 
+/// The name and `args:` line of every `tauri-apps/tauri-action` step in a
+/// workflow.
+fn tauri_action_args(workflow: &str) -> Vec<(String, String)> {
+    let mut steps = Vec::new();
+    for step in workflow.split("\n      - ").skip(1) {
+        if !step.contains("uses: tauri-apps/tauri-action") {
+            continue;
+        }
+        let name = step.lines().next().unwrap_or("").to_owned();
+        let args = step
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with("args:"))
+            .unwrap_or_else(|| panic!("tauri-action step without args: {name}"))
+            .to_owned();
+        steps.push((name, args));
+    }
+    steps
+}
+
 #[test]
 fn every_release_macos_build_applies_the_overlay_and_nothing_else_does() {
-    let args: Vec<&str> = RELEASE_WORKFLOW
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("args:"))
-        .collect();
-    assert_eq!(args.len(), 4, "a build step was added or removed: {args:?}");
-    for line in &args {
-        assert!(
-            line.contains(OVERLAY_ARG),
-            "a release build without the overlay: {line}"
-        );
-        if line.contains("matrix.target") {
+    let steps = tauri_action_args(RELEASE_WORKFLOW);
+    assert!(!steps.is_empty(), "no tauri-action step found");
+    let mut macos_only = 0;
+    for (name, args) in &steps {
+        if args.contains("matrix.target") {
             // Shared with Linux and Windows: only the macOS run takes it.
             assert!(
-                line.contains(&format!("runner.os == 'macOS' && ' --config {OVERLAY_ARG}'")),
-                "{line}"
+                args.contains(&format!("runner.os == 'macOS' && ' --config {OVERLAY_ARG}'")),
+                "{name}: {args}"
             );
+        } else if args.contains("apple-darwin") {
+            assert!(
+                args.contains(OVERLAY_ARG),
+                "a macOS build without the overlay: {name}: {args}"
+            );
+            macos_only += 1;
+        } else {
+            panic!("a tauri-action step this test cannot classify: {name}");
         }
+    }
+    assert!(macos_only > 0, "the universal macOS build is gone");
+    // The manual signed check builds the same way, so it must apply it too.
+    let manual = tauri_action_args(MACOS_CHECK_WORKFLOW);
+    assert!(!manual.is_empty());
+    for (name, args) in &manual {
+        assert!(args.contains(OVERLAY_ARG), "{name}: {args}");
     }
     assert!(!CI_WORKFLOW.contains("focus-release"));
     assert!(!CI_WORKFLOW.contains("provisionprofile"));
+}
+
+#[test]
+fn the_manual_signed_check_cannot_publish() {
+    assert!(MACOS_CHECK_WORKFLOW.contains("workflow_dispatch:"));
+    for forbidden in [
+        "tags:",
+        "push:",
+        "pull_request",
+        "tagName",
+        "releaseName",
+        "releaseDraft",
+        "GITHUB_TOKEN",
+        "gh release",
+        "latest.json",
+        "contents: write",
+    ] {
+        // Comments may name them; configuration may not.
+        let used = MACOS_CHECK_WORKFLOW
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .any(|l| l.contains(forbidden));
+        assert!(!used, "the manual check must not use {forbidden}");
+    }
 }
 
 #[test]
