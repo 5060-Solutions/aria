@@ -98,12 +98,17 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-contacts = { version = "0.3", default-features = false, features = ["std", "block2", "CNContact", "CNFetchRequest", "CNContactFetchRequest", "CNContactStore", "CNLabeledValue", "CNPhoneNumber"] }
 # Intents.framework, for INFocusStatusCenter (the Focus state, focus.rs).
 objc2-intents = { version = "0.3", default-features = false, features = ["std", "block2", "INFocusStatus", "INFocusStatusCenter"] }
+# LocalAuthentication.framework, for the app lock prompt (app_lock.rs).
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
-# Windows.UI.Shell.FocusSessionManager, for the Focus state (focus.rs). Same
-# version tauri already pulls in.
-windows = { version = "0.62", default-features = false, features = ["UI_Shell"] }
+# Windows Hello through UserConsentVerifier, for the app lock (app_lock.rs),
+# and Windows.UI.Shell.FocusSessionManager for the Focus state (focus.rs).
+# Same version tauri already pulls in.
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "UI_Shell", "Win32_Foundation", "Win32_System_WinRT"] }
+# IAsyncOperation and AsyncStatus live in windows-future since windows 0.61.
+windows-future = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # keyutils alone is in-memory and lost on reboot; the persistent store keeps

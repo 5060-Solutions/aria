@@ -243,7 +243,7 @@
     "appLock": {
       "title": "Verrouillage de l’app",
       "hint": "Verrouille Aria après une période sans utilisation. Confirmation par Touch ID, Windows Hello ou votre mot de passe.",
-      "unavailable": "Pas encore disponible sur cet appareil.",
+      "unavailable": "Nécessite Touch ID ou le mot de passe de session du Mac, ou Windows Hello. Indisponible sous Linux et sur cet appareil.",
       "checking": "Vérification…",
       "idleLabel": "Verrouiller après",
       "idle": "{{minutes}} min",

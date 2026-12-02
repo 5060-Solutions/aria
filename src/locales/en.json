@@ -225,7 +225,7 @@
     "appLock": {
       "title": "App lock",
       "hint": "Locks Aria after a period without use. Confirms with Touch ID, Windows Hello or your password.",
-      "unavailable": "Not available on this device yet.",
+      "unavailable": "Needs Touch ID or a Mac login password, or Windows Hello. Not available on Linux or on this device.",
       "checking": "Checking…",
       "idleLabel": "Lock after",
       "idle": "{{minutes}} min",

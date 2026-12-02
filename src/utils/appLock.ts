@@ -49,3 +49,11 @@ export function shouldRelock(input: {
   if (!input.enabled || input.locked) return false;
   return input.nowMs - input.lastActivityMs >= input.idleMinutes * 60_000;
 }
+
+/**
+ * The locale key for a failed unlock. The backend answers with a code
+ * ("unavailable" or "failed"), never text to show; anything else is "failed".
+ */
+export function unlockErrorKey(error: unknown): "settings.appLock.unavailable" | "settings.appLock.failed" {
+  return error === "unavailable" ? "settings.appLock.unavailable" : "settings.appLock.failed";
+}

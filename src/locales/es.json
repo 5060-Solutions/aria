@@ -243,7 +243,7 @@
     "appLock": {
       "title": "Bloqueo de la app",
       "hint": "Bloquea Aria tras un tiempo sin uso. Confirma con Touch ID, Windows Hello o tu contraseña.",
-      "unavailable": "Todavía no disponible en este dispositivo.",
+      "unavailable": "Requiere Touch ID o la contraseña de inicio de sesión del Mac, o Windows Hello. No está disponible en Linux ni en este dispositivo.",
       "checking": "Comprobando…",
       "idleLabel": "Bloquear tras",
       "idle": "{{minutes}} min",
