@@ -658,39 +658,110 @@ pub async fn open_recordings_folder(app: tauri::AppHandle) -> Result<(), String>
     Ok(())
 }
 
+/// A recording's audio, for the webview to play.
+///
+/// Recordings are encrypted on disk, so handing the file to the system's audio
+/// player (what this used to do) would mean writing a plaintext copy for it to
+/// open. The bytes go to the webview instead, which plays them from memory.
 #[tauri::command]
-pub async fn play_recording(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let path = confine_to(&recordings_root(&app)?, &path)?;
-    let path = path.as_path();
+pub async fn read_recording_audio(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<tauri::ipc::Response, crate::at_rest::AtRestError> {
+    use crate::at_rest::{AtRestError, Code};
+    let path = confine_to(&recordings_root(&app)?, &path)
+        .map_err(|e| AtRestError::new(Code::Io, e))?;
+    // Decrypting a long call is real work; keep it off the async workers.
+    let bytes = tokio::task::spawn_blocking(move || read_recording_file(&path))
+        .await
+        .map_err(|e| AtRestError::new(Code::Io, format!("read task failed: {e}")))??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
 
-    // Open with default audio player
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| format!("Failed to play recording: {}", e))?;
+fn read_recording_file(path: &std::path::Path) -> Result<Vec<u8>, crate::at_rest::AtRestError> {
+    use crate::at_rest::{AtRestError, Code};
+    match crate::at_rest::global() {
+        Some(at_rest) => at_rest.read_recording(path),
+        None => std::fs::read(path).map_err(|e| AtRestError::new(Code::Io, e.to_string())),
     }
-    #[cfg(target_os = "windows")]
-    {
-        // Not `cmd /C start`: cmd re-parses its command line, so a path
-        // containing & or | would be command injection. rundll32 takes the
-        // path as a single argument with no shell in between.
-        std::process::Command::new("rundll32.exe")
-            .arg("url.dll,FileProtocolHandler")
-            .arg(path.as_os_str())
-            .spawn()
-            .map_err(|e| format!("Failed to play recording: {}", e))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| format!("Failed to play recording: {}", e))?;
-    }
+}
 
-    Ok(())
+/// Save a decrypted copy of a recording where the person chooses.
+///
+/// The one place a recording's plaintext is written, and only to a file the
+/// person picked in a dialog the backend opened. `false` when they cancelled.
+#[tauri::command]
+pub async fn export_recording(
+    app: tauri::AppHandle,
+    path: String,
+    title: Option<String>,
+    filter_name: Option<String>,
+) -> Result<bool, crate::at_rest::AtRestError> {
+    use crate::at_rest::{AtRestError, Code};
+    let source = confine_to(&recordings_root(&app)?, &path)
+        .map_err(|e| AtRestError::new(Code::Io, e))?;
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "recording.wav".to_string());
+    let Some(dest) = ask_save_path(&app, title, name, filter_name, "wav").await else {
+        return Ok(false);
+    };
+    tokio::task::spawn_blocking(move || match crate::at_rest::global() {
+        Some(at_rest) => at_rest.export_recording(&source, &dest),
+        None => std::fs::copy(&source, &dest)
+            .map(|_| ())
+            .map_err(|e| AtRestError::new(Code::Io, e.to_string())),
+    })
+    .await
+    .map_err(|e| AtRestError::new(Code::Io, format!("export task failed: {e}")))??;
+    Ok(true)
+}
+
+fn store() -> Result<&'static crate::at_rest::AtRest, crate::at_rest::AtRestError> {
+    crate::at_rest::global().ok_or_else(|| {
+        crate::at_rest::AtRestError::new(
+            crate::at_rest::Code::KeyUnavailable,
+            "Encrypted storage is not set up on this platform.",
+        )
+    })
+}
+
+/// Why local data cannot be protected right now, or `None` when it can.
+/// The webview asks once at startup and tells the person if it is not.
+#[tauri::command]
+pub async fn at_rest_problem() -> Option<crate::at_rest::AtRestError> {
+    tokio::task::spawn_blocking(|| store().err().or_else(|| store().ok()?.problem()))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Read an entry of the encrypted store (call history, contacts, read marks).
+#[tauri::command]
+pub async fn secure_store_get(
+    name: String,
+) -> Result<Option<String>, crate::at_rest::AtRestError> {
+    tokio::task::spawn_blocking(move || store()?.store_get(&name))
+        .await
+        .map_err(|e| crate::at_rest::AtRestError::new(crate::at_rest::Code::Io, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn secure_store_set(
+    name: String,
+    value: String,
+) -> Result<(), crate::at_rest::AtRestError> {
+    tokio::task::spawn_blocking(move || store()?.store_set(&name, &value))
+        .await
+        .map_err(|e| crate::at_rest::AtRestError::new(crate::at_rest::Code::Io, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn secure_store_remove(name: String) -> Result<(), crate::at_rest::AtRestError> {
+    tokio::task::spawn_blocking(move || store()?.store_remove(&name))
+        .await
+        .map_err(|e| crate::at_rest::AtRestError::new(crate::at_rest::Code::Io, e.to_string()))?
 }
 
 #[tauri::command]

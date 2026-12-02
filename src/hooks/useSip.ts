@@ -14,6 +14,7 @@ import { useRingback } from "./useRingback";
 import { shouldPlayRingback } from "../utils/ringback";
 import { shownCallerTrust } from "../utils/callerTrust";
 import { log } from "../utils/log";
+import { playRecordingAudio } from "../utils/recordingPlayer";
 import type { ConnectionReport } from "../types/connection";
 import { isAuthFailure } from "../utils/authFailure";
 import i18n from "i18next";
@@ -844,7 +845,12 @@ export async function openRecordingsFolder(): Promise<void> {
 }
 
 export async function playRecording(path: string): Promise<void> {
-  return invoke("play_recording", { path });
+  return playRecordingAudio(path);
+}
+
+/** Save a decrypted copy of a recording where the person picks. False if they cancel. */
+export async function exportRecording(path: string, title: string, filterName: string): Promise<boolean> {
+  return invoke<boolean>("export_recording", { path, title, filterName });
 }
 
 // ── System Contacts ─────────────────────────────────────────────────────────

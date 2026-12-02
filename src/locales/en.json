@@ -636,7 +636,10 @@
     "noTranscript": "No transcript for this call.",
     "failed": "Transcription failed: {{error}}",
     "count_one": "{{count}} recording",
-    "count_other": "{{count}} recordings"
+    "count_other": "{{count}} recordings",
+    "export": "Save a copy",
+    "exportTitle": "Save recording",
+    "wavFiles": "WAV audio"
   },
   "callMove": {
     "activeElsewhere": "Call with {{who}} on {{device}}",
@@ -718,5 +721,11 @@
     "notBuilt": "This build of Aria was made without on-device transcription, so live captions are not available.",
     "unavailable": "Live captions could not start for this call.",
     "missed": "Some speech was skipped because captions fell behind."
+  },
+  "security": {
+    "keyLost": "The encryption key for your protected data is missing from the system keychain, so recordings, history and contacts cannot be opened right now. Nothing has been deleted.",
+    "keyUnavailable": "The system keychain is not available, so Aria could not encrypt or open protected data. Nothing has been deleted; Aria will try again next time it starts.",
+    "unreadable": "Some protected data could not be opened. It was kept as it is and nothing was deleted.",
+    "saveFailed": "Some data could not be saved securely."
   }
 }

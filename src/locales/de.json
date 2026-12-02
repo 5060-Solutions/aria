@@ -101,7 +101,7 @@
     "callerVerified": "Anrufer verifiziert",
     "callerPartial": "Teilweise verifiziert",
     "callerUnverified": "Anrufer nicht verifiziert",
-    "notEncryptedRefused":"Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
+    "notEncryptedRefused": "Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
     "notEncryptedOff": "Die Medienverschlüsselung ist für dieses Konto ausgeschaltet. Ihre Sprache wird unverschlüsselt übertragen.",
     "dial": "Wählen",
     "inConference": "Konferenzgespräch",
@@ -252,7 +252,7 @@
       "failed": "Die Prüfung wurde nicht abgeschlossen. Versuchen Sie es erneut.",
       "prompt": "Aria entsperren, um Aufnahmen und Nachrichten zu sehen"
     },
-    "srtpRequiredNote":"Gespräche dieses Kontos werden nur verschlüsselt aufgebaut und angenommen. Ein Gespräch, das die Gegenseite nicht verschlüsselt, wird abgelehnt oder beendet, niemals unverschlüsselt verbunden.",
+    "srtpRequiredNote": "Gespräche dieses Kontos werden nur verschlüsselt aufgebaut und angenommen. Ein Gespräch, das die Gegenseite nicht verschlüsselt, wird abgelehnt oder beendet, niemals unverschlüsselt verbunden.",
     "srtpNoTlsWarning": "Ohne TLS überträgt SDES den Schlüssel im Klartext beim Verbindungsaufbau, sodass jeder auf dem Netzwerkpfad das Gespräch entschlüsseln kann. Verwenden Sie SDES zusammen mit TLS.",
     "pbxApiUrl": "Aria-PBX-API",
     "pbxApiUrlHelper": "Zeigt Ihre Voicemail in der App statt per Anruf abzufragen. Wird von einem Einrichtungslink ausgefüllt; bei anderen PBX-Systemen leer lassen."
@@ -636,7 +636,10 @@
     "noTranscript": "Kein Transkript für diesen Anruf.",
     "failed": "Transkription fehlgeschlagen: {{error}}",
     "count_one": "{{count}} Aufnahme",
-    "count_other": "{{count}} Aufnahmen"
+    "count_other": "{{count}} Aufnahmen",
+    "export": "Kopie speichern",
+    "exportTitle": "Aufnahme speichern",
+    "wavFiles": "WAV-Audio"
   },
   "callMove": {
     "activeElsewhere": "Anruf mit {{who}} auf {{device}}",
@@ -718,5 +721,11 @@
     "notBuilt": "Diese Version von Aria wurde ohne Transkription auf dem Gerät erstellt, daher sind Live-Untertitel nicht verfügbar.",
     "unavailable": "Live-Untertitel konnten für diesen Anruf nicht gestartet werden.",
     "missed": "Ein Teil der Sprache wurde übersprungen, weil die Untertitel zurückgefallen sind."
+  },
+  "security": {
+    "keyLost": "Der Verschlüsselungsschlüssel für Ihre geschützten Daten fehlt im System-Schlüsselbund, daher können Aufnahmen, Verlauf und Kontakte derzeit nicht geöffnet werden. Es wurde nichts gelöscht.",
+    "keyUnavailable": "Der System-Schlüsselbund ist nicht verfügbar, daher konnte Aria geschützte Daten nicht verschlüsseln oder öffnen. Es wurde nichts gelöscht; Aria versucht es beim nächsten Start erneut.",
+    "unreadable": "Einige geschützte Daten konnten nicht geöffnet werden. Sie wurden unverändert belassen, und es wurde nichts gelöscht.",
+    "saveFailed": "Einige Daten konnten nicht sicher gespeichert werden."
   }
 }

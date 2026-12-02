@@ -160,7 +160,7 @@ pub use disabled::*;
 #[cfg(feature = "ai")]
 mod enabled {
     use super::{
-        is_voicemail_call_id, safe_file_stem, voicemail_call_id, AiActionItemDto,
+        is_voicemail_call_id, voicemail_call_id, AiActionItemDto,
         AiDownloadProgressDto, AiInsightDto, AiInsightSummaryDto, AiModelDto, AiSegmentDto,
     };
     use aria_ai_core::engine::{AiConfig, AiEngine};
@@ -481,6 +481,21 @@ mod enabled {
         wav_path: &Path,
         remote_label: &str,
     ) -> Result<AiInsightDto, String> {
+        // Stereo recordings keep each side on its own channel, so each is
+        // transcribed separately and labeled. A mono recording is one mixed
+        // track and comes back attributed to the remote side, as it always has.
+        // Recordings are encrypted at rest; this reads them decrypted, in memory.
+        let legs = crate::recording_channels::read_legs(wav_path)?;
+        transcribe_legs_and_store(call_id, &legs, remote_label)
+    }
+
+    /// Transcribe audio that is already decoded and store the result under
+    /// `call_id`. Shared by recordings and voicemail, which has bytes and no file.
+    fn transcribe_legs_and_store(
+        call_id: &str,
+        legs: &crate::recording_channels::Legs,
+        remote_label: &str,
+    ) -> Result<AiInsightDto, String> {
         // Inference takes seconds to minutes. Holding the state lock across it
         // would block every other command — listing models, polling a download
         // — for that whole time, so the lock is only held to hand out the
@@ -495,13 +510,9 @@ mod enabled {
             Ok((stt_id, transcriber))
         })?;
 
-        // Stereo recordings keep each side on its own channel, so each is
-        // transcribed separately and labeled. A mono recording is one mixed
-        // track and comes back attributed to the remote side, as it always has.
-        let legs = crate::recording_channels::read_legs(wav_path)?;
         let duration_secs = legs.duration_secs();
         let narrowband = legs.rate() <= 8_000;
-        let out = crate::recording_channels::transcribe_legs(&legs, transcriber.as_ref())?;
+        let out = crate::recording_channels::transcribe_legs(legs, transcriber.as_ref())?;
 
         let transcript = aria_ai_core::types::Transcript {
             call_id: call_id.to_string(),
@@ -622,37 +633,16 @@ mod enabled {
     /// Transcribe a voicemail's WAV bytes on this device and store the result
     /// under its voicemail call id, so it is only ever done once.
     ///
-    /// The recording reader takes a path, so the bytes go through a file, and
-    /// the file is removed whether or not transcription works. The file holds
-    /// the caller's audio, so it gets owner-only permissions while it exists.
+    /// Decoded straight from the bytes: this used to write them to a file for
+    /// the recording reader, which put the caller's audio on disk in plaintext
+    /// for as long as transcription ran.
     pub fn transcribe_voicemail(
         account_id: &str,
         message_id: &str,
         wav: &[u8],
     ) -> Result<AiInsightDto, String> {
-        let root = storage_root()?;
-        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let stem = safe_file_stem(&format!("{account_id}-{message_id}"));
-        let path = root.join(format!("voicemail-{stem}.wav"));
-        write_private(&path, wav)?;
-        let result = transcribe_recording(&voicemail_call_id(account_id, message_id), &path, "");
-        if let Err(e) = std::fs::remove_file(&path) {
-            log::warn!("could not remove voicemail audio after transcribing: {e}");
-        }
-        result
-    }
-
-    fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
-        use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(path).map_err(|e| e.to_string())?;
-        file.write_all(bytes).map_err(|e| e.to_string())
+        let legs = crate::recording_channels::parse_legs(wav)?;
+        transcribe_legs_and_store(&voicemail_call_id(account_id, message_id), &legs, "")
     }
 
     pub fn insights(limit: u32, offset: u32) -> Result<Vec<AiInsightSummaryDto>, String> {

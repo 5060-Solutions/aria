@@ -101,7 +101,7 @@
     "callerVerified": "Appelant vérifié",
     "callerPartial": "Partiellement vérifié",
     "callerUnverified": "Appelant non vérifié",
-    "notEncryptedRefused":"Aria a proposé le chiffrement, mais le serveur a répondu sans. Votre voix est transmise en clair.",
+    "notEncryptedRefused": "Aria a proposé le chiffrement, mais le serveur a répondu sans. Votre voix est transmise en clair.",
     "notEncryptedOff": "Le chiffrement des médias est désactivé pour ce compte. Votre voix est transmise en clair.",
     "dial": "Composer",
     "inConference": "Conférence téléphonique",
@@ -252,7 +252,7 @@
       "failed": "La vérification n’a pas abouti. Réessayez.",
       "prompt": "Déverrouiller Aria pour voir les enregistrements et messages"
     },
-    "srtpRequiredNote":"Les appels de ce compte ne sont passés et reçus que chiffrés. Un appel que l’autre partie ne chiffre pas est refusé ou terminé, jamais connecté en clair.",
+    "srtpRequiredNote": "Les appels de ce compte ne sont passés et reçus que chiffrés. Un appel que l’autre partie ne chiffre pas est refusé ou terminé, jamais connecté en clair.",
     "srtpNoTlsWarning": "Sans TLS, SDES envoie la clé de chiffrement en clair lors de l'établissement de l'appel : toute personne sur le chemin réseau peut déchiffrer l'audio. Utilisez SDES avec TLS.",
     "pbxApiUrl": "API du PBX Aria",
     "pbxApiUrlHelper": "Affiche votre messagerie vocale dans l'application au lieu de l'appeler. Rempli par un lien de configuration ; laissez vide avec un autre PBX."
@@ -636,7 +636,10 @@
     "noTranscript": "Aucune transcription pour cet appel.",
     "failed": "La transcription a échoué : {{error}}",
     "count_one": "{{count}} enregistrement",
-    "count_other": "{{count}} enregistrements"
+    "count_other": "{{count}} enregistrements",
+    "export": "Enregistrer une copie",
+    "exportTitle": "Enregistrer l'enregistrement",
+    "wavFiles": "Audio WAV"
   },
   "callMove": {
     "activeElsewhere": "Appel avec {{who}} sur {{device}}",
@@ -718,5 +721,11 @@
     "notBuilt": "Cette version d'Aria a été créée sans transcription sur l'appareil, les sous-titres en direct ne sont donc pas disponibles.",
     "unavailable": "Les sous-titres en direct n'ont pas pu démarrer pour cet appel.",
     "missed": "Une partie de la parole a été ignorée car les sous-titres ont pris du retard."
+  },
+  "security": {
+    "keyLost": "La clé de chiffrement de vos données protégées est absente du trousseau du système ; les enregistrements, l'historique et les contacts ne peuvent donc pas être ouverts pour le moment. Rien n'a été supprimé.",
+    "keyUnavailable": "Le trousseau du système n'est pas disponible ; Aria n'a donc pas pu chiffrer ni ouvrir les données protégées. Rien n'a été supprimé ; Aria réessaiera au prochain démarrage.",
+    "unreadable": "Certaines données protégées n'ont pas pu être ouvertes. Elles ont été conservées telles quelles et rien n'a été supprimé.",
+    "saveFailed": "Certaines données n'ont pas pu être enregistrées de manière sécurisée."
   }
 }

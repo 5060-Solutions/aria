@@ -425,6 +425,8 @@ pub(crate) fn save_recording(
         .map(recording_parts::join);
     if let Some(p) = path.as_ref() {
         log::info!("Call recording saved: {}", p.display());
+        // Sealed before anything else opens it; readers decrypt as needed.
+        crate::at_rest::protect_new_recording(p);
         // Runs on its own thread, so a slow transcription cannot hold up
         // whatever called this.
         crate::ai::maybe_transcribe_in_background(call_id, p);
