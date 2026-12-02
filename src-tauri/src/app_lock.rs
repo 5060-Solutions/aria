@@ -139,8 +139,50 @@ pub fn hello_outcome(code: i32) -> Result<bool, String> {
 }
 
 /// How long to wait for the person to answer a prompt before giving up.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The longest prompt text passed to the OS, in characters.
+const MAX_REASON_CHARS: usize = 200;
+
+/// The prompt text used when the frontend sends none.
+const DEFAULT_REASON: &str = "Unlock Aria";
+
+/// The prompt text for the OS, from what the webview supplied: trimmed, with
+/// control characters dropped, capped, and never empty. An empty string
+/// reaching `evaluatePolicy` raises an NSException, which aborts the process
+/// when it crosses the FFI boundary.
+pub fn sanitize_reason(raw: &str) -> String {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let capped: String = cleaned.trim().chars().take(MAX_REASON_CHARS).collect();
+    let capped = capped.trim();
+    if capped.is_empty() {
+        DEFAULT_REASON.to_string()
+    } else {
+        capped.to_string()
+    }
+}
+
+/// Polls `done` every `interval` until it is true or `deadline` passes.
+/// `true` when it finished in time. The caller cancels the work on `false`,
+/// so a prompt nobody answers can never hold the gate for good.
+#[cfg(any(target_os = "windows", test))]
+pub fn poll_until(
+    deadline: std::time::Duration,
+    interval: std::time::Duration,
+    mut done: impl FnMut() -> bool,
+) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        if done() {
+            return true;
+        }
+        if start.elapsed() >= deadline {
+            return false;
+        }
+        std::thread::sleep(interval.min(deadline.saturating_sub(start.elapsed())));
+    }
+}
 
 /// `LAContext` (LocalAuthentication.framework). `evaluatePolicy` is
 /// asynchronous and answers on a private queue; the caller is already on a
@@ -215,9 +257,12 @@ mod apple {
 /// checked by CI and tried on Windows (see the PR).
 #[cfg(target_os = "windows")]
 mod hello {
-    use super::{hello_availability, hello_outcome, Availability, UserAuthenticator};
+    use super::{
+        hello_availability, hello_outcome, poll_until, Availability, UserAuthenticator, PROMPT_WAIT,
+    };
+    use std::time::Duration;
     use windows::core::HSTRING;
-    use windows::Foundation::IAsyncOperation;
+    use windows::Foundation::{AsyncStatus, IAsyncOperation};
     use windows::Security::Credentials::UI::{
         UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
     };
@@ -269,7 +314,19 @@ mod hello {
                 None => UserConsentVerifier::RequestVerificationAsync(&message),
             }
             .map_err(|e| e.to_string())?;
-            let result = operation.join().map_err(|e| e.to_string())?;
+            // Wait up to the deadline, then cancel the dialog: an unanswered
+            // or hidden prompt must not hold the one-prompt gate forever.
+            let finished = poll_until(PROMPT_WAIT, Duration::from_millis(100), || {
+                operation
+                    .Status()
+                    .map(|status| status != AsyncStatus::Started)
+                    .unwrap_or(true)
+            });
+            if !finished {
+                let _ = operation.Cancel();
+                return Ok(false);
+            }
+            let result = operation.GetResults().map_err(|e| e.to_string())?;
             hello_outcome(result.0)
         }
     }
@@ -336,6 +393,18 @@ fn window_handle(_window: &tauri::Window) -> Option<isize> {
     None
 }
 
+/// Shows and focuses the main window so the Hello dialog, which is its child,
+/// opens in front of the user rather than behind or over a hidden window.
+#[cfg(target_os = "windows")]
+fn bring_to_front(window: &tauri::Window) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn bring_to_front(_window: &tauri::Window) {}
+
 /// Whether the app lock can be turned on here, for the settings screen. The
 /// check can touch the OS (Windows Hello answers asynchronously), so it runs
 /// on a blocking thread.
@@ -356,8 +425,9 @@ pub async fn app_lock_availability(window: tauri::Window) -> Availability {
 #[tauri::command]
 pub async fn app_lock_unlock(window: tauri::Window, reason: String) -> Result<bool, String> {
     let handle = window_handle(&window);
+    bring_to_front(&window);
     tokio::task::spawn_blocking(move || {
-        unlock_once(&UNLOCK_GATE, platform_authenticator(handle).as_ref(), &reason)
+        unlock_for_webview(&UNLOCK_GATE, platform_authenticator(handle).as_ref(), &reason)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -382,9 +452,27 @@ pub fn unlock_once(
 /// lock stays shut, with the reason, rather than opening on a failed check.
 pub fn unlock(auth: &dyn UserAuthenticator, reason: &str) -> Result<bool, String> {
     match auth.availability() {
-        Availability::Available { .. } => auth.authenticate(reason),
+        Availability::Available { .. } => auth.authenticate(&sanitize_reason(reason)),
         Availability::Unavailable { reason } => Err(reason),
     }
+}
+
+/// The code the webview gets for a failed unlock, so it shows its own
+/// localized text instead of the English detail (which is only logged).
+pub const UNLOCK_UNAVAILABLE: &str = "unavailable";
+pub const UNLOCK_FAILED: &str = "failed";
+
+/// [`unlock_once`] with the error detail logged and replaced by a code.
+pub fn unlock_for_webview(
+    gate: &PromptGate,
+    auth: &dyn UserAuthenticator,
+    reason: &str,
+) -> Result<bool, String> {
+    let unavailable = matches!(auth.availability(), Availability::Unavailable { .. });
+    unlock_once(gate, auth, reason).map_err(|detail| {
+        log::warn!("app lock unlock failed: {detail}");
+        if unavailable { UNLOCK_UNAVAILABLE } else { UNLOCK_FAILED }.to_string()
+    })
 }
 
 #[cfg(test)]
@@ -577,6 +665,111 @@ mod tests {
         assert_eq!(unlock_once(&gate, &auth, "x"), Ok(true));
         assert_eq!(unlock_once(&gate, &auth, "x"), Ok(true));
         assert_eq!(auth.prompts(), 2);
+    }
+
+    #[test]
+    fn an_empty_or_blank_reason_gets_the_default() {
+        for raw in ["", "   ", "\n\t", "\0"] {
+            assert_eq!(sanitize_reason(raw), DEFAULT_REASON, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn a_reason_is_trimmed_and_capped() {
+        assert_eq!(sanitize_reason("  Open recordings \n"), "Open recordings");
+        let long = "é".repeat(500);
+        assert_eq!(sanitize_reason(&long).chars().count(), MAX_REASON_CHARS);
+    }
+
+    #[test]
+    fn unlock_never_hands_the_os_an_empty_reason() {
+        struct Capture(std::sync::Mutex<Vec<String>>);
+        impl UserAuthenticator for Capture {
+            fn availability(&self) -> Availability {
+                Availability::Available { method: "t".into() }
+            }
+            fn authenticate(&self, reason: &str) -> Result<bool, String> {
+                self.0.lock().unwrap().push(reason.to_string());
+                Ok(true)
+            }
+        }
+        let auth = Capture(Default::default());
+        assert_eq!(unlock(&auth, ""), Ok(true));
+        assert_eq!(unlock(&auth, "  Hi  "), Ok(true));
+        assert_eq!(*auth.0.lock().unwrap(), vec![DEFAULT_REASON, "Hi"]);
+    }
+
+    #[test]
+    fn a_prompt_that_never_answers_is_given_up_on_at_the_deadline() {
+        use std::time::Duration;
+        let finished = poll_until(Duration::from_millis(60), Duration::from_millis(5), || false);
+        assert!(!finished);
+    }
+
+    #[test]
+    fn a_prompt_that_answers_in_time_finishes() {
+        use std::time::Duration;
+        let mut polls = 0;
+        let finished = poll_until(Duration::from_secs(5), Duration::from_millis(1), || {
+            polls += 1;
+            polls >= 3
+        });
+        assert!(finished);
+    }
+
+    #[test]
+    fn the_prompt_deadline_is_five_minutes() {
+        assert_eq!(PROMPT_WAIT, std::time::Duration::from_secs(300));
+    }
+
+    /// Never answers on its own: like the Hello dialog, it gives up and is
+    /// canceled once the deadline passes.
+    struct HangingAuth {
+        canceled: std::sync::atomic::AtomicBool,
+    }
+
+    impl UserAuthenticator for HangingAuth {
+        fn availability(&self) -> Availability {
+            Availability::Available { method: "t".into() }
+        }
+        fn authenticate(&self, _reason: &str) -> Result<bool, String> {
+            use std::time::Duration;
+            if !poll_until(Duration::from_millis(30), Duration::from_millis(5), || false) {
+                self.canceled.store(true, Ordering::SeqCst);
+                return Ok(false);
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn an_unanswered_prompt_is_canceled_and_frees_the_gate() {
+        let gate = PromptGate::new();
+        let auth = HangingAuth {
+            canceled: Default::default(),
+        };
+        assert_eq!(unlock_once(&gate, &auth, "x"), Ok(false));
+        assert!(auth.canceled.load(Ordering::SeqCst));
+        assert!(gate.try_enter().is_some(), "the gate must be free again");
+    }
+
+    #[test]
+    fn webview_errors_are_codes_not_english_text() {
+        let gate = PromptGate::new();
+        assert_eq!(
+            unlock_for_webview(&gate, &FakeAuth::new(false, true), "x"),
+            Err(UNLOCK_UNAVAILABLE.into())
+        );
+        struct Broken;
+        impl UserAuthenticator for Broken {
+            fn availability(&self) -> Availability {
+                Availability::Available { method: "t".into() }
+            }
+            fn authenticate(&self, _: &str) -> Result<bool, String> {
+                Err("detail".into())
+            }
+        }
+        assert_eq!(unlock_for_webview(&gate, &Broken, "x"), Err(UNLOCK_FAILED.into()));
     }
 
     #[test]

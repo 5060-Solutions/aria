@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { useAppLockStore } from "../../stores/appLockStore";
 import { log } from "../../utils/log";
+import { unlockErrorKey } from "../../utils/appLock";
 
 /**
  * Covers the app while it is locked, so recordings, transcripts, message
@@ -24,7 +25,7 @@ export function AppLockOverlay() {
       if (passed) useAppLockStore.getState().unlock();
     } catch (e) {
       log.error("[appLock] unlock failed:", e);
-      setError(String(e));
+      setError(t(unlockErrorKey(e)));
     }
   };
 
@@ -59,7 +60,7 @@ export function AppLockOverlay() {
         </Button>
         {error && (
           <Typography variant="caption" role="alert" sx={{ color: "error.main", mt: 1, display: "block" }}>
-            {t("settings.appLock.failed")}
+            {error}
           </Typography>
         )}
       </Paper>
