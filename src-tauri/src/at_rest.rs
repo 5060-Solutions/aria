@@ -1288,10 +1288,9 @@ pub(crate) mod tests {
     /// A fresh random key per test. Fixed keys read as hard-coded secrets to
     /// code scanning, and no test depends on a key's value.
     fn test_key() -> [u8; 32] {
-        let mut key = [0_u8; 32];
-        fill_random(&mut key);
-        key
+        rand::random()
     }
+
     use std::sync::Arc;
 
     /// A scratch directory removed when it goes out of scope.
