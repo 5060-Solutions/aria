@@ -101,7 +101,17 @@ pub fn merge_by_start<T>(legs: Vec<Vec<T>>, start_ms: impl Fn(&T) -> u32) -> Vec
 /// # Errors
 /// A message naming the file when it cannot be read or is not 16-bit PCM.
 pub fn read_legs(path: &Path) -> Result<Legs, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    read_legs_with(path, crate::at_rest::read_recording_bytes)
+}
+
+/// [`read_legs`] with the file reader named. Recordings are encrypted at rest,
+/// so the reader decrypts in memory and the audio never goes back to disk as
+/// plaintext; tests pass one over a fake keychain.
+fn read_legs_with(
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<Vec<u8>, String>,
+) -> Result<Legs, String> {
+    let bytes = read(path)?;
     parse_legs(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -365,6 +375,26 @@ mod tests {
                 language: "en".to_string(),
             })
         }
+    }
+
+    /// A sealed recording is decrypted for transcription, so the transcript is
+    /// the same as from the plain file it was made from.
+    #[test]
+    fn an_encrypted_recording_is_read_like_the_plain_one() {
+        use crate::at_rest::tests::{FakeVault, TempDir};
+        use crate::at_rest::AtRest;
+        let dir = TempDir::new();
+        let at_rest = AtRest::new(Box::new(FakeVault::default()), dir.path());
+        let path = dir.path().join("call.wav");
+        std::fs::write(&path, wav(2, 16_000, &stereo(&speech(1_600), &speech(1_600)))).unwrap();
+        let plain = read_legs_with(&path, |p| std::fs::read(p).map_err(|e| e.to_string())).unwrap();
+
+        at_rest.protect_recording(&path).unwrap();
+        assert!(parse_legs(&std::fs::read(&path).unwrap()).is_err(), "sealed on disk");
+        let sealed = read_legs_with(&path, |p| at_rest.read_recording(p).map_err(String::from)).unwrap();
+
+        assert_eq!(sealed.duration_secs(), plain.duration_secs());
+        assert_eq!(sealed.rate(), plain.rate());
     }
 
     #[test]

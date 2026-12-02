@@ -3,7 +3,11 @@ import { ThemeProvider, CssBaseline } from "@mui/material";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { onOpenUrl } from "@tauri-apps/plugin-deep-link";
-import { useAppStore } from "./stores/appStore";
+import { useAppStore, hydrateSecureData } from "./stores/appStore";
+import { hydrateReadAt } from "./stores/messagingStore";
+import { reportAtRestProblem } from "./utils/atRestNotice";
+import { checkAtRest } from "./utils/atRestRecovery";
+import { retrySecureEntries } from "./utils/secureStorage";
 import { lightTheme, darkTheme } from "./theme";
 import { AppShell } from "./components/layout/AppShell";
 import { SetupWizard } from "./components/wizard/SetupWizard";
@@ -59,6 +63,34 @@ function MainApp() {
   useFocusDnd();
   useLiveCaptions();
   usePbxCountry();
+
+  // Call history, contacts and read marks are in the encrypted store. Read
+  // them once, which also moves over anything still in plain localStorage, and
+  // tell the person if the keychain cannot be used. The lists fill in a moment
+  // after the window opens.
+  useEffect(() => {
+    void hydrateSecureData();
+    void hydrateReadAt();
+    checkAtRest()
+      .then((problem) => {
+        if (problem) reportAtRestProblem(problem);
+      })
+      .catch((e) => log.warn("[at-rest] status check failed:", e));
+
+    // A keychain that was locked at startup is not a permanent state. Entries
+    // waiting on it try again when the window regains focus (which is when it
+    // has most likely just been unlocked) and every half minute, and write
+    // what they held in memory once they can.
+    const retry = () => {
+      void retrySecureEntries().catch((e) => log.warn("[at-rest] retry failed:", e));
+    };
+    window.addEventListener("focus", retry);
+    const timer = window.setInterval(retry, 30_000);
+    return () => {
+      window.removeEventListener("focus", retry);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // The engine's audio processing setting lives in memory and resets with the
   // process, so the saved preference has to be pushed down on every launch.

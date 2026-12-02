@@ -638,7 +638,10 @@
     "noTranscript": "No transcript for this call.",
     "failed": "Transcription failed: {{error}}",
     "count_one": "{{count}} recording",
-    "count_other": "{{count}} recordings"
+    "count_other": "{{count}} recordings",
+    "export": "Save a copy",
+    "exportTitle": "Save recording",
+    "wavFiles": "WAV audio"
   },
   "callMove": {
     "activeElsewhere": "Call with {{who}} on {{device}}",
@@ -726,5 +729,23 @@
     "notBuilt": "This build of Aria was made without on-device transcription, so live captions are not available.",
     "unavailable": "Live captions could not start for this call.",
     "missed": "Some speech was skipped because captions fell behind."
+  },
+  "security": {
+    "keyLost": "The encryption key for your protected data is missing from the system keychain, so recordings, history and contacts cannot be opened right now. Nothing has been deleted.",
+    "keyUnavailable": "The system keychain is not available, so Aria could not encrypt or open protected data. Nothing has been deleted; Aria will try again next time it starts.",
+    "unreadable": "Some protected data could not be opened. It was kept as it is and nothing was deleted.",
+    "saveFailed": "Some data could not be saved securely.",
+    "settingsHint": "Details and options are in Settings.",
+    "recoveryTitle": "Protected data cannot be opened",
+    "recoveryKeyLost": "Aria protects recordings, call history and contacts with a key kept in your system keychain. That key is missing, so this data cannot be opened. This can happen after a keychain reset, on a new computer, or after restoring from a backup. Nothing has been deleted, and if the key comes back the data will open again. Until you decide, anything new is kept in memory only. \"Start fresh\" moves the unreadable data aside (it is not deleted), creates a new key and continues.",
+    "recoveryCorrupt": "Some protected data does not open with the current key: it was sealed with a different key or is damaged. Nothing has been deleted. \"Start fresh\" moves that data aside (it is not deleted) and continues with the data that still opens.",
+    "recoveryLocked": "The system keychain is locked or not available right now, so protected data cannot be opened. Aria keeps trying, and saves what you change as soon as it unlocks. If you quit before then, changes made in the meantime are lost.",
+    "tryAgain": "Try again",
+    "startFresh": "Start fresh",
+    "stillUnavailable": "The protected data still cannot be opened.",
+    "confirmTitle": "Start fresh?",
+    "confirmBody": "The data that cannot be opened (history, contacts and the recordings sealed with the missing key) is moved aside, not deleted, and no longer appears in Aria. Aria then creates a new key and continues. If the old key is ever restored, the moved files can be put back by hand.",
+    "freshDone": "Started fresh. The unreadable data was moved aside, not deleted.",
+    "freshFailed": "Could not start fresh: {{error}}"
   }
 }

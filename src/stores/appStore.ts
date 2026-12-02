@@ -20,6 +20,8 @@ import type {
 import type { ConnectionReport, RetryPlan } from "../types/connection";
 import { storeCredential, getCredential, deleteCredential } from "../utils/credentials";
 import { log } from "../utils/log";
+import { SecureEntry } from "../utils/secureStorage";
+import { reportAtRestProblem } from "../utils/atRestNotice";
 import { storedDefaultCountry } from "../utils/phoneFormat";
 import { DARK_MODE_KEY, initialDarkMode } from "../utils/preferences";
 
@@ -627,7 +629,8 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     // Call History
-    callHistory: loadCallHistory(),
+    // Filled by `hydrateSecureData` once the encrypted store has been read.
+    callHistory: [],
     addCallHistory: (entry) =>
       set((s) => {
         // One row per call. A call can be reported ended more than once (the
@@ -636,30 +639,30 @@ export const useAppStore = create<AppState>((set, get) => {
         const callHistory = [
           entry,
           ...s.callHistory.filter((e) => e.id !== entry.id),
-        ].slice(0, 200);
-        localStorage.setItem("aria_call_history", JSON.stringify(callHistory));
+        ].slice(0, MAX_HISTORY);
+        historyStore.save(callHistory);
         return { callHistory };
       }),
 
     // Contacts
-    contacts: loadContacts(),
+    contacts: [],
     addContact: (contact) =>
       set((s) => {
         const contactWithSource = { ...contact, source: contact.source ?? "local" as ContactSource };
         const contacts = [...s.contacts, contactWithSource];
-        localStorage.setItem("aria_contacts", JSON.stringify(contacts));
+        contactsStore.save(contacts);
         return { contacts };
       }),
     updateContact: (contact) =>
       set((s) => {
         const contacts = s.contacts.map((c) => (c.id === contact.id ? contact : c));
-        localStorage.setItem("aria_contacts", JSON.stringify(contacts));
+        contactsStore.save(contacts);
         return { contacts };
       }),
     removeContact: (id) =>
       set((s) => {
         const contacts = s.contacts.filter((c) => c.id !== id);
-        localStorage.setItem("aria_contacts", JSON.stringify(contacts));
+        contactsStore.save(contacts);
         return { contacts };
       }),
     importContacts: (newContacts, source) =>
@@ -671,13 +674,13 @@ export const useAppStore = create<AppState>((set, get) => {
           (c, i, arr) => !c.sourceId || arr.findIndex((x) => x.sourceId === c.sourceId) === i
         );
         const contacts = [...otherContacts, ...deduped];
-        localStorage.setItem("aria_contacts", JSON.stringify(contacts));
+        contactsStore.save(contacts);
         return { contacts };
       }),
     removeContactsBySource: (source) =>
       set((s) => {
         const contacts = s.contacts.filter((c) => c.source !== source);
-        localStorage.setItem("aria_contacts", JSON.stringify(contacts));
+        contactsStore.save(contacts);
         return { contacts };
       }),
 
@@ -951,26 +954,56 @@ export async function getAccountWithPassword(account: SipAccount): Promise<SipAc
   return { ...account, password: password ?? "" };
 }
 
-function loadContacts(): Contact[] {
-  try {
-    const stored = localStorage.getItem("aria_contacts");
-    if (!stored) return [];
-    const contacts = JSON.parse(stored) as Contact[];
-    // Migrate contacts without source field to "local"
-    return contacts.map((c) => ({
-      ...c,
-      source: c.source ?? ("local" as ContactSource),
-    }));
-  } catch {
-    return [];
-  }
+/**
+ * Contacts and call history are kept encrypted by the backend; see
+ * `secureStorage`. When an entry that could not be opened works again, what it
+ * holds is merged with what was added meanwhile and saved.
+ */
+const contactsStore = new SecureEntry<Contact[]>("contacts", {
+  onProblem: reportAtRestProblem,
+  onRecovered: (stored) => applyContacts(stored),
+});
+const historyStore = new SecureEntry<CallHistoryEntry[]>("call_history", {
+  onProblem: reportAtRestProblem,
+  onRecovered: (stored) => applyHistory(stored),
+});
+
+const MAX_HISTORY = 200;
+
+function applyHistory(history: CallHistoryEntry[] | null): void {
+  useAppStore.setState((s) => {
+    const have = new Set(s.callHistory.map((e) => e.id));
+    const callHistory = [...s.callHistory, ...(history ?? []).filter((e) => !have.has(e.id))]
+      .sort((a, b) => b.startTime - a.startTime)
+      .slice(0, MAX_HISTORY);
+    return { callHistory };
+  });
+  // What was added before the store could be read has not been saved.
+  const { callHistory } = useAppStore.getState();
+  if (callHistory.length > 0) historyStore.save(callHistory);
 }
 
-function loadCallHistory(): CallHistoryEntry[] {
-  try {
-    const stored = localStorage.getItem("aria_call_history");
-    return stored ? (JSON.parse(stored) as CallHistoryEntry[]) : [];
-  } catch {
-    return [];
-  }
+function applyContacts(contacts: Contact[] | null): void {
+  useAppStore.setState((s) => {
+    const known = new Set(s.contacts.map((c) => c.id));
+    const loaded = (contacts ?? [])
+      // Contacts without a source field are from before it existed: local.
+      .map((c) => ({ ...c, source: c.source ?? ("local" as ContactSource) }))
+      .filter((c) => !known.has(c.id));
+    return { contacts: [...loaded, ...s.contacts] };
+  });
+  const { contacts: merged } = useAppStore.getState();
+  if (merged.length > 0) contactsStore.save(merged);
+}
+
+/**
+ * Load contacts and call history from the encrypted store, moving over any
+ * that were still in plain localStorage. Called once at startup; the lists are
+ * empty until it finishes, which is a few milliseconds, and anything added in
+ * that window is kept and merged in.
+ */
+export async function hydrateSecureData(): Promise<void> {
+  const [history, contacts] = await Promise.all([historyStore.load(), contactsStore.load()]);
+  applyHistory(history);
+  applyContacts(contacts);
 }
