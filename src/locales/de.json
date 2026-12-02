@@ -97,6 +97,7 @@
     "encrypted": "Verschlüsselt",
     "notEncrypted": "Unverschlüsselt",
     "encryptedTooltip": "Ihre Sprache wird zwischen Aria und dem Server verschlüsselt (SRTP).",
+    "recordingToneFailed": "Der Aufnahmeton konnte nicht abgespielt werden",
     "endedEncryptionRequired": "Gespräch beendet: Dieses Konto erfordert Verschlüsselung, und die Gegenseite hat ohne sie geantwortet.",
     "callerVerified": "Anrufer verifiziert",
     "callerPartial": "Teilweise verifiziert",
@@ -549,6 +550,7 @@
     "enableControlNote": "Sie werden zuerst gefragt, bevor ein Assistent einen Anruf tätigt, annimmt, weiterleitet oder Tastentöne in einem Anruf sendet (einmal pro Anruf). Auflegen und Halten erfolgen ohne Rückfrage.",
     "port": "Port",
     "portNote": "Nur auf 127.0.0.1 erreichbar.",
+    "copyFailed": "Kopieren nicht möglich: {{error}}",
     "notRunning": "Der Server konnte nicht gestartet werden: {{error}}",
     "token": "Zugriffstoken",
     "copy": "Kopieren",
@@ -702,7 +704,7 @@
     "headsetControl": "Anruftasten am Headset",
     "headsetControlHint": "Annehmen, auflegen, stummschalten und halten mit einem USB-Telefonie-Headset (Jabra, Poly, Yealink). Standardmäßig aus.",
     "focusDnd": "System-Fokus übernehmen",
-    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Funktioniert unter macOS 12 oder neuer, wo Aria beim ersten Mal um Erlaubnis fragt, und unter GNOME. Unter Windows noch nicht verfügbar."
+    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Funktioniert unter macOS 12 oder neuer, wo Aria beim ersten Mal um Erlaubnis fragt; unter GNOME; und unter Windows 11, wo es Fokussitzungen folgt (gestartet über die Uhr-App oder das Benachrichtigungscenter), auch wenn eine Sitzung Benachrichtigungen nicht stummschaltet. Das alleinige Nicht stören von Windows lässt sich nicht auslesen."
   },
   "captions": {
     "enable": "Live-Untertitel",

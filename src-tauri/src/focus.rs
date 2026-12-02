@@ -9,8 +9,14 @@
 //!   asked for only when they turn the sync on. Older macOS, a refused
 //!   prompt, or a build without the entitlement reports
 //!   [`FocusState::Unknown`].
-//! - Windows: Focus Assist and Quiet Hours have no documented Win32 or WinRT
-//!   state API, so Windows reports `Unknown`.
+//! - Windows 11: Focus sessions are read through
+//!   `Windows.UI.Shell.FocusSessionManager`, which needs no permission prompt
+//!   and has no documented package-identity requirement (unverified on
+//!   hardware). Focus assist and the Do Not Disturb switch on their own have
+//!   no documented state API, so they are not followed. A Windows without the
+//!   class, or a failed call, reports `Unknown`. A Focus session the user set
+//!   up not to silence notifications still counts as Focus, so it still turns
+//!   the account's DND on.
 //! - Linux (GNOME): the notification "show banners" switch is the setting that
 //!   Do Not Disturb turns off, and it is public through gsettings. Other
 //!   desktops report `Unknown`.
@@ -22,8 +28,8 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-/// Windows only answers `Unknown`, so On and Off are never built there.
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+/// Other platforms only answer `Unknown`, so On and Off are never built there.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos", windows)), allow(dead_code))]
 pub enum FocusState {
     On,
     Off,
@@ -73,6 +79,32 @@ pub fn read_focus(source: &dyn FocusSource) -> FocusState {
         return FocusState::Unknown;
     }
     match source.is_focused() {
+        Some(true) => FocusState::On,
+        Some(false) => FocusState::Off,
+        None => FocusState::Unknown,
+    }
+}
+
+/// Windows 11's Focus sessions (`Windows.UI.Shell.FocusSessionManager`), so the
+/// mapping can be tested with a fake.
+#[cfg(any(windows, test))]
+pub trait FocusSessions {
+    /// Whether this Windows build has the Focus session APIs at all.
+    fn is_supported(&self) -> bool;
+    /// Whether a Focus session is running, or `None` when the call failed.
+    fn is_active(&self) -> Option<bool>;
+}
+
+/// A Focus session is Windows' Focus. It usually silences notifications too,
+/// but a session the user configured not to still reports `On`, so account DND
+/// turns on regardless. Anything the OS cannot say is `Unknown`, which leaves the
+/// account's DND alone.
+#[cfg(any(windows, test))]
+pub fn read_focus_sessions(source: &dyn FocusSessions) -> FocusState {
+    if !source.is_supported() {
+        return FocusState::Unknown;
+    }
+    match source.is_active() {
         Some(true) => FocusState::On,
         Some(false) => FocusState::Off,
         None => FocusState::Unknown,
@@ -202,9 +234,40 @@ mod apple {
     }
 }
 
+/// `FocusSessionManager` (Windows 11). It is a plain WinRT class that does not
+/// document a package-identity requirement; only its start and stop methods
+/// are Limited Access Features, and Aria uses neither. There is no documented
+/// API for the Do Not Disturb switch on its own, so only Focus sessions are
+/// followed. The frontend polls (`FOCUS_POLL_MS`).
+#[cfg(windows)]
+mod shell {
+    use super::FocusSessions;
+    use windows::UI::Shell::FocusSessionManager;
+
+    pub struct SystemSessions;
+
+    impl FocusSessions for SystemSessions {
+        fn is_supported(&self) -> bool {
+            // An error here is a Windows without the class: not supported.
+            FocusSessionManager::IsSupported().unwrap_or(false)
+        }
+
+        fn is_active(&self) -> Option<bool> {
+            FocusSessionManager::GetDefault()
+                .and_then(|m| m.IsFocusActive())
+                .ok()
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn platform_state() -> FocusState {
     read_focus(&apple::SystemFocus)
+}
+
+#[cfg(windows)]
+fn platform_state() -> FocusState {
+    read_focus_sessions(&shell::SystemSessions)
 }
 
 #[cfg(target_os = "linux")]
@@ -219,7 +282,7 @@ fn platform_state() -> FocusState {
         })
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn platform_state() -> FocusState {
     FocusState::Unknown
 }
@@ -414,6 +477,42 @@ mod tests {
         assert_eq!(read_focus(&fake), FocusState::On);
         fake.focused.set(Some(false));
         assert_eq!(read_focus(&fake), FocusState::Off);
+    }
+
+    /// A scripted Windows shell: `supported` is `FocusSessionManager::IsSupported`,
+    /// `active` is `IsFocusActive` (`None` when the call failed).
+    struct FakeSessions {
+        supported: bool,
+        active: Option<bool>,
+    }
+
+    impl FocusSessions for FakeSessions {
+        fn is_supported(&self) -> bool {
+            self.supported
+        }
+        fn is_active(&self) -> Option<bool> {
+            self.active
+        }
+    }
+
+    #[test]
+    fn a_running_focus_session_is_focus_on_and_none_is_off() {
+        let on = FakeSessions { supported: true, active: Some(true) };
+        let off = FakeSessions { supported: true, active: Some(false) };
+        assert_eq!(read_focus_sessions(&on), FocusState::On);
+        assert_eq!(read_focus_sessions(&off), FocusState::Off);
+    }
+
+    #[test]
+    fn a_windows_without_focus_session_support_is_unknown_even_if_it_answers() {
+        let src = FakeSessions { supported: false, active: Some(true) };
+        assert_eq!(read_focus_sessions(&src), FocusState::Unknown);
+    }
+
+    #[test]
+    fn a_failed_focus_session_read_is_unknown_so_nothing_is_changed() {
+        let src = FakeSessions { supported: true, active: None };
+        assert_eq!(read_focus_sessions(&src), FocusState::Unknown);
     }
 
     #[test]

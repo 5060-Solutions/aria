@@ -97,6 +97,7 @@
     "encrypted": "Chiffré",
     "notEncrypted": "Non chiffré",
     "encryptedTooltip": "Votre voix est chiffrée (SRTP) entre Aria et le serveur.",
+    "recordingToneFailed": "Le signal d’enregistrement n’a pas pu être joué",
     "endedEncryptionRequired": "Appel terminé : ce compte exige le chiffrement, et l’autre partie a répondu sans.",
     "callerVerified": "Appelant vérifié",
     "callerPartial": "Partiellement vérifié",
@@ -549,6 +550,7 @@
     "enableControlNote": "Votre accord est demandé avant qu'un assistant passe un appel, réponde à un appel, transfère un appel ou envoie des tonalités de clavier pendant un appel (une fois par appel). Raccrocher et mettre en attente se font sans demande.",
     "port": "Port",
     "portNote": "Servi uniquement sur 127.0.0.1.",
+    "copyFailed": "Impossible de copier : {{error}}",
     "notRunning": "Le serveur n'a pas pu démarrer : {{error}}",
     "token": "Jeton d'accès",
     "copy": "Copier",
@@ -702,7 +704,7 @@
     "headsetControl": "Boutons d'appel du casque",
     "headsetControlHint": "Répondre, raccrocher, couper le micro et mettre en attente avec un casque USB de téléphonie (Jabra, Poly, Yealink). Désactivé par défaut.",
     "focusDnd": "Suivre la Concentration système",
-    "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Fonctionne sous macOS 12 ou version ultérieure, où Aria demande votre autorisation la première fois, et sous GNOME. Pas encore disponible sous Windows."
+    "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Fonctionne sous macOS 12 ou version ultérieure, où Aria demande votre autorisation la première fois ; sous GNOME ; et sous Windows 11, où il suit les sessions de concentration (lancées depuis l'application Horloge ou le centre de notifications), même si une session est réglée pour ne pas couper les notifications. Ne pas déranger de Windows seul ne peut pas être lu."
   },
   "captions": {
     "enable": "Sous-titres en direct",

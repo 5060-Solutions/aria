@@ -97,6 +97,7 @@
     "encrypted": "Cifrada",
     "notEncrypted": "Sin cifrar",
     "encryptedTooltip": "Tu voz viaja cifrada (SRTP) entre Aria y el servidor.",
+    "recordingToneFailed": "No se pudo reproducir el tono de grabación",
     "endedEncryptionRequired": "Llamada terminada: esta cuenta exige cifrado y el otro extremo contestó sin él.",
     "callerVerified": "Llamante verificado",
     "callerPartial": "Verificación parcial",
@@ -549,6 +550,7 @@
     "enableControlNote": "Se te pedirá permiso antes de que un asistente haga una llamada, conteste una llamada, transfiera una llamada o envíe tonos de teclado en una llamada (una vez por llamada). Colgar y poner en espera no piden permiso.",
     "port": "Puerto",
     "portNote": "Solo se sirve en 127.0.0.1.",
+    "copyFailed": "No se pudo copiar: {{error}}",
     "notRunning": "No se pudo iniciar el servidor: {{error}}",
     "token": "Token de acceso",
     "copy": "Copiar",
@@ -702,7 +704,7 @@
     "headsetControl": "Botones de llamada del auricular",
     "headsetControlHint": "Contestar, colgar, silenciar y poner en espera desde un auricular USB de telefonía (Jabra, Poly, Yealink). Desactivado por defecto.",
     "focusDnd": "Igualar el Foco del sistema",
-    "focusDndHint": "Activa No molestar en esta cuenta mientras el equipo está en Foco, y lo desactiva después. Funciona en macOS 12 o posterior, donde Aria pide tu permiso la primera vez, y en GNOME. Todavía no disponible en Windows."
+    "focusDndHint": "Activa No molestar en esta cuenta mientras el equipo está en Foco, y lo desactiva después. Funciona en macOS 12 o posterior, donde Aria pide tu permiso la primera vez; en GNOME; y en Windows 11, donde sigue las sesiones de concentración (iniciadas desde la app Reloj o el centro de notificaciones), incluso una configurada para no silenciar las notificaciones. No molestar de Windows por sí solo no se puede leer."
   },
   "captions": {
     "enable": "Subtítulos en vivo",

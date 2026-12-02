@@ -207,6 +207,92 @@ impl TokenStore {
     }
 }
 
+// ── Showing and copying the token ───────────────────────────────────────────
+
+/// Puts text on the system clipboard. The clipboard belongs to the OS, so the
+/// copy logic takes this, and tests pass a fake.
+pub trait ClipboardSink: Sync {
+    fn write_text(&self, text: &str) -> Result<(), String>;
+}
+
+/// The clipboard of the running app, through the clipboard plugin.
+struct TauriClipboard<'a>(&'a tauri::AppHandle);
+
+impl ClipboardSink for TauriClipboard<'_> {
+    fn write_text(&self, text: &str) -> Result<(), String> {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        self.0
+            .clipboard()
+            .write_text(text.to_string())
+            .map_err(|e| format!("Could not copy to the clipboard: {e}"))
+    }
+}
+
+/// The dots Settings shows in place of the token.
+const MASK_DOTS: &str = "••••••••";
+/// How many characters of the token Settings shows at the end. Enough to tell
+/// two tokens apart by eye; too few to be useful to anyone else.
+const MASK_TAIL: usize = 4;
+
+/// The token as Settings may show it: dots and the last few characters. A
+/// token too short to hide behind that tail is shown as dots alone.
+pub fn mask_token(token: &str) -> String {
+    let chars: Vec<char> = token.chars().collect();
+    if chars.len() <= 2 * MASK_TAIL {
+        return MASK_DOTS.to_string();
+    }
+    let tail: String = chars[chars.len() - MASK_TAIL..].iter().collect();
+    format!("{MASK_DOTS}{tail}")
+}
+
+/// The one-line command that sets up Claude Code with this server.
+pub fn setup_line(port: u16, token: &str) -> String {
+    format!(
+        "claude mcp add --transport http aria http://127.0.0.1:{port}{MCP_PATH} \
+         --header \"Authorization: Bearer {token}\""
+    )
+}
+
+/// What Settings shows about the token. Carries no whole token: the setup
+/// line is shown with the masked form, and the full one is copied from Rust.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenDisplay {
+    pub masked: String,
+    pub setup_line: String,
+}
+
+pub fn token_display(port: u16, token: &str) -> TokenDisplay {
+    TokenDisplay {
+        masked: mask_token(token),
+        setup_line: setup_line(port, &mask_token(token)),
+    }
+}
+
+/// What a copy command puts on the clipboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CopyKind {
+    Token,
+    SetupLine,
+}
+
+/// Copies the token, or the setup line for `port`, to `clipboard`. With no
+/// token yet (the server was never enabled) nothing is copied.
+pub fn copy_with(
+    clipboard: &dyn ClipboardSink,
+    kind: CopyKind,
+    port: u16,
+    token: Option<String>,
+) -> Result<(), String> {
+    let token = token.ok_or("There is no token yet: turn the MCP server on first")?;
+    let text = match kind {
+        CopyKind::Token => token,
+        CopyKind::SetupLine => setup_line(port, &token),
+    };
+    clipboard.write_text(&text)
+}
+
 // ── HTTP server ─────────────────────────────────────────────────────────────
 
 /// The bearer token the middleware checks against. Shared so rotating it
@@ -474,17 +560,31 @@ impl McpState {
         Ok(self.status().await)
     }
 
-    pub async fn token(&self) -> Result<Option<String>, String> {
-        self.token_store.read().await
+    /// What Settings shows of the token, or `None` if there is none yet.
+    pub async fn token_display(&self) -> Result<Option<TokenDisplay>, String> {
+        let Some(token) = self.token_store.read().await? else {
+            return Ok(None);
+        };
+        let port = self.config.read().await.port;
+        Ok(Some(token_display(port, &token)))
+    }
+
+    /// Copy the token, or the setup line, from here: the full token never
+    /// has to pass through the webview.
+    pub async fn copy(&self, kind: CopyKind, clipboard: &dyn ClipboardSink) -> Result<(), String> {
+        let token = self.token_store.read().await?;
+        let port = self.config.read().await.port;
+        copy_with(clipboard, kind, port, token)
     }
 
     /// Replace the token. Takes effect immediately on the running server.
-    pub async fn rotate_token(&self) -> Result<String, String> {
+    pub async fn rotate_token(&self) -> Result<TokenDisplay, String> {
         let token = generate_token();
         self.token_store.write(token.clone()).await?;
         *self.token.write().await = token.clone();
         log::info!("MCP bearer token rotated");
-        Ok(token)
+        let port = self.config.read().await.port;
+        Ok(token_display(port, &token))
     }
 
     pub fn decide(&self, request_id: &str, decision: Decision) -> Result<(), String> {
@@ -530,14 +630,24 @@ pub async fn mcp_set_config(
         .await
 }
 
-/// The bearer token, or `None` if the server has never been enabled.
+/// The token as Settings may show it (masked), or `None` if the server has
+/// never been enabled. The full token is never returned to the webview.
 #[tauri::command]
-pub async fn mcp_get_token(state: TauriState<'_, McpState>) -> Result<Option<String>, String> {
-    state.token().await
+pub async fn mcp_get_token_display(
+    state: TauriState<'_, McpState>,
+) -> Result<Option<TokenDisplay>, String> {
+    state.token_display().await
+}
+
+/// Copy the full token, or the setup line with it, to the clipboard from
+/// Rust.
+#[tauri::command]
+pub async fn mcp_copy(kind: CopyKind, state: TauriState<'_, McpState>) -> Result<(), String> {
+    state.copy(kind, &TauriClipboard(&state.app)).await
 }
 
 #[tauri::command]
-pub async fn mcp_rotate_token(state: TauriState<'_, McpState>) -> Result<String, String> {
+pub async fn mcp_rotate_token(state: TauriState<'_, McpState>) -> Result<TokenDisplay, String> {
     state.rotate_token().await
 }
 

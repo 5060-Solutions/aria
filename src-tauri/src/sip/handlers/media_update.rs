@@ -284,6 +284,8 @@ pub(crate) async fn answer_reinvite(
     )?;
     let remote_hold = !builder::offer_direction(offer).mirror().sends();
 
+    let mut tone_event = None;
+    let mut moved = false;
     let (answer, old, continued_in, security_changed) = {
         let mut s = state.write().await;
         let recordings_dir = s.recordings_dir.clone();
@@ -291,11 +293,16 @@ pub(crate) async fn answer_reinvite(
             .find_call(call_id)
             .map(|(account, _)| consent_tone::ConsentToneSetting::of(&account.config))
             .unwrap_or_default();
+        let tone_account = s
+            .find_call(call_id)
+            .map(|(account, _)| account.config.id.clone())
+            .unwrap_or_default();
         let (_, call) = s.find_call_mut(call_id)?;
         let mut old = None;
         let mut continued_in = None;
         let mut security_changed = None;
         if let Some(started) = replaced {
+            moved = true;
             old = call.take_media();
             let was_recording = old.as_ref().is_some_and(|m| m.is_recording());
             security_changed = security_update(call, started.srtp_active);
@@ -315,13 +322,23 @@ pub(crate) async fn answer_reinvite(
                 match started.session.start_recording(path.clone()) {
                     Ok(()) => {
                         recording_parts::expect(&path);
-                        continued_in = Some(path);
                         // The new session has no tone of its own yet.
-                        consent_tone::apply(
+                        if consent_tone::apply(
                             tone_setting,
                             consent_tone::Moment::MediaReplaced,
                             &started.session,
-                        );
+                        )
+                        .is_err()
+                        {
+                            tone_event = Some(crate::sip::RecordingEvent {
+                                account_id: tone_account,
+                                call_id: call_id.to_string(),
+                                recording: true,
+                                path: Some(path.to_string_lossy().to_string()),
+                                tone_failed: true,
+                            });
+                        }
+                        continued_in = Some(path);
                     }
                     Err(e) => {
                         log::warn!(
@@ -346,6 +363,14 @@ pub(crate) async fn answer_reinvite(
     };
     if let Some(event) = security_changed {
         let _ = event_tx.send(SipEvent::CallStateChanged(event));
+    }
+    if let Some(event) = tone_event {
+        let _ = event_tx.send(SipEvent::RecordingStateChanged(event));
+    }
+    if moved {
+        let _ = event_tx.send(SipEvent::MediaReplaced {
+            call_id: call_id.to_string(),
+        });
     }
     // Saving a recording writes it all to disk: not under the lock.
     match (old, continued_in) {

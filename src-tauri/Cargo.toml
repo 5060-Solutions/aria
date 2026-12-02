@@ -86,6 +86,7 @@ base64 = "0.23.1"
 sha2 = "0.11"
 axum = "0.8"
 hidapi = "2.6.7"
+tauri-plugin-clipboard-manager = "2"
 
 # Secure credential storage - platform-specific keychain backends
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -102,8 +103,10 @@ objc2-local-authentication = { version = "0.3", default-features = false, featur
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
-# Windows Hello through UserConsentVerifier, for the app lock (app_lock.rs).
-windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+# Windows Hello through UserConsentVerifier, for the app lock (app_lock.rs),
+# and Windows.UI.Shell.FocusSessionManager for the Focus state (focus.rs).
+# Same version tauri already pulls in.
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "UI_Shell", "Win32_Foundation", "Win32_System_WinRT"] }
 # IAsyncOperation and AsyncStatus live in windows-future since windows 0.61.
 windows-future = "0.3"
 

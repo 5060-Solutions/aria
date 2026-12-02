@@ -107,23 +107,40 @@ impl ToneSink for MediaSession {
     }
 }
 
-/// Carries out `action` on `sink`. A tone that cannot play is logged, never
-/// an error: the recording matters more than the beep.
-pub fn perform(sink: &impl ToneSink, action: ToneAction) {
+/// Carries out `action` on `sink`. A tone that cannot play is an error for
+/// the caller to show the user. It never stops the recording: the recording
+/// matters more than the beep.
+pub fn perform(sink: &impl ToneSink, action: ToneAction) -> Result<(), String> {
     match action {
-        ToneAction::Nothing => {}
-        ToneAction::Stop => sink.stop(),
-        ToneAction::Play(spec) => {
-            if let Err(e) = sink.play(spec) {
-                log::warn!("Could not play the recording consent tone: {}", e);
-            }
+        ToneAction::Nothing => Ok(()),
+        ToneAction::Stop => {
+            sink.stop();
+            Ok(())
         }
+        ToneAction::Play(spec) => sink.play(spec).inspect_err(|e| {
+            log::warn!("Could not play the recording consent tone: {}", e);
+        }),
     }
 }
 
+/// Decides and performs in one step, for a sink whose recording state the
+/// caller has already read.
+pub fn apply_on(
+    sink: &impl ToneSink,
+    setting: ConsentToneSetting,
+    moment: Moment,
+    recording: bool,
+) -> Result<(), String> {
+    perform(sink, decide(setting, moment, recording))
+}
+
 /// Decides and performs in one step, reading the session's recording state.
-pub fn apply(setting: ConsentToneSetting, moment: Moment, session: &MediaSession) {
-    perform(session, decide(setting, moment, session.is_recording()));
+pub fn apply(
+    setting: ConsentToneSetting,
+    moment: Moment,
+    session: &MediaSession,
+) -> Result<(), String> {
+    apply_on(session, setting, moment, session.is_recording())
 }
 
 #[cfg(test)]
@@ -159,7 +176,11 @@ mod tests {
     fn off_by_default() {
         assert!(!ConsentToneSetting::default().enabled);
         assert_eq!(
-            decide(ConsentToneSetting::default(), Moment::RecordingStarted, true),
+            decide(
+                ConsentToneSetting::default(),
+                Moment::RecordingStarted,
+                true
+            ),
             ToneAction::Nothing
         );
     }
@@ -219,7 +240,10 @@ mod tests {
 
     #[test]
     fn replaced_media_restarts_only_a_repeating_tone() {
-        assert_eq!(decide(on(0), Moment::MediaReplaced, true), ToneAction::Nothing);
+        assert_eq!(
+            decide(on(0), Moment::MediaReplaced, true),
+            ToneAction::Nothing
+        );
         assert!(matches!(
             decide(on(60), Moment::MediaReplaced, true),
             ToneAction::Play(_)
@@ -229,20 +253,59 @@ mod tests {
     #[test]
     fn perform_drives_the_sink() {
         let sink = FakeSink::default();
-        perform(&sink, decide(on(15), Moment::RecordingStarted, true));
-        perform(&sink, decide(on(15), Moment::RecordingStopped, false));
-        perform(&sink, ToneAction::Nothing);
+        perform(&sink, decide(on(15), Moment::RecordingStarted, true)).unwrap();
+        perform(&sink, decide(on(15), Moment::RecordingStopped, false)).unwrap();
+        perform(&sink, ToneAction::Nothing).unwrap();
         assert_eq!(sink.played.borrow().len(), 1);
         assert_eq!(*sink.stops.borrow(), 1);
     }
 
-    #[test]
-    fn a_failed_tone_is_not_fatal() {
-        let sink = FakeSink {
+    fn failing() -> FakeSink {
+        FakeSink {
             fail: true,
             ..Default::default()
-        };
-        perform(&sink, decide(on(0), Moment::RecordingStarted, true));
+        }
+    }
+
+    #[test]
+    fn a_tone_that_fails_to_play_is_reported_to_the_caller() {
+        let sink = failing();
+        let result = apply_on(&sink, on(0), Moment::RecordingStarted, true);
+        assert_eq!(result, Err("no audio".to_string()));
         assert!(sink.played.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_repeating_tone_restarted_on_new_media_is_reported_too() {
+        let result = apply_on(&failing(), on(30), Moment::MediaReplaced, true);
+        assert_eq!(result, Err("no audio".to_string()));
+    }
+
+    #[test]
+    fn nothing_is_reported_when_no_tone_was_due() {
+        // Each of these would play nothing, so a failing sink is never asked.
+        let sink = failing();
+        let cases = [
+            (on(0), Moment::RecordingStarted, false),
+            (
+                ConsentToneSetting::default(),
+                Moment::RecordingStarted,
+                true,
+            ),
+            (on(0), Moment::MediaReplaced, true),
+            (on(15), Moment::RecordingStopped, false),
+        ];
+        for (setting, moment, recording) in cases {
+            assert_eq!(apply_on(&sink, setting, moment, recording), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_failed_tone_does_not_stop_the_recording_path() {
+        // The sink's failure is an error to report, and nothing else: no
+        // stop is sent for a tone that never started.
+        let sink = failing();
+        let _ = apply_on(&sink, on(0), Moment::RecordingStarted, true);
+        assert_eq!(*sink.stops.borrow(), 0);
     }
 }
