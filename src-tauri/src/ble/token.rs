@@ -87,6 +87,19 @@ impl Token {
     }
 }
 
+/// The AD type of "Service Data - 128-bit UUID".
+#[cfg(any(windows, test))]
+pub const SERVICE_DATA_AD_TYPE: u8 = 0x21;
+
+/// What a service-data filter matches: the AD type and the first bytes of the
+/// section's data, which are the service UUID as it goes on the air. A
+/// scanner that can filter by byte pattern (Windows) uses this to be woken
+/// only for advertisements that carry our service data.
+#[cfg(any(windows, test))]
+pub fn service_data_pattern() -> (u8, [u8; 16]) {
+    (SERVICE_DATA_AD_TYPE, uuid_to_le(&SERVICE_UUID))
+}
+
 /// What a scanner heard in one advertisement, platform-neutral.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Advertisement {
@@ -184,6 +197,15 @@ mod tests {
 
     fn token() -> Token {
         Token::from_hex(HEX).unwrap()
+    }
+
+    #[test]
+    fn the_service_data_filter_matches_what_the_advertiser_sends() {
+        let (kind, prefix) = service_data_pattern();
+        assert_eq!(kind, 0x21);
+        let section = service_data_section(Token::from_bytes([7; 12]));
+        assert_eq!(&section[..16], &prefix[..], "the filter is the front of the section the publisher builds");
+        assert_eq!(&prefix[..4], &[0xb7, 0xe2, 0xc6, 0x17], "little-endian on the air, as the contract's example");
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //! [`Rotator`] is the decision logic with no clock, radio or network of its
 //! own; [`run`] is the small loop that drives it.
 
-use super::{Advertiser, Token};
+use super::{Advertiser, Problem, Token};
 use serde_json::Value;
 use std::future::Future;
 use std::pin::Pin;
@@ -37,6 +37,18 @@ const RETRY_CAP: i64 = 60;
 
 /// How long to wait before asking again after a 404 (no registration yet).
 const GONE_RETRY: i64 = 60;
+
+/// How long a token must stay on the air without the stack giving up on it
+/// before it counts as working, and how soon to look again until then (Windows
+/// reports a publisher it could not start some time after `Start` returned).
+const SETTLE: i64 = 10;
+const SETTLE_LOOK: i64 = 5;
+
+/// Retry delays after the stack aborted an advertisement, doubling to the cap.
+/// A new window's token is tried at once whatever the delay: a rotation is the
+/// other moment a retry may happen.
+const AIR_RETRY_FIRST: i64 = 30;
+const AIR_RETRY_CAP: i64 = 600;
 
 /// What `GET .../ble-token` answered, in what this device uses of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +164,14 @@ pub enum Step {
 pub struct Rotator {
     issued: Option<Issued>,
     on_air: Option<Token>,
+    /// When `on_air` was started.
+    on_air_since: i64,
+    /// The token the stack gave up on, and when it may be tried again.
+    aborted: Option<(Token, i64)>,
+    air_failures: u32,
+    /// Why nothing is on the air that should be, for the settings screen.
+    problem: Option<Problem>,
+    opted_out: bool,
     last_fetch: Option<i64>,
     retry_at: i64,
     failures: u32,
@@ -159,6 +179,16 @@ pub struct Rotator {
 }
 
 impl Rotator {
+    /// Why the advertisement is not on the air, while it is not.
+    pub fn problem(&self) -> Option<Problem> {
+        self.problem
+    }
+
+    /// Whether the run ended because the PBX said the person opted out.
+    pub fn opted_out(&self) -> bool {
+        self.opted_out
+    }
+
     /// Put the right token on the air at `now` (stop the old one, start the
     /// new one, never both) and say what to do next.
     pub fn step(&mut self, now: i64, advertiser: &dyn Advertiser) -> Step {
@@ -166,13 +196,51 @@ impl Rotator {
             let _ = self.put_on_air(None, advertiser);
             return Step::Done;
         }
-        let want = self.issued.as_ref().and_then(|i| i.token_at(now));
-        if self.put_on_air(want, advertiser).is_err() {
+        if let (Some(token), Some(why)) = (self.on_air, advertiser.failure()) {
+            // The stack gave up on what was on the air. Take it off, say so,
+            // and try again after a delay that grows, or at the next window.
+            advertiser.stop();
+            self.on_air = None;
+            let delay = (AIR_RETRY_FIRST << self.air_failures.min(5)).min(AIR_RETRY_CAP);
+            self.air_failures = self.air_failures.saturating_add(1);
+            self.aborted = Some((token, now + delay));
+            self.problem = Some(why);
+        }
+        let mut want = self.issued.as_ref().and_then(|i| i.token_at(now));
+        if let (Some(w), Some((token, retry_at))) = (want, self.aborted) {
+            if w == token && now < retry_at {
+                want = None;
+            }
+        }
+        let started = want.is_some() && want != self.on_air;
+        if let Err(e) = self.put_on_air(want, advertiser) {
             // The radio cannot be used (permission refused, no adapter).
+            if let super::BleError::Refused(p, _) = e {
+                self.problem = Some(p);
+            }
             self.done = true;
             return Step::Done;
         }
+        if started {
+            self.on_air_since = now;
+        }
+        let mut settling = None;
+        if self.on_air.is_some() {
+            if now - self.on_air_since >= SETTLE {
+                // Stayed on the air: it works.
+                self.problem = None;
+                self.air_failures = 0;
+                self.aborted = None;
+            } else {
+                settling = Some(SETTLE_LOOK);
+            }
+        }
         let change = self.issued.as_ref().and_then(|i| i.change_after(now));
+        let change = [change.map(|c| c - now), settling, self.aborted.filter(|_| self.on_air.is_none() && want.is_none()).map(|(_, at)| at - now)]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|d| now + d);
         let needs_fetch = match &self.issued {
             None => true,
             Some(i) => now >= i.rotates_at,
@@ -202,6 +270,7 @@ impl Rotator {
             FetchResult::OptedOut => {
                 self.issued = None;
                 self.done = true;
+                self.opted_out = true;
             }
             FetchResult::Gone => {
                 self.issued = None;
@@ -237,22 +306,41 @@ fn wait(secs: i64) -> Duration {
     Duration::from_secs(secs.clamp(1, MAX_WAIT) as u64)
 }
 
-/// Drive a [`Rotator`] until it is done or the task is aborted. The caller
-/// stops the advertiser after an abort.
+/// How a [`run`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    /// The radio could not be used.
+    Stopped,
+    /// The PBX said the person opted out (403).
+    OptedOut,
+}
+
+/// Drive a [`Rotator`] until it is done or the task is aborted, telling
+/// `on_problem` whenever the reason the advertisement is not on the air
+/// changes. The caller stops the advertiser after an abort.
 pub async fn run(
     mut rotator: Rotator,
     source: Arc<dyn TokenSource>,
     advertiser: Arc<dyn Advertiser>,
     clock: fn() -> i64,
-) {
+    on_problem: impl Fn(Option<Problem>),
+) -> RunEnd {
+    let mut told = None;
     loop {
-        match rotator.step(clock(), advertiser.as_ref()) {
+        let step = rotator.step(clock(), advertiser.as_ref());
+        if rotator.problem() != told {
+            told = rotator.problem();
+            on_problem(told);
+        }
+        match step {
             Step::Fetch => {
                 let result = source.fetch().await;
                 rotator.fetched(clock(), result);
             }
             Step::Wait(d) => tokio::time::sleep(d).await,
-            Step::Done => return,
+            Step::Done => {
+                return if rotator.opted_out() { RunEnd::OptedOut } else { RunEnd::Stopped };
+            }
         }
     }
 }
@@ -275,6 +363,8 @@ mod tests {
     struct Radio {
         log: Mutex<Vec<String>>,
         fail_start: bool,
+        /// What the stack reports having given up on, as Windows does after `Start`.
+        aborted: Mutex<Option<Problem>>,
     }
 
     impl Radio {
@@ -289,13 +379,18 @@ mod tests {
         }
         fn start(&self, token: Token) -> Result<(), BleError> {
             if self.fail_start {
-                return Err(BleError::Refused("no".into()));
+                return Err(BleError::Refused(Problem::Permission, "no".into()));
             }
             self.log.lock().unwrap().push(format!("start {}", &token.to_hex()[..2]));
             Ok(())
         }
         fn stop(&self) {
             self.log.lock().unwrap().push("stop".into());
+            // A new publisher is a clean start.
+            *self.aborted.lock().unwrap() = None;
+        }
+        fn failure(&self) -> Option<Problem> {
+            *self.aborted.lock().unwrap()
         }
     }
 
@@ -314,7 +409,9 @@ mod tests {
         let radio = Radio::default();
         let mut r = Rotator::default();
         r.fetched(T0, FetchResult::Issued(issued(1, T0 + 600, Some(2))));
-        assert_eq!(r.step(T0 + 1, &radio), Step::Wait(Duration::from_secs(MAX_WAIT as u64)));
+        // Just started: it looks again soon, in case the stack gives up on it.
+        assert_eq!(r.step(T0 + 1, &radio), Step::Wait(Duration::from_secs(SETTLE_LOOK as u64)));
+        assert_eq!(r.step(T0 + 20, &radio), Step::Wait(Duration::from_secs(MAX_WAIT as u64)));
         assert_eq!(radio.log(), vec!["start 01"]);
         // Stepping again changes nothing on the air.
         r.step(T0 + 2, &radio);
@@ -337,8 +434,9 @@ mod tests {
     fn a_wait_never_sleeps_past_the_rotation() {
         let radio = Radio::default();
         let mut r = Rotator::default();
-        r.fetched(T0, FetchResult::Issued(issued(1, T0 + 12, Some(2))));
-        assert_eq!(r.step(T0 + 5, &radio), Step::Wait(Duration::from_secs(7)));
+        r.fetched(T0, FetchResult::Issued(issued(1, T0 + 40, Some(2))));
+        r.step(T0 + 1, &radio);
+        assert_eq!(r.step(T0 + 33, &radio), Step::Wait(Duration::from_secs(7)));
     }
 
     #[test]
@@ -519,6 +617,99 @@ mod tests {
         assert!(got.next.is_none());
     }
 
+    #[test]
+    fn an_advertisement_the_stack_aborts_is_taken_off_and_reported() {
+        let radio = Radio::default();
+        let mut r = Rotator::default();
+        r.fetched(T0, FetchResult::Issued(issued(1, T0 + 600, Some(2))));
+        r.step(T0 + 1, &radio);
+        assert_eq!(r.problem(), None, "nothing is wrong yet");
+        *radio.aborted.lock().unwrap() = Some(Problem::Other);
+        r.step(T0 + 3, &radio);
+        assert_eq!(r.problem(), Some(Problem::Other));
+        assert_eq!(radio.log(), vec!["start 01", "stop"], "it is not left on the air");
+    }
+
+    #[test]
+    fn an_aborted_token_is_tried_again_only_after_a_backoff_that_grows() {
+        let radio = Radio::default();
+        let mut r = Rotator::default();
+        r.fetched(T0, FetchResult::Issued(issued(1, T0 + 6000, Some(2))));
+        let mut now = T0 + 1;
+        let mut gaps = Vec::new();
+        for _ in 0..4 {
+            r.step(now, &radio);
+            *radio.aborted.lock().unwrap() = Some(Problem::Other);
+            let failed_at = now + 1;
+            r.step(failed_at, &radio);
+            let retry = r.aborted.unwrap().1;
+            gaps.push(retry - failed_at);
+            // Too soon: still off the air.
+            r.step(retry - 1, &radio);
+            assert_eq!(radio.log().last().map(String::as_str), Some("stop"));
+            now = retry;
+        }
+        assert_eq!(gaps, vec![30, 60, 120, 240]);
+    }
+
+    #[test]
+    fn a_new_window_is_tried_at_once_after_an_abort() {
+        let radio = Radio::default();
+        let mut r = Rotator::default();
+        r.fetched(T0, FetchResult::Issued(issued(1, T0 + 100, Some(2))));
+        r.step(T0 + 1, &radio);
+        *radio.aborted.lock().unwrap() = Some(Problem::Other);
+        r.step(T0 + 2, &radio);
+        assert_eq!(radio.log(), vec!["start 01", "stop"]);
+        // The rotation brings another token, and that is the other moment to retry.
+        r.step(T0 + 100, &radio);
+        assert_eq!(radio.log(), vec!["start 01", "stop", "start 02"]);
+    }
+
+    #[test]
+    fn the_problem_clears_once_the_advertisement_stays_up() {
+        let radio = Radio::default();
+        let mut r = Rotator::default();
+        r.fetched(T0, FetchResult::Issued(issued(1, T0 + 6000, None)));
+        r.step(T0 + 1, &radio);
+        *radio.aborted.lock().unwrap() = Some(Problem::Other);
+        r.step(T0 + 2, &radio);
+        let retry = r.aborted.unwrap().1;
+        r.step(retry, &radio);
+        assert_eq!(r.problem(), Some(Problem::Other), "not yet shown to work");
+        r.step(retry + 3, &radio);
+        assert_eq!(r.problem(), Some(Problem::Other));
+        r.step(retry + SETTLE, &radio);
+        assert_eq!(r.problem(), None);
+        assert_eq!(r.air_failures, 0, "the backoff starts over");
+    }
+
+    #[test]
+    fn a_start_the_os_refuses_is_reported_with_its_reason() {
+        let radio = Radio { fail_start: true, ..Default::default() };
+        let mut r = Rotator::default();
+        r.fetched(T0, FetchResult::Issued(issued(1, T0 + 600, None)));
+        assert_eq!(r.step(T0 + 1, &radio), Step::Done);
+        assert_eq!(r.problem(), Some(Problem::Permission));
+    }
+
+    #[tokio::test]
+    async fn the_loop_tells_the_caller_when_the_problem_changes() {
+        let radio = Arc::new(Radio::default());
+        let now = unix_now();
+        let source = Arc::new(Source(Mutex::new(vec![FetchResult::Issued(issued(7, now + 900, None))])));
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&told);
+        let task = tokio::spawn(run(Rotator::default(), source, radio.clone(), unix_now, move |p| {
+            log.lock().unwrap().push(p);
+        }));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        *radio.aborted.lock().unwrap() = Some(Problem::Other);
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        task.abort();
+        assert_eq!(*told.lock().unwrap(), vec![Some(Problem::Other)]);
+    }
+
     struct Source(Mutex<Vec<FetchResult>>);
 
     impl TokenSource for Source {
@@ -532,7 +723,8 @@ mod tests {
     async fn the_loop_ends_after_an_opt_out_with_the_radio_off() {
         let radio = Arc::new(Radio::default());
         let source = Arc::new(Source(Mutex::new(vec![FetchResult::OptedOut])));
-        run(Rotator::default(), source, radio.clone(), unix_now).await;
+        let end = run(Rotator::default(), source, radio.clone(), unix_now, |_| {}).await;
+        assert_eq!(end, RunEnd::OptedOut);
         assert!(radio.log().is_empty());
     }
 
@@ -541,7 +733,7 @@ mod tests {
         let radio = Arc::new(Radio::default());
         let now = unix_now();
         let source = Arc::new(Source(Mutex::new(vec![FetchResult::Issued(issued(7, now + 900, None))])));
-        let task = tokio::spawn(run(Rotator::default(), source, radio.clone(), unix_now));
+        let task = tokio::spawn(run(Rotator::default(), source, radio.clone(), unix_now, |_| {}));
         tokio::time::sleep(Duration::from_millis(100)).await;
         task.abort();
         assert_eq!(radio.log(), vec!["start 07"]);
