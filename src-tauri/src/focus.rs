@@ -14,7 +14,9 @@
 //!   and has no documented package-identity requirement (unverified on
 //!   hardware). Focus assist and the Do Not Disturb switch on their own have
 //!   no documented state API, so they are not followed. A Windows without the
-//!   class, or a failed call, reports `Unknown`.
+//!   class, or a failed call, reports `Unknown`. A Focus session the user set
+//!   up not to silence notifications still counts as Focus, so it still turns
+//!   the account's DND on.
 //! - Linux (GNOME): the notification "show banners" switch is the setting that
 //!   Do Not Disturb turns off, and it is public through gsettings. Other
 //!   desktops report `Unknown`.
@@ -93,8 +95,9 @@ pub trait FocusSessions {
     fn is_active(&self) -> Option<bool>;
 }
 
-/// A Focus session is Windows' Focus, and by default it also turns on Do Not
-/// Disturb. Anything the OS cannot say is `Unknown`, which leaves the
+/// A Focus session is Windows' Focus. It usually silences notifications too,
+/// but a session the user configured not to still reports `On`, so account DND
+/// turns on regardless. Anything the OS cannot say is `Unknown`, which leaves the
 /// account's DND alone.
 #[cfg(any(windows, test))]
 pub fn read_focus_sessions(source: &dyn FocusSessions) -> FocusState {

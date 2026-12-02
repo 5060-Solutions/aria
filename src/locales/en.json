@@ -702,7 +702,7 @@
     "headsetControl": "Headset call buttons",
     "headsetControlHint": "Answer, hang up, mute and hold from a USB telephony headset (Jabra, Poly, Yealink). Off by default.",
     "focusDnd": "Match OS Focus",
-    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Works on macOS 12 or later, where Aria asks your permission the first time, and on GNOME, and on Windows 11, where it follows Focus sessions (started from the Clock app or the notification center). Windows Do Not Disturb on its own cannot be read."
+    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Works on macOS 12 or later, where Aria asks your permission the first time; on GNOME; and on Windows 11, where it follows Focus sessions (started from the Clock app or the notification center), even one set not to silence notifications. Windows Do Not Disturb on its own cannot be read."
   },
   "captions": {
     "enable": "Live captions",

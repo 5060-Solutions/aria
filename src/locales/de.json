@@ -702,7 +702,7 @@
     "headsetControl": "Anruftasten am Headset",
     "headsetControlHint": "Annehmen, auflegen, stummschalten und halten mit einem USB-Telefonie-Headset (Jabra, Poly, Yealink). Standardmäßig aus.",
     "focusDnd": "System-Fokus übernehmen",
-    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Funktioniert unter macOS 12 oder neuer, wo Aria beim ersten Mal um Erlaubnis fragt, unter GNOME und unter Windows 11, wo es Fokussitzungen folgt (gestartet über die Uhr-App oder das Benachrichtigungscenter). Das alleinige Nicht stören von Windows lässt sich nicht auslesen."
+    "focusDndHint": "Schaltet für dieses Konto Nicht stören ein, solange der Computer im Fokus ist, und danach wieder aus. Funktioniert unter macOS 12 oder neuer, wo Aria beim ersten Mal um Erlaubnis fragt; unter GNOME; und unter Windows 11, wo es Fokussitzungen folgt (gestartet über die Uhr-App oder das Benachrichtigungscenter), auch wenn eine Sitzung Benachrichtigungen nicht stummschaltet. Das alleinige Nicht stören von Windows lässt sich nicht auslesen."
   },
   "captions": {
     "enable": "Live-Untertitel",
