@@ -53,5 +53,7 @@ export function notifyError(message: string): void {
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;
+  // The backend's structured errors ({ code, message }).
+  if (e && typeof e === "object" && "message" in e && typeof e.message === "string") return e.message;
   return String(e);
 }

@@ -17,6 +17,7 @@ import {
 } from "@mui/material";
 import GraphicEqIcon from "@mui/icons-material/GraphicEq";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 import FolderOpenIcon from "@mui/icons-material/FolderOpen";
 import CallMadeIcon from "@mui/icons-material/CallMade";
 import CallReceivedIcon from "@mui/icons-material/CallReceived";
@@ -25,7 +26,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
 import { errorText, notifyError } from "../../stores/toastStore";
-import { playRecording } from "../../hooks/useSip";
+import { exportRecording, playRecording } from "../../hooks/useSip";
 import { recordedCalls, transcriptFor, type TranscriptSummary } from "../../utils/recordings";
 import { log } from "../../utils/log";
 import type { CallHistoryEntry } from "../../types/sip";
@@ -218,6 +219,21 @@ export function Recordings() {
                       </Box>
                     }
                   />
+                  <Tooltip title={t("recordings.export")}>
+                    <IconButton
+                      size="small"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        exportRecording(entry.recordingPath ?? "", t("recordings.exportTitle"), t("recordings.wavFiles")).catch((err) =>
+                          notifyError(errorText(err)),
+                        );
+                      }}
+                      sx={{ color: "text.secondary", mt: 0.5, mr: 0.5 }}
+                      aria-label={t("recordings.export")}
+                    >
+                      <FileDownloadOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                   <Tooltip title={t("recordings.play")}>
                     <IconButton
                       size="small"

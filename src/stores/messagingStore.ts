@@ -26,8 +26,17 @@ import {
 } from "../utils/messaging";
 import i18n from "../i18n";
 import { ensureBound } from "../utils/pbxBinding";
+import { SecureEntry } from "../utils/secureStorage";
+import { reportAtRestProblem } from "../utils/atRestNotice";
 
-const READ_KEY = "aria_sms_read";
+/**
+ * When each thread was last opened. The keys carry phone numbers, so this is
+ * kept in the encrypted store rather than localStorage (see `secureStorage`).
+ */
+const readStore = new SecureEntry<ReadMarkers>("sms_read", {
+  onProblem: reportAtRestProblem,
+  onRecovered: (stored) => applyReadAt(stored),
+});
 const BASELINE_KEY = "aria_sms_baseline";
 
 function readJson<T>(key: string, fallback: T): T {
@@ -174,7 +183,8 @@ export const useMessagingStore = create<MessagingStoreState>((set, get) => {
 
   return {
     byAccount: {},
-    readAt: readJson<ReadMarkers>(READ_KEY, {}),
+    // Filled by `hydrateReadAt` once the encrypted store has been read.
+    readAt: {},
     open: null,
     drafts: {},
     requested: null,
@@ -285,7 +295,7 @@ export const useMessagingStore = create<MessagingStoreState>((set, get) => {
 
     markRead: (accountId, didId, number) => {
       const readAt = { ...get().readAt, [`${accountId}|${didId}|${number}`]: new Date().toISOString() };
-      writeJson(READ_KEY, readAt);
+      readStore.save(readAt);
       set({ readAt });
     },
 
@@ -296,6 +306,29 @@ export const useMessagingStore = create<MessagingStoreState>((set, get) => {
       }),
   };
 });
+
+/**
+ * Load the read markers from the encrypted store, moving over any still in
+ * plain localStorage. Called once at startup. A thread opened before it
+ * finishes keeps its newer marker.
+ */
+export async function hydrateReadAt(): Promise<void> {
+  applyReadAt(await readStore.load());
+}
+
+function applyReadAt(stored: ReadMarkers | null): void {
+  const loaded = stored ?? {};
+  useMessagingStore.setState((s) => {
+    const readAt: ReadMarkers = { ...loaded };
+    for (const [key, at] of Object.entries(s.readAt)) {
+      // ISO timestamps, so string order is time order.
+      if (!readAt[key] || at > readAt[key]) readAt[key] = at;
+    }
+    return { readAt };
+  });
+  const { readAt } = useMessagingStore.getState();
+  if (Object.keys(readAt).length > 0) readStore.save(readAt);
+}
 
 /** A desktop notification, unless that thread is open in a focused window. */
 function announce(accountId: string, inbox: Inbox, c: Conversation): void {

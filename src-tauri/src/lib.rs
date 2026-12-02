@@ -1,4 +1,5 @@
 mod ai;
+mod at_rest;
 mod app_lock;
 mod audio_test;
 mod ble;
@@ -20,6 +21,7 @@ mod pbx_me;
 mod provision;
 #[cfg(feature = "ai")]
 mod recording_channels;
+mod recording_stream;
 mod sip;
 mod system_contacts;
 mod voicemail;
@@ -92,7 +94,7 @@ fn credential_store_unavailable(probe: &keyring::Result<String>) -> bool {
 ///
 /// Must run before anything creates a keyring entry.
 #[cfg(target_os = "linux")]
-fn use_session_keyring_without_secret_service() {
+fn use_session_keyring_without_secret_service() -> bool {
     let probe =
         keyring::Entry::new("aria-softphone", "keyring-probe").and_then(|e| e.get_password());
     if credential_store_unavailable(&probe) {
@@ -102,7 +104,52 @@ fn use_session_keyring_without_secret_service() {
             probe.err().map(|e| e.to_string()).unwrap_or_default()
         );
         keyring::set_default_credential_builder(keyring::keyutils::default_credential_builder());
+        return true;
     }
+    false
+}
+
+/// Set up encryption at rest: recordings and the webview's sensitive data are
+/// sealed with a key from the OS keychain (see `at_rest`).
+///
+/// `persistent_keychain` is false on Linux without a Secret Service, where the
+/// only keyring is the kernel's, lost at reboot. A key there would vanish while
+/// the data it sealed stayed, so that session keeps no key and encrypts nothing.
+fn init_at_rest(persistent_keychain: bool) {
+    let Some(data_dir) = app_data_root() else {
+        log::warn!("no data directory; encryption at rest is off");
+        return;
+    };
+    #[cfg(feature = "dev-insecure")]
+    let vault: Box<dyn at_rest::KeyVault> = {
+        let _ = persistent_keychain;
+        Box::new(at_rest::FileVault(data_dir.join(".dev-at-rest.key")))
+    };
+    #[cfg(not(feature = "dev-insecure"))]
+    let vault: Box<dyn at_rest::KeyVault> =
+        Box::new(at_rest::KeychainVault::new(persistent_keychain));
+    at_rest::init(at_rest::AtRest::new(vault, &data_dir));
+}
+
+/// Seal recordings made before encryption at rest, or left plain by a launch
+/// where the keychain was out of reach. Off the startup path: a long history
+/// takes a while, and nothing waits on it (a recording not yet sealed still
+/// plays). Files younger than a minute are left in case one is still being
+/// written.
+fn seal_existing_recordings(dir: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        let Some(at_rest) = at_rest::global() else { return };
+        match at_rest.migrate_recordings(&dir, std::time::Duration::from_secs(60)) {
+            Ok(r) if r.encrypted + r.failed > 0 => log::info!(
+                "recordings sealed: {} encrypted, {} already, {} failed",
+                r.encrypted,
+                r.already,
+                r.failed
+            ),
+            Ok(_) => {}
+            Err(e) => log::warn!("recordings left as they are: {e}"),
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -112,7 +159,10 @@ pub fn run() {
         .init();
 
     #[cfg(target_os = "linux")]
-    use_session_keyring_without_secret_service();
+    let persistent_keychain = !use_session_keyring_without_secret_service();
+    #[cfg(not(target_os = "linux"))]
+    let persistent_keychain = true;
+    init_at_rest(persistent_keychain);
 
     // Create manager and take receiver before moving into Tauri. This runs on
     // the bare main thread with no Tokio runtime: construction spawns nothing,
@@ -120,7 +170,32 @@ pub fn run() {
     let (manager, event_rx) = sip::SipManager::new_with_receiver();
     let audio_test_manager = audio_test::AudioTestManager::new();
 
-    let builder = tauri::Builder::default();
+    // Recordings are encrypted on disk and played from here a range at a time,
+    // so the audio element never needs the whole decrypted call in memory.
+    let builder = tauri::Builder::default().register_asynchronous_uri_scheme_protocol(
+        recording_stream::SCHEME,
+        |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let uri_path = request.uri().path().to_string();
+            let range = request
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            tauri::async_runtime::spawn_blocking(move || {
+                let served = commands::serve_recording(&app, &uri_path, range.as_deref());
+                let mut response = tauri::http::Response::builder().status(served.status);
+                for (name, value) in served.headers {
+                    response = response.header(name, value);
+                }
+                responder.respond(response.body(served.body).unwrap_or_else(|_| {
+                    let mut failed = tauri::http::Response::new(Vec::new());
+                    *failed.status_mut() = tauri::http::StatusCode::INTERNAL_SERVER_ERROR;
+                    failed
+                }));
+            });
+        },
+    );
 
     // macOS only: the app menu gets About, Check for Updates… and Settings…,
     // handled in the webview. Windows and Linux have no menu bar to add them
@@ -334,8 +409,9 @@ pub fn run() {
                     // call can be placed or answered, or auto-record would skip
                     // the first call of the session.
                     tauri::async_runtime::block_on(
-                        recordings_manager.set_recordings_dir(recordings_dir),
+                        recordings_manager.set_recordings_dir(recordings_dir.clone()),
                     );
+                    seal_existing_recordings(recordings_dir);
                 }
                 Err(e) => log::error!(
                     "Could not resolve app data dir; call recording is disabled: {}",
@@ -423,7 +499,13 @@ pub fn run() {
             commands::sip_is_recording,
             commands::get_default_recordings_dir,
             commands::open_recordings_folder,
-            commands::play_recording,
+            commands::probe_recording,
+            commands::at_rest_start_fresh,
+            commands::export_recording,
+            commands::at_rest_problem,
+            commands::secure_store_get,
+            commands::secure_store_set,
+            commands::secure_store_remove,
             commands::get_registration_state,
             commands::get_connection_report,
             commands::probe_registration_health,

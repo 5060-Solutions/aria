@@ -33,6 +33,7 @@ import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
 import { playRecording, exportCallPcap } from "../../hooks/useSip";
+import { errorText, notifyError } from "../../stores/toastStore";
 import { dialUri } from "../../utils/sipUri";
 import { CallTranscript } from "./CallTranscript";
 import { CallerTrustBadge } from "../call/CallerTrustBadge";
@@ -428,7 +429,7 @@ export function CallHistory() {
                     </Box>
                     <IconButton
                       size="small"
-                      onClick={() => playRecording(selectedEntry.recordingPath ?? "")}
+                      onClick={() => playRecording(selectedEntry.recordingPath ?? "").catch((err) => notifyError(errorText(err)))}
                       sx={{
                         bgcolor: alpha(theme.palette.primary.main, 0.1),
                         color: "primary.main",

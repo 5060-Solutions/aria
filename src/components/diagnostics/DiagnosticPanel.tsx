@@ -45,6 +45,7 @@ import { sipRegister, sipReregister, sipUnregisterAccount } from "../../hooks/us
 import { filterLogs } from "../../utils/diagnosticsFilter";
 import { callIdTag, type MessageCategory } from "../../utils/sipMessage";
 import { log as applog } from "../../utils/log";
+import { SecureEntry } from "../../utils/secureStorage";
 import { AppToast } from "../layout/AppToast";
 import { ActiveCallCard, ConnectionCard, type AccountActions } from "./StatusCards";
 import { registrationColor } from "./registrationColor";
@@ -130,12 +131,11 @@ export function DiagnosticPanel() {
     setExportMenuAnchor(null);
     invoke(command, args).catch((e) => applog.error(`[diagnostics] ${command} failed:`, e));
   };
-  const callHistory = () => {
-    try {
-      return JSON.parse(localStorage.getItem("aria_call_history") ?? "[]");
-    } catch {
-      return [];
-    }
+  // The history is in the encrypted store, so reading it is asynchronous. An
+  // unreadable store exports an empty history rather than failing the export.
+  const exportWithHistory = async (command: string, args: Record<string, unknown>) => {
+    const callHistory = (await new SecureEntry<unknown[]>("call_history").load().catch(() => null)) ?? [];
+    exportWith(command, { callHistory, ...args });
   };
 
   const info = store.appInfo;
@@ -193,11 +193,11 @@ export function DiagnosticPanel() {
             <ListItemText primary={t("diagnostics.exportPcap")} secondary={t("diagnostics.wiresharkFormat")} />
           </MenuItem>
           <Divider />
-          <MenuItem onClick={() => exportWith("export_call_history_csv", { callHistory: callHistory(), title: t("diagnostics.exportHistoryTitle"), filterName: t("diagnostics.csvFiles") })}>
+          <MenuItem onClick={() => exportWithHistory("export_call_history_csv", { title: t("diagnostics.exportHistoryTitle"), filterName: t("diagnostics.csvFiles") })}>
             <ListItemIcon><HistoryIcon fontSize="small" /></ListItemIcon>
             <ListItemText primary={t("diagnostics.exportHistory")} secondary={t("diagnostics.csvFormat")} />
           </MenuItem>
-          <MenuItem onClick={() => exportWith("export_diagnostic_report", { callHistory: callHistory(), title: t("diagnostics.exportReportTitle"), filterName: t("diagnostics.jsonFiles") })}>
+          <MenuItem onClick={() => exportWithHistory("export_diagnostic_report", { title: t("diagnostics.exportReportTitle"), filterName: t("diagnostics.jsonFiles") })}>
             <ListItemIcon><AssessmentOutlinedIcon fontSize="small" /></ListItemIcon>
             <ListItemText primary={t("diagnostics.exportReport")} secondary={t("diagnostics.fullDiagnostics")} />
           </MenuItem>

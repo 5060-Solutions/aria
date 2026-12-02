@@ -102,7 +102,7 @@
     "callerVerified": "Llamante verificado",
     "callerPartial": "Verificación parcial",
     "callerUnverified": "Llamante no verificado",
-    "notEncryptedRefused":"Aria ofreció cifrado, pero el servidor respondió sin él. Tu voz se envía sin cifrar.",
+    "notEncryptedRefused": "Aria ofreció cifrado, pero el servidor respondió sin él. Tu voz se envía sin cifrar.",
     "notEncryptedOff": "El cifrado de medios está desactivado para esta cuenta. Tu voz se envía sin cifrar.",
     "dial": "Marcar",
     "inConference": "Llamada de conferencia",
@@ -253,7 +253,7 @@
       "failed": "La comprobación no se completó. Inténtalo de nuevo.",
       "prompt": "Desbloquea Aria para ver grabaciones y mensajes"
     },
-    "srtpRequiredNote":"Las llamadas de esta cuenta solo se realizan y contestan cifradas. Una llamada que el otro extremo no cifra se rechaza o se termina; nunca se conecta sin cifrar.",
+    "srtpRequiredNote": "Las llamadas de esta cuenta solo se realizan y contestan cifradas. Una llamada que el otro extremo no cifra se rechaza o se termina; nunca se conecta sin cifrar.",
     "srtpNoTlsWarning": "Sin TLS, SDES envía la clave de cifrado en texto plano al establecer la llamada, así que cualquiera en la ruta de red puede descifrar el audio. Usa SDES con TLS.",
     "pbxApiUrl": "API de la centralita Aria",
     "pbxApiUrlHelper": "Permite ver el buzón de voz en la aplicación en lugar de llamar. Lo rellena un enlace de configuración; déjalo vacío con otras centralitas."
@@ -638,7 +638,10 @@
     "noTranscript": "No hay transcripción para esta llamada.",
     "failed": "La transcripción falló: {{error}}",
     "count_one": "{{count}} grabación",
-    "count_other": "{{count}} grabaciones"
+    "count_other": "{{count}} grabaciones",
+    "export": "Guardar una copia",
+    "exportTitle": "Guardar grabación",
+    "wavFiles": "Audio WAV"
   },
   "callMove": {
     "activeElsewhere": "Llamada con {{who}} en {{device}}",
@@ -720,5 +723,23 @@
     "notBuilt": "Esta versión de Aria se creó sin transcripción en el dispositivo, por lo que los subtítulos en vivo no están disponibles.",
     "unavailable": "No se pudieron iniciar los subtítulos en vivo en esta llamada.",
     "missed": "Se omitió parte del habla porque los subtítulos se retrasaron."
+  },
+  "security": {
+    "keyLost": "La clave de cifrado de sus datos protegidos falta en el llavero del sistema, por lo que las grabaciones, el historial y los contactos no se pueden abrir ahora. No se ha eliminado nada.",
+    "keyUnavailable": "El llavero del sistema no está disponible, por lo que Aria no pudo cifrar ni abrir los datos protegidos. No se ha eliminado nada; Aria lo intentará de nuevo la próxima vez que se inicie.",
+    "unreadable": "No se pudieron abrir algunos datos protegidos. Se conservaron tal como están y no se eliminó nada.",
+    "saveFailed": "No se pudieron guardar algunos datos de forma segura.",
+    "settingsHint": "Los detalles y las opciones están en Ajustes.",
+    "recoveryTitle": "No se pueden abrir los datos protegidos",
+    "recoveryKeyLost": "Aria protege las grabaciones, el historial de llamadas y los contactos con una clave guardada en el llavero del sistema. Esa clave falta, por lo que no se pueden abrir estos datos. Puede ocurrir tras restablecer el llavero, en un equipo nuevo o al restaurar una copia de seguridad. No se ha borrado nada y, si la clave vuelve, los datos se abrirán de nuevo. Hasta que decida, lo nuevo se mantiene solo en memoria. «Empezar de cero» aparta los datos ilegibles (no se borran), crea una clave nueva y continúa.",
+    "recoveryCorrupt": "Algunos datos protegidos no se abren con la clave actual: se cifraron con otra clave o están dañados. No se ha borrado nada. «Empezar de cero» aparta esos datos (no se borran) y continúa con los datos que sí se abren.",
+    "recoveryLocked": "El llavero del sistema está bloqueado o no está disponible ahora, por lo que no se pueden abrir los datos protegidos. Aria sigue intentándolo y guarda sus cambios en cuanto se desbloquee. Si cierra antes, se perderán los cambios hechos entretanto.",
+    "tryAgain": "Reintentar",
+    "startFresh": "Empezar de cero",
+    "stillUnavailable": "Los datos protegidos siguen sin poder abrirse.",
+    "confirmTitle": "¿Empezar de cero?",
+    "confirmBody": "Los datos que no se pueden abrir (historial, contactos y las grabaciones cifradas con la clave que falta) se apartan, no se borran, y dejan de aparecer en Aria. Después Aria crea una clave nueva y continúa. Si algún día se recupera la clave anterior, los archivos apartados se pueden devolver a mano.",
+    "freshDone": "Listo, empezamos de cero. Los datos ilegibles se apartaron, no se borraron.",
+    "freshFailed": "No se pudo empezar de cero: {{error}}"
   }
 }

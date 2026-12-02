@@ -190,6 +190,7 @@ dependencies = [
 name = "aria"
 version = "0.8.5"
 dependencies = [
+ "aes-gcm",
  "aria-ai-core",
  "axum",
  "base64 0.23.1",
@@ -239,6 +240,7 @@ dependencies = [
  "uuid 1.29.3",
  "windows",
  "windows-future",
+ "zeroize",
 ]
 
 [[package]]

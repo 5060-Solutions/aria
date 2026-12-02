@@ -42,6 +42,15 @@ pub fn decide(existing: Option<&Binding>, wanted: &Binding) -> Decision {
     }
 }
 
+/// The file this is kept in (`pbx_bindings.json`) is plain JSON on purpose.
+/// It holds an API address, an extension number and a SIP domain per account:
+/// what any SIP client shows on its settings screen, and not secret. The
+/// password is not here, it is in the keychain. What matters about the file is
+/// that nothing swaps the address, which encryption would not stop in the case
+/// that counts (software running as this user can reach the same keychain key),
+/// and changing a bound address already needs a native confirmation. The call
+/// history, contacts and recordings, which do reveal who was called, are the
+/// data encrypted at rest (see `at_rest`).
 pub struct PbxBindings {
     path: Option<PathBuf>,
     map: Mutex<HashMap<String, Binding>>,

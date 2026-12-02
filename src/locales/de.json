@@ -638,7 +638,10 @@
     "noTranscript": "Kein Transkript für diesen Anruf.",
     "failed": "Transkription fehlgeschlagen: {{error}}",
     "count_one": "{{count}} Aufnahme",
-    "count_other": "{{count}} Aufnahmen"
+    "count_other": "{{count}} Aufnahmen",
+    "export": "Kopie speichern",
+    "exportTitle": "Aufnahme speichern",
+    "wavFiles": "WAV-Audio"
   },
   "callMove": {
     "activeElsewhere": "Anruf mit {{who}} auf {{device}}",
@@ -720,5 +723,23 @@
     "notBuilt": "Diese Version von Aria wurde ohne Transkription auf dem Gerät erstellt, daher sind Live-Untertitel nicht verfügbar.",
     "unavailable": "Live-Untertitel konnten für diesen Anruf nicht gestartet werden.",
     "missed": "Ein Teil der Sprache wurde übersprungen, weil die Untertitel zurückgefallen sind."
+  },
+  "security": {
+    "keyLost": "Der Verschlüsselungsschlüssel für Ihre geschützten Daten fehlt im System-Schlüsselbund, daher können Aufnahmen, Verlauf und Kontakte derzeit nicht geöffnet werden. Es wurde nichts gelöscht.",
+    "keyUnavailable": "Der System-Schlüsselbund ist nicht verfügbar, daher konnte Aria geschützte Daten nicht verschlüsseln oder öffnen. Es wurde nichts gelöscht; Aria versucht es beim nächsten Start erneut.",
+    "unreadable": "Einige geschützte Daten konnten nicht geöffnet werden. Sie wurden unverändert belassen, und es wurde nichts gelöscht.",
+    "saveFailed": "Einige Daten konnten nicht sicher gespeichert werden.",
+    "settingsHint": "Details und Optionen finden Sie in den Einstellungen.",
+    "recoveryTitle": "Geschützte Daten können nicht geöffnet werden",
+    "recoveryKeyLost": "Aria schützt Aufnahmen, Anrufverlauf und Kontakte mit einem Schlüssel im System-Schlüsselbund. Dieser Schlüssel fehlt, daher lassen sich diese Daten nicht öffnen. Das kann nach dem Zurücksetzen des Schlüsselbunds, auf einem neuen Computer oder nach dem Wiederherstellen einer Sicherung passieren. Es wurde nichts gelöscht, und wenn der Schlüssel zurückkehrt, lassen sich die Daten wieder öffnen. Bis Sie sich entscheiden, wird Neues nur im Arbeitsspeicher gehalten. „Neu beginnen“ legt die unlesbaren Daten beiseite (sie werden nicht gelöscht), erstellt einen neuen Schlüssel und macht weiter.",
+    "recoveryCorrupt": "Einige geschützte Daten lassen sich mit dem aktuellen Schlüssel nicht öffnen: Sie wurden mit einem anderen Schlüssel verschlüsselt oder sind beschädigt. Es wurde nichts gelöscht. „Neu beginnen“ legt diese Daten beiseite (sie werden nicht gelöscht) und macht mit den Daten weiter, die sich öffnen lassen.",
+    "recoveryLocked": "Der System-Schlüsselbund ist gesperrt oder derzeit nicht verfügbar, daher lassen sich geschützte Daten nicht öffnen. Aria versucht es weiter und speichert Ihre Änderungen, sobald er entsperrt ist. Beenden Sie die App vorher, gehen die Änderungen in der Zwischenzeit verloren.",
+    "tryAgain": "Erneut versuchen",
+    "startFresh": "Neu beginnen",
+    "stillUnavailable": "Die geschützten Daten lassen sich weiterhin nicht öffnen.",
+    "confirmTitle": "Neu beginnen?",
+    "confirmBody": "Die Daten, die sich nicht öffnen lassen (Verlauf, Kontakte und die mit dem fehlenden Schlüssel verschlüsselten Aufnahmen), werden beiseitegelegt, nicht gelöscht, und erscheinen nicht mehr in Aria. Danach erstellt Aria einen neuen Schlüssel und macht weiter. Wird der alte Schlüssel je wiederhergestellt, lassen sich die beiseitegelegten Dateien von Hand zurücklegen.",
+    "freshDone": "Neu begonnen. Die unlesbaren Daten wurden beiseitegelegt, nicht gelöscht.",
+    "freshFailed": "Neu beginnen war nicht möglich: {{error}}"
   }
 }

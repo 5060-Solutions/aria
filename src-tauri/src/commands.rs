@@ -7,7 +7,7 @@
 ///
 /// Canonicalizes both sides first — comparing the raw strings would be
 /// defeated by `..`, a symlink, or a `.` component.
-fn confine_to(base: &std::path::Path, candidate: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn confine_to(base: &std::path::Path, candidate: &str) -> Result<std::path::PathBuf, String> {
     let base = base
         .canonicalize()
         .map_err(|e| format!("Recordings directory unavailable: {e}"))?;
@@ -21,7 +21,7 @@ fn confine_to(base: &std::path::Path, candidate: &str) -> Result<std::path::Path
 }
 
 /// The one directory recordings may be read from or written to.
-fn recordings_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+pub(crate) fn recordings_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     app.path()
         .app_data_dir()
         .map(|d| d.join("recordings"))
@@ -658,39 +658,144 @@ pub async fn open_recordings_folder(app: tauri::AppHandle) -> Result<(), String>
     Ok(())
 }
 
+/// Check that a recording can be played, before the audio element is pointed
+/// at it. Playback itself is served a range at a time by the `aria-rec`
+/// scheme (see `recording_stream`), where a failure is only an HTTP status the
+/// element reports as "cannot play"; this is where the person gets the reason
+/// (the key is missing, the file is damaged).
 #[tauri::command]
-pub async fn play_recording(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let path = confine_to(&recordings_root(&app)?, &path)?;
-    let path = path.as_path();
+pub async fn probe_recording(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<(), crate::at_rest::AtRestError> {
+    use crate::at_rest::{AtRestError, Code};
+    let path = confine_to(&recordings_root(&app)?, &path)
+        .map_err(|e| AtRestError::new(Code::Io, e))?;
+    tokio::task::spawn_blocking(move || {
+        let mut reader = match crate::at_rest::global() {
+            Some(at_rest) => at_rest.open_recording(&path)?,
+            None => crate::at_rest::open_plain(&path)?,
+        };
+        // The first chunk is enough to prove the key opens it.
+        reader.read_range(0, 1).map(|_| ())
+    })
+    .await
+    .map_err(|e| AtRestError::new(Code::Io, format!("read task failed: {e}")))?
+}
 
-    // Open with default audio player
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| format!("Failed to play recording: {}", e))?;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        // Not `cmd /C start`: cmd re-parses its command line, so a path
-        // containing & or | would be command injection. rundll32 takes the
-        // path as a single argument with no shell in between.
-        std::process::Command::new("rundll32.exe")
-            .arg("url.dll,FileProtocolHandler")
-            .arg(path.as_os_str())
-            .spawn()
-            .map_err(|e| format!("Failed to play recording: {}", e))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| format!("Failed to play recording: {}", e))?;
-    }
+/// Answer one request of the `aria-rec` scheme: a range of a recording's audio.
+pub(crate) fn serve_recording(
+    app: &tauri::AppHandle,
+    uri_path: &str,
+    range: Option<&str>,
+) -> crate::recording_stream::Served {
+    use crate::at_rest::{AtRestError, Code};
+    let refuse = |status: u16, why: &str| crate::recording_stream::Served {
+        status,
+        headers: vec![("Content-Type", "text/plain".to_string())],
+        body: why.as_bytes().to_vec(),
+    };
+    let Some(requested) = crate::recording_stream::requested_path(uri_path) else {
+        return refuse(400, "bad request");
+    };
+    // The same confinement as every other recording command: the webview
+    // names a path, and only files inside the recordings folder are served.
+    let path = match recordings_root(app).and_then(|root| confine_to(&root, &requested)) {
+        Ok(p) => p,
+        Err(e) => return refuse(404, &AtRestError::new(Code::Io, e).message),
+    };
+    crate::recording_stream::serve(crate::at_rest::global(), &path, range)
+}
 
-    Ok(())
+/// Move data this device cannot open aside, make a new key if the old one is
+/// gone, and carry on. Nothing is deleted. See `AtRest::start_fresh`.
+#[tauri::command]
+pub async fn at_rest_start_fresh(
+    app: tauri::AppHandle,
+) -> Result<crate::at_rest::FreshReport, crate::at_rest::AtRestError> {
+    use crate::at_rest::{AtRestError, Code};
+    let dir = recordings_root(&app).ok();
+    tokio::task::spawn_blocking(move || store()?.start_fresh(dir.as_deref()))
+        .await
+        .map_err(|e| AtRestError::new(Code::Io, e.to_string()))?
+}
+
+/// Save a decrypted copy of a recording where the person chooses.
+///
+/// The one place a recording's plaintext is written, and only to a file the
+/// person picked in a dialog the backend opened. `false` when they cancelled.
+#[tauri::command]
+pub async fn export_recording(
+    app: tauri::AppHandle,
+    path: String,
+    title: Option<String>,
+    filter_name: Option<String>,
+) -> Result<bool, crate::at_rest::AtRestError> {
+    use crate::at_rest::{AtRestError, Code};
+    let source = confine_to(&recordings_root(&app)?, &path)
+        .map_err(|e| AtRestError::new(Code::Io, e))?;
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "recording.wav".to_string());
+    let Some(dest) = ask_save_path(&app, title, name, filter_name, "wav").await else {
+        return Ok(false);
+    };
+    tokio::task::spawn_blocking(move || match crate::at_rest::global() {
+        Some(at_rest) => at_rest.export_recording(&source, &dest),
+        None => std::fs::copy(&source, &dest)
+            .map(|_| ())
+            .map_err(|e| AtRestError::new(Code::Io, e.to_string())),
+    })
+    .await
+    .map_err(|e| AtRestError::new(Code::Io, format!("export task failed: {e}")))??;
+    Ok(true)
+}
+
+fn store() -> Result<&'static crate::at_rest::AtRest, crate::at_rest::AtRestError> {
+    crate::at_rest::global().ok_or_else(|| {
+        crate::at_rest::AtRestError::new(
+            crate::at_rest::Code::KeyUnavailable,
+            "Encrypted storage is not set up on this platform.",
+        )
+    })
+}
+
+/// Why local data cannot be protected right now, or `None` when it can.
+/// The webview asks once at startup and tells the person if it is not.
+#[tauri::command]
+pub async fn at_rest_problem() -> Option<crate::at_rest::AtRestError> {
+    tokio::task::spawn_blocking(|| store().err().or_else(|| store().ok()?.problem()))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Read an entry of the encrypted store (call history, contacts, read marks).
+#[tauri::command]
+pub async fn secure_store_get(
+    name: String,
+) -> Result<Option<String>, crate::at_rest::AtRestError> {
+    tokio::task::spawn_blocking(move || store()?.store_get(&name))
+        .await
+        .map_err(|e| crate::at_rest::AtRestError::new(crate::at_rest::Code::Io, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn secure_store_set(
+    name: String,
+    value: String,
+) -> Result<(), crate::at_rest::AtRestError> {
+    tokio::task::spawn_blocking(move || store()?.store_set(&name, &value))
+        .await
+        .map_err(|e| crate::at_rest::AtRestError::new(crate::at_rest::Code::Io, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn secure_store_remove(name: String) -> Result<(), crate::at_rest::AtRestError> {
+    tokio::task::spawn_blocking(move || store()?.store_remove(&name))
+        .await
+        .map_err(|e| crate::at_rest::AtRestError::new(crate::at_rest::Code::Io, e.to_string()))?
 }
 
 #[tauri::command]
