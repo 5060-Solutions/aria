@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useCallMoveStore } from "../../stores/callMoveStore";
 import { useErgonomicsStore } from "../../stores/ergonomicsStore";
 import { useMoveMailbox } from "../../hooks/useCallMove";
-import type { HandoffSettings } from "../../utils/callMove";
+import { bleHintFor, type HandoffSettings } from "../../utils/callMove";
 
 interface RowProps {
   id: string;
@@ -51,6 +51,8 @@ export function CallHandoff() {
   const bleAvailable = useCallMoveStore((s) => s.bleAvailable);
   const bleLocal = useErgonomicsStore((s) => s.bleProximity);
   const setBleLocal = useErgonomicsStore((s) => s.setBleProximity);
+  const bleStatus = useCallMoveStore((s) => s.bleStatus);
+  const bleProblem = bleHintFor(bleStatus);
 
   if (!mailbox) return null;
   const set = (patch: Partial<HandoffSettings>) => void save(mailbox, { ...handoff, ...patch });
@@ -106,6 +108,17 @@ export function CallHandoff() {
               set({ bleOptIn: on });
             }}
           />
+          {/* What the OS refused (permission, no radio) or that Windows could not
+              advertise: said here, not only logged. */}
+          {bleAvailable && handoff.bleOptIn && bleLocal && bleProblem && (
+            <Typography id="handoff-ble-problem" role="status" variant="caption" sx={{ color: "error.main", display: "block" }}>
+              {bleProblem === "permission" && t("callMove.bleProblemPermission")}
+              {bleProblem === "restricted" && t("callMove.bleProblemRestricted")}
+              {bleProblem === "noRadio" && t("callMove.bleProblemNoRadio")}
+              {bleProblem === "other" && t("callMove.bleProblemOther")}
+              {bleProblem === "advertising" && t("callMove.bleAdvertisingFailed")}
+            </Typography>
+          )}
         </Box>
       </Collapse>
     </>

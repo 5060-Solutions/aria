@@ -10,7 +10,7 @@ vi.mock("../stores/appStore", async () => {
   return { useAppStore: create(() => ({ accounts: [], activeAccountId: null, activeCalls: [] })) };
 });
 
-import { reportProximity, reportSightings } from "./useCallMove";
+import { reportProximity } from "./useCallMove";
 import type { BleSeen } from "../utils/callMove";
 
 const mailbox = { accountId: "acct", apiUrl: "https://api.example.com", extension: "1001", domain: "t.example" };
@@ -18,7 +18,7 @@ const SEEN: BleSeen = { token: "cd".repeat(12), age_secs: 4, rssi: -60 };
 const URN = "urn:uuid:6f1c1d3e-0a4b-4c55-9f0e-2d3b8a7c9e10";
 
 /** Answers the desktop commands a report makes, and records the PBX request. */
-function desktop(hash: string | null, heard: BleSeen[] | Error) {
+function desktop(hash: string | null, heard: BleSeen[] | Error, rejectPost = false) {
   const posted: unknown[] = [];
   invoke.mockImplementation(async (cmd: string, args?: { body?: unknown; path?: string }) => {
     if (cmd === "network_fingerprint") return hash;
@@ -27,8 +27,10 @@ function desktop(hash: string | null, heard: BleSeen[] | Error) {
       return heard;
     }
     if (cmd === "sip_instance_urn") return URN;
+    if (cmd === "ble_mark_reported") return undefined;
     if (cmd === "pbx_me_request") {
       posted.push(args);
+      if (rejectPost) throw new Error("PBX unreachable");
       return null;
     }
     throw new Error(`unexpected ${cmd}`);
@@ -74,28 +76,28 @@ describe("reporting proximity", () => {
   });
 });
 
-describe("reporting only the Bluetooth sightings", () => {
+describe("the ten second gap on reports with tokens", () => {
   beforeEach(() => {
     invoke.mockReset();
   });
 
-  it("sends the tokens due, with their age, and no network hash", async () => {
-    const posted = desktop("ab".repeat(32), [SEEN]);
-    await reportSightings(mailbox);
-    expect(posted).toHaveLength(1);
-    expect(posted[0]).toMatchObject({ body: { ble_seen: [SEEN] } });
-    expect(posted[0]).not.toMatchObject({ body: { network_hash: expect.anything() } });
+  const marked = () => invoke.mock.calls.filter(([cmd]) => cmd === "ble_mark_reported").length;
+
+  it("is used up only after the PBX took the report", async () => {
+    desktop("ab".repeat(32), [SEEN]);
+    await reportProximity(mailbox);
+    expect(marked()).toBe(1);
   });
 
-  it("sends nothing when none are due", async () => {
-    const posted = desktop("ab".repeat(32), []);
-    await reportSightings(mailbox);
-    expect(posted).toEqual([]);
+  it("is left alone when the post fails, so the same tokens are offered again", async () => {
+    desktop("ab".repeat(32), [SEEN], true);
+    await expect(reportProximity(mailbox)).rejects.toThrow("PBX unreachable");
+    expect(marked()).toBe(0);
   });
 
-  it("sends nothing when the read fails", async () => {
-    const posted = desktop("ab".repeat(32), new Error("no scanner"));
-    await reportSightings(mailbox);
-    expect(posted).toEqual([]);
+  it("is left alone by a report that carried no tokens", async () => {
+    desktop("ab".repeat(32), []);
+    await reportProximity(mailbox);
+    expect(marked()).toBe(0);
   });
 });

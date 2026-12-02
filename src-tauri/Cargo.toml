@@ -96,7 +96,7 @@ keyring = { version = "3", features = ["apple-native"] }
 # Contacts.framework, for importing the address book (system_contacts.rs).
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSProcessInfo", "NSString", "NSValue"] }
 objc2-contacts = { version = "0.3", default-features = false, features = ["std", "block2", "CNContact", "CNFetchRequest", "CNContactFetchRequest", "CNContactStore", "CNLabeledValue", "CNPhoneNumber"] }
 # Intents.framework, for INFocusStatusCenter (the Focus state, focus.rs).
 objc2-intents = { version = "0.3", default-features = false, features = ["std", "block2", "INFocusStatus", "INFocusStatusCenter"] }
@@ -112,7 +112,7 @@ keyring = { version = "3", features = ["windows-native"] }
 # and Windows.UI.Shell.FocusSessionManager for the Focus state (focus.rs).
 # Same version tauri already pulls in.
 # The Bluetooth LE advertisement publisher and watcher for Bluetooth proximity (ble/winrt.rs).
-windows = { version = "0.62", features = ["Devices_Bluetooth_Advertisement", "Foundation", "Foundation_Collections", "Security_Credentials_UI", "Storage_Streams", "UI_Shell", "Win32_Foundation", "Win32_System_WinRT"] }
+windows = { version = "0.62", features = ["Devices_Bluetooth", "Devices_Bluetooth_Advertisement", "Foundation", "Foundation_Collections", "Security_Credentials_UI", "Storage_Streams", "UI_Shell", "Win32_Foundation", "Win32_System_WinRT"] }
 # IAsyncOperation and AsyncStatus live in windows-future since windows 0.61.
 windows-future = "0.3"
 

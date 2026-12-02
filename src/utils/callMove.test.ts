@@ -18,6 +18,8 @@ import {
   handoffBody,
   parseContextResult,
   proximityBody,
+  bleHintFor,
+  parseBleStatus,
   withSipInstance,
   startedAtMs,
   type ActiveElsewhereCall,
@@ -241,5 +243,29 @@ describe("settleMove", () => {
   });
   it("parses call_move_failed", () => {
     expect(parseCallEvent({ type: "call_move_failed", call_id: "c", move_id: "m", detail: "x" })).toEqual({ type: "call_move_failed", callId: "c", moveId: "m", detail: "x" });
+  });
+});
+
+describe("the Bluetooth radio's status", () => {
+  it("reads what the backend sends, and anything else as nothing wrong", () => {
+    expect(parseBleStatus({ scanProblem: "permission", advertisingProblem: "other", optedOut: true })).toEqual({
+      scanProblem: "permission",
+      advertisingProblem: "other",
+      optedOut: true,
+    });
+    expect(parseBleStatus(null)).toEqual({ scanProblem: null, advertisingProblem: null, optedOut: false });
+    expect(parseBleStatus({ scanProblem: "nonsense", optedOut: "yes" })).toEqual({
+      scanProblem: null,
+      advertisingProblem: null,
+      optedOut: false,
+    });
+  });
+
+  it("says the scan refusal first, then that advertising is not working, else nothing", () => {
+    const none = { scanProblem: null, advertisingProblem: null, optedOut: false } as const;
+    expect(bleHintFor(none)).toBeNull();
+    expect(bleHintFor({ ...none, advertisingProblem: "other" })).toBe("advertising");
+    expect(bleHintFor({ ...none, scanProblem: "noRadio", advertisingProblem: "other" })).toBe("noRadio");
+    expect(bleHintFor({ ...none, optedOut: true })).toBeNull();
   });
 });

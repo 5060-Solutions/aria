@@ -316,6 +316,36 @@ export interface BleSeen {
   rssi?: number;
 }
 
+/** Why the OS will not let Bluetooth proximity run (the backend's `Problem`). */
+export type BleProblem = "permission" | "restricted" | "noRadio" | "other";
+
+/** What the backend says of the Bluetooth radio (`ble_status`, and the `ble-status` event). */
+export interface BleStatus {
+  scanProblem: BleProblem | null;
+  advertisingProblem: BleProblem | null;
+  /** The PBX said (403) the person turned Bluetooth proximity off. */
+  optedOut: boolean;
+}
+
+export const NO_BLE_STATUS: BleStatus = { scanProblem: null, advertisingProblem: null, optedOut: false };
+
+/** Read a status from the backend, tolerating anything else as "nothing wrong". */
+export function parseBleStatus(raw: unknown): BleStatus {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const problem = (v: unknown): BleProblem | null =>
+    v === "permission" || v === "restricted" || v === "noRadio" || v === "other" ? v : null;
+  return { scanProblem: problem(o.scanProblem), advertisingProblem: problem(o.advertisingProblem), optedOut: o.optedOut === true };
+}
+
+/**
+ * What the settings hint should say: a refusal of scanning (permission, no
+ * radio) first, since nothing works without it, else that advertising is not
+ * working, else nothing. A turned-off setting needs no hint.
+ */
+export function bleHintFor(status: BleStatus): BleProblem | "advertising" | null {
+  return status.scanProblem ?? (status.advertisingProblem ? "advertising" : null);
+}
+
 /** Most `ble_seen` entries one report may carry. */
 export const MAX_BLE_SEEN = 32;
 

@@ -11,6 +11,7 @@ vi.mock("../stores/appStore", async () => {
 });
 
 import { syncBle } from "./useCallMove";
+import { useCallMoveStore } from "../stores/callMoveStore";
 
 const mailbox = { accountId: "acct", apiUrl: "https://api.example.com", extension: "1001", domain: "t.example" };
 
@@ -24,6 +25,23 @@ describe("Bluetooth scanning and advertising follow the opt-in", () => {
     await syncBle(mailbox, true, true);
     expect(invoke).toHaveBeenCalledWith("ble_set_scanning", { on: true });
     expect(invoke).toHaveBeenCalledWith("ble_set_advertising", { on: true, mailbox });
+  });
+
+  it("registers the account the backend reports for, on its own timer", async () => {
+    await syncBle(mailbox, true, true);
+    expect(invoke).toHaveBeenCalledWith("ble_set_reporting", { on: true, mailbox });
+    await syncBle(mailbox, false, true);
+    expect(invoke).toHaveBeenCalledWith("ble_set_reporting", { on: false, mailbox: null });
+  });
+
+  it("shows what the OS refused, from the status the backend keeps", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "ble_set_scanning") throw new Error("Bluetooth is not usable: denied");
+      if (cmd === "ble_status") return { scanProblem: "permission", advertisingProblem: null, optedOut: false };
+      return undefined;
+    });
+    await syncBle(mailbox, true, true);
+    expect(useCallMoveStore.getState().bleStatus.scanProblem).toBe("permission");
   });
 
   it("does neither without the opt-in, and hands over no account", async () => {
