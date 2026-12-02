@@ -208,8 +208,13 @@ impl Scanner for WinScanner {
     }
 }
 
+struct ActivePublisher {
+    publisher: BluetoothLEAdvertisementPublisher,
+    aborted: Arc<Mutex<Option<Problem>>>,
+}
+
 pub struct WinAdvertiser {
-    publisher: Mutex<Option<(BluetoothLEAdvertisementPublisher, Arc<Mutex<Option<Problem>>>)>>,
+    publisher: Mutex<Option<ActivePublisher>>,
 }
 
 impl WinAdvertiser {
@@ -256,26 +261,26 @@ impl Advertiser for WinAdvertiser {
     /// the new one starts.
     fn start(&self, token: Token) -> Result<(), BleError> {
         let mut slot = self.publisher.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((old, _)) = slot.take() {
-            let _ = old.Stop();
+        if let Some(old) = slot.take() {
+            let _ = old.publisher.Stop();
         }
         init_winrt();
         let aborted = Arc::new(Mutex::new(None));
         let publisher = Self::build(token, &aborted).map_err(|e| refused(&e))?;
         publisher.Start().map_err(|e| refused(&e))?;
-        *slot = Some((publisher, aborted));
+        *slot = Some(ActivePublisher { publisher, aborted });
         Ok(())
     }
 
     fn stop(&self) {
-        if let Some((p, _)) = self.publisher.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            let _ = p.Stop();
+        if let Some(active) = self.publisher.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let _ = active.publisher.Stop();
         }
     }
 
     fn failure(&self) -> Option<Problem> {
         let slot = self.publisher.lock().unwrap_or_else(|p| p.into_inner());
-        let aborted = slot.as_ref()?.1.lock().unwrap_or_else(|p| p.into_inner());
+        let aborted = slot.as_ref()?.aborted.lock().unwrap_or_else(|p| p.into_inner());
         *aborted
     }
 }

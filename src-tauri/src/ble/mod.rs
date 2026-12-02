@@ -114,6 +114,7 @@ impl SightingBuffer {
 /// logged).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub enum Problem {
     /// The person has not allowed Bluetooth for Aria.
     Permission,
@@ -149,6 +150,7 @@ pub enum BleError {
     #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
     Unavailable,
     /// The OS refused: permission not given, no radio, a policy.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     Refused(Problem, String),
 }
 
