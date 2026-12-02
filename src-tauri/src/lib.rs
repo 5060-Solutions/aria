@@ -21,6 +21,7 @@ mod pbx_me;
 mod provision;
 #[cfg(feature = "ai")]
 mod recording_channels;
+mod recording_stream;
 mod sip;
 mod system_contacts;
 mod voicemail;
@@ -169,7 +170,32 @@ pub fn run() {
     let (manager, event_rx) = sip::SipManager::new_with_receiver();
     let audio_test_manager = audio_test::AudioTestManager::new();
 
-    let builder = tauri::Builder::default();
+    // Recordings are encrypted on disk and played from here a range at a time,
+    // so the audio element never needs the whole decrypted call in memory.
+    let builder = tauri::Builder::default().register_asynchronous_uri_scheme_protocol(
+        recording_stream::SCHEME,
+        |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let uri_path = request.uri().path().to_string();
+            let range = request
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            tauri::async_runtime::spawn_blocking(move || {
+                let served = commands::serve_recording(&app, &uri_path, range.as_deref());
+                let mut response = tauri::http::Response::builder().status(served.status);
+                for (name, value) in served.headers {
+                    response = response.header(name, value);
+                }
+                responder.respond(response.body(served.body).unwrap_or_else(|_| {
+                    let mut failed = tauri::http::Response::new(Vec::new());
+                    *failed.status_mut() = tauri::http::StatusCode::INTERNAL_SERVER_ERROR;
+                    failed
+                }));
+            });
+        },
+    );
 
     // macOS only: the app menu gets About, Check for Updates… and Settings…,
     // handled in the webview. Windows and Linux have no menu bar to add them
@@ -437,7 +463,8 @@ pub fn run() {
             commands::sip_is_recording,
             commands::get_default_recordings_dir,
             commands::open_recordings_folder,
-            commands::read_recording_audio,
+            commands::probe_recording,
+            commands::at_rest_start_fresh,
             commands::export_recording,
             commands::at_rest_problem,
             commands::secure_store_get,

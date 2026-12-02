@@ -215,6 +215,7 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "uuid 1.29.3",
+ "zeroize",
 ]
 
 [[package]]

@@ -85,6 +85,8 @@ schemars = "1.2.3"
 base64 = "0.23.1"
 # Encryption at rest (at_rest.rs). Already in the lockfile through aria-ai-core.
 aes-gcm = "0.11"
+# Wipes the encryption key from memory when it is dropped (already in the tree).
+zeroize = "1"
 sha2 = "0.11"
 axum = "0.8"
 hidapi = "2.6.7"
