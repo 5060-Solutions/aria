@@ -207,6 +207,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        // Rust copies the MCP token; the webview never needs clipboard access.
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         // Signature-verified updates. The frontend asks before installing —
         // never silently restart a softphone, which could drop a live call.
@@ -346,6 +348,40 @@ pub fn run() {
                         }
                         sip::SipEvent::RecordingStateChanged(rec) => {
                             let _ = app_handle.emit("sip-recording", rec);
+                        }
+                        sip::SipEvent::MediaReplaced { call_id } => {
+                            // The taps of the old session closed with it. Captions still
+                            // wanted for the call move to the new session; the task keeps
+                            // the event loop from waiting on the model load.
+                            let captions = app_handle
+                                .state::<std::sync::Arc<captions::CaptionManager>>()
+                                .inner()
+                                .clone();
+                            let provider = call_manager.clone();
+                            let sink = std::sync::Arc::new(captions::TauriSink {
+                                app: app_handle.clone(),
+                            });
+                            tauri::async_runtime::spawn(async move {
+                                let result = captions
+                                    .media_replaced(
+                                        &call_id,
+                                        ai::ai_available(),
+                                        ai::caption_transcriber,
+                                        &provider,
+                                        sink,
+                                        tokio::runtime::Handle::current(),
+                                    )
+                                    .await;
+                                // Canceled is a stop that raced this, and is what we want.
+                                if let Err(e) = result {
+                                    if !matches!(e, captions::CaptionError::Canceled) {
+                                        log::warn!(
+                                            "captions: could not follow the media of call {call_id}: {}",
+                                            e.code()
+                                        );
+                                    }
+                                }
+                            });
                         }
                         sip::SipEvent::VoicemailStatus(vm) => {
                             let payload = serde_json::json!({
@@ -560,7 +596,8 @@ pub fn run() {
             commands::pbx_bind,
             mcp::mcp_get_config,
             mcp::mcp_set_config,
-            mcp::mcp_get_token,
+            mcp::mcp_get_token_display,
+            mcp::mcp_copy,
             mcp::mcp_rotate_token,
             mcp::mcp_call_decision,
         ])

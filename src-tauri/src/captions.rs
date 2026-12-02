@@ -734,6 +734,10 @@ pub struct CaptionManager {
     /// takes the ticket away, and the start then abandons itself instead of
     /// subscribing to a call that has since been held or ended.
     pending: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    /// Calls captions were started on and not stopped since. A media
+    /// replacement resubscribes these, and nothing else. Changed only under
+    /// the `sessions` lock, so a stop and a start cannot disagree about it.
+    wanted: std::sync::Mutex<std::collections::HashSet<String>>,
     next_ticket: std::sync::atomic::AtomicU64,
 }
 
@@ -748,6 +752,7 @@ impl CaptionManager {
             settings: std::sync::Mutex::new(settings),
             sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
             pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            wanted: std::sync::Mutex::new(std::collections::HashSet::new()),
             next_ticket: std::sync::atomic::AtomicU64::new(1),
         }
     }
@@ -856,7 +861,38 @@ impl CaptionManager {
         if let Some(old) = sessions.insert(call_id.to_string(), session) {
             old.stop();
         }
+        self.wanted
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(call_id.to_string());
         Ok(())
+    }
+
+    /// The call's media session was replaced (a re-INVITE moved it). The taps
+    /// of the old session are gone with it, so captions that are wanted for
+    /// the call are subscribed to the new one. A call not being captioned is
+    /// left alone: the call screen decides when captions start.
+    pub async fn media_replaced<P: TapProvider>(
+        &self,
+        call_id: &str,
+        ai_built: bool,
+        load_transcriber: impl FnOnce() -> Result<Box<dyn ChunkTranscriber>, CaptionError>
+            + Send
+            + 'static,
+        provider: &P,
+        sink: std::sync::Arc<dyn CaptionSink>,
+        handle: tokio::runtime::Handle,
+    ) -> Result<(), CaptionError> {
+        let wanted = self
+            .wanted
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(call_id);
+        if !wanted {
+            return Ok(());
+        }
+        self.start(call_id, ai_built, load_transcriber, provider, sink, handle)
+            .await
     }
 
     #[cfg(test)]
@@ -871,11 +907,14 @@ impl CaptionManager {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(call_id);
-        let removed = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(call_id);
+        let removed = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            self.wanted
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(call_id);
+            sessions.remove(call_id)
+        };
         if let Some(session) = removed {
             session.stop();
         }
@@ -886,13 +925,14 @@ impl CaptionManager {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clear();
-        let all: Vec<CaptionSession> = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .drain()
-            .map(|(_, s)| s)
-            .collect();
+        let all: Vec<CaptionSession> = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            self.wanted
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
+            sessions.drain().map(|(_, s)| s).collect()
+        };
         for session in all {
             session.stop();
         }
@@ -2024,6 +2064,98 @@ mod tests {
         assert_eq!(r2, Ok(()));
         assert!(m.is_running("c1"));
         m.stop("c1");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn captions_resume_on_the_new_session_after_a_media_replacement() {
+        let m = manager(true, false);
+        let provider = FakeProvider::new(true);
+        let loads = Arc::new(AtomicU64::new(0));
+        let sink = Arc::new(TestSink::default());
+        m.start(
+            "c1",
+            true,
+            loader(&loads),
+            &provider,
+            sink.clone(),
+            tokio::runtime::Handle::current(),
+        )
+        .await
+        .unwrap();
+        // The re-INVITE replaces the media session: the old taps close.
+        provider.feeds.lock().unwrap().clear();
+        wait_until("the old session to end", || sink.ended());
+
+        m.media_replaced(
+            "c1",
+            true,
+            || Ok(scripted(&["after the move"]).0),
+            &provider,
+            sink.clone(),
+            tokio::runtime::Handle::current(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(provider.asks().len(), 2, "the new session was not tapped");
+        assert!(m.is_running("c1"));
+
+        let mut feed = provider.feeds.lock().unwrap().pop().unwrap();
+        feed.send(&utterance()).await;
+        wait_until("a line from the new session", || !sink.texts().is_empty());
+        assert_eq!(sink.texts(), vec!["after the move".to_string()]);
+        m.stop("c1");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_media_replacement_does_not_restart_captions_that_were_stopped() {
+        let m = manager(true, false);
+        let provider = FakeProvider::new(true);
+        let loads = Arc::new(AtomicU64::new(0));
+        let sink = Arc::new(TestSink::default());
+        m.start(
+            "c1",
+            true,
+            loader(&loads),
+            &provider,
+            sink.clone(),
+            tokio::runtime::Handle::current(),
+        )
+        .await
+        .unwrap();
+        // Held: the call screen stops captions, and the media moves on.
+        m.stop("c1");
+        m.media_replaced(
+            "c1",
+            true,
+            loader(&loads),
+            &provider,
+            sink.clone(),
+            tokio::runtime::Handle::current(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(provider.asks().len(), 1, "a stopped call was tapped again");
+        assert!(!m.is_running("c1"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_media_replacement_taps_nothing_when_captions_were_never_started() {
+        let m = manager(true, false);
+        let provider = FakeProvider::new(true);
+        let loads = Arc::new(AtomicU64::new(0));
+        let sink = Arc::new(TestSink::default());
+        m.media_replaced(
+            "c1",
+            true,
+            loader(&loads),
+            &provider,
+            sink.clone(),
+            tokio::runtime::Handle::current(),
+        )
+        .await
+        .unwrap();
+        assert!(provider.asks().is_empty());
+        assert_eq!(loads.load(Ordering::Relaxed), 0);
     }
 
     fn quiet() -> Vec<i16> {
