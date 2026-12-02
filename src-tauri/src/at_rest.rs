@@ -1284,6 +1284,14 @@ pub fn read_recording_bytes(path: &Path) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A fresh random key per test. Fixed keys read as hard-coded secrets to
+    /// code scanning, and no test depends on a key's value.
+    fn test_key() -> [u8; 32] {
+        let mut key = [0_u8; 32];
+        fill_random(&mut key);
+        key
+    }
     use std::sync::Arc;
 
     /// A scratch directory removed when it goes out of scope.
@@ -1417,7 +1425,7 @@ pub(crate) mod tests {
 
     #[test]
     fn data_round_trips_whatever_its_length_against_the_chunk_size() {
-        let key = [7_u8; 32];
+        let key = test_key();
         for len in [0, 1, 15, 16, 17, 31, 32, 33, 100] {
             let data: Vec<u8> = (0..len as u8).collect();
             let sealed = seal(&key, b"c", 16, &data);
@@ -1427,7 +1435,7 @@ pub(crate) mod tests {
 
     #[test]
     fn sealed_data_does_not_contain_the_plaintext() {
-        let key = [7_u8; 32];
+        let key = test_key();
         let data = b"caller +15551234567 said something private".to_vec();
         let sealed = seal(&key, b"c", CHUNK, &data);
         assert!(!sealed.windows(10).any(|w| w == &data[..10]));
@@ -1436,7 +1444,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_file_gets_its_own_nonce_prefix() {
-        let key = [7_u8; 32];
+        let key = test_key();
         let a = seal(&key, b"c", CHUNK, b"same");
         let b = seal(&key, b"c", CHUNK, b"same");
         assert_ne!(a, b);
@@ -1444,20 +1452,21 @@ pub(crate) mod tests {
 
     #[test]
     fn a_different_key_does_not_open_it() {
-        let sealed = seal(&[1; 32], b"c", 16, b"secret");
-        let err = open(&[2; 32], b"c", &sealed).unwrap_err();
+        let sealed = seal(&test_key(), b"c", 16, b"secret");
+        let err = open(&test_key(), b"c", &sealed).unwrap_err();
         assert_eq!(err.code, Code::Corrupt);
     }
 
     #[test]
     fn a_different_context_does_not_open_it() {
-        let sealed = seal(&[1; 32], b"store:contacts", 16, b"secret");
-        assert!(open(&[1; 32], b"store:call_history", &sealed).is_err());
+        let key = test_key();
+        let sealed = seal(&key, b"store:contacts", 16, b"secret");
+        assert!(open(&key, b"store:call_history", &sealed).is_err());
     }
 
     #[test]
     fn a_flipped_byte_is_detected() {
-        let key = [1_u8; 32];
+        let key = test_key();
         let mut sealed = seal(&key, b"c", 16, &[9_u8; 50]);
         let mid = hl(&sealed) + 20;
         sealed[mid] ^= 1;
@@ -1466,7 +1475,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_file_cut_at_a_chunk_boundary_is_an_error_not_a_shorter_file() {
-        let key = [1_u8; 32];
+        let key = test_key();
         let sealed = seal(&key, b"c", 16, &[9_u8; 64]);
         // Keep the header and the first two whole sealed chunks.
         let cut = &sealed[..hl(&sealed) + 2 * (16 + TAG)];
@@ -1475,7 +1484,7 @@ pub(crate) mod tests {
 
     #[test]
     fn swapped_chunks_are_detected() {
-        let key = [1_u8; 32];
+        let key = test_key();
         let mut sealed = seal(&key, b"c", 16, &[9_u8; 64]);
         let c = 16 + TAG;
         let (a, b) = (hl(&sealed), hl(&sealed) + c);
@@ -1489,14 +1498,14 @@ pub(crate) mod tests {
     #[test]
     fn a_plain_file_is_not_mistaken_for_a_sealed_one() {
         assert_eq!(
-            open(&[1; 32], b"c", &wav(100)).unwrap_err().code,
+            open(&test_key(), b"c", &wav(100)).unwrap_err().code,
             Code::Corrupt
         );
     }
 
     #[test]
     fn a_header_claiming_a_huge_chunk_is_refused() {
-        let key = [1_u8; 32];
+        let key = test_key();
         let mut sealed = seal(&key, b"c", 16, b"x");
         sealed[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
         assert_eq!(open(&key, b"c", &sealed).unwrap_err().code, Code::Corrupt);
@@ -1848,7 +1857,7 @@ pub(crate) mod tests {
         at_rest.store_set("contacts", "[1]").unwrap();
         let original = std::fs::read(dir.path().join("secure/contacts.enc")).unwrap();
         // A different key now: the keychain item was recreated.
-        *vault.key.lock().unwrap() = Some(vec![5; 32]);
+        *vault.key.lock().unwrap() = Some(test_key().to_vec());
         let at_rest = relaunch(&dir, &vault);
 
         assert_eq!(
@@ -2256,7 +2265,7 @@ pub(crate) mod tests {
         at_rest.protect_recording(&rec.join("a.wav")).unwrap();
         at_rest.store_set("contacts", "[1]").unwrap();
         // A different key from here on: the keychain item was recreated.
-        *vault.key.lock().unwrap() = Some(vec![5; 32]);
+        *vault.key.lock().unwrap() = Some(test_key().to_vec());
         let at_rest = relaunch(&dir, &vault);
         at_rest.store_set("call_history", "[9]").unwrap(); // sealed under the new key
         assert_eq!(at_rest.problem().unwrap().code, Code::Corrupt);
