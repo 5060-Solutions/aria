@@ -90,6 +90,8 @@ interface RecordingPayload {
   callId: string;
   recording: boolean;
   path?: string;
+  /** The recording runs, but its consent tone could not play. */
+  toneFailed?: boolean;
 }
 
 /**
@@ -605,9 +607,13 @@ export function useSipEvents() {
     // Auto-record is started by the backend, so the UI only learns a call is
     // being recorded from this event.
     const unlistenRecording = listen<RecordingPayload>("sip-recording", (event) => {
-      const { callId, recording, path } = event.payload;
+      const { callId, recording, path, toneFailed } = event.payload;
       log.info("[useSipEvents] Recording event received:", { callId, recording });
       useAppStore.getState().setCallRecording(callId, recording, path);
+      // The recording is fine; only the beep failed. Say so, briefly.
+      if (toneFailed) {
+        useToastStore.getState().show(i18n.t("call.recordingToneFailed"), "warning");
+      }
     });
 
     return () => {

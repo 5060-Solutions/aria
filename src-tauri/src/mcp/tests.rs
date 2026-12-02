@@ -110,6 +110,70 @@ fn constant_time_eq_compares_whole_values() {
     assert!(!constant_time_eq(b"", b"a"));
 }
 
+/// Records what was put on the clipboard. The real one belongs to the OS.
+#[derive(Default)]
+struct FakeClipboard {
+    written: Mutex<Vec<String>>,
+}
+
+impl ClipboardSink for FakeClipboard {
+    fn write_text(&self, text: &str) -> Result<(), String> {
+        self.written.lock().unwrap().push(text.to_string());
+        Ok(())
+    }
+}
+
+#[test]
+fn the_mask_shows_only_the_last_four_characters() {
+    let token = "secret-token-WXYZ";
+    let masked = mask_token(token);
+    assert_eq!(masked, "••••••••WXYZ");
+    assert!(!masked.contains("secret"));
+}
+
+#[test]
+fn a_short_token_is_masked_entirely() {
+    // Four characters of a token this short would be most of it.
+    assert_eq!(mask_token("abc"), "••••••••");
+    assert_eq!(mask_token("abcdefgh"), "••••••••");
+}
+
+#[test]
+fn the_display_never_carries_the_whole_token() {
+    let token = generate_token();
+    let shown = token_display(48060, &token);
+    assert!(!shown.masked.contains(&token));
+    assert!(!shown.setup_line.contains(&token));
+    assert!(shown.setup_line.contains(&mask_token(&token)));
+}
+
+#[test]
+fn the_setup_line_names_the_port_and_the_bearer() {
+    assert_eq!(
+        setup_line(48060, "tok"),
+        r#"claude mcp add --transport http aria http://127.0.0.1:48060/mcp --header "Authorization: Bearer tok""#
+    );
+}
+
+#[test]
+fn copying_puts_the_token_or_the_setup_line_on_the_clipboard() {
+    let clipboard = FakeClipboard::default();
+    copy_with(&clipboard, CopyKind::Token, 48060, Some("tok".into())).unwrap();
+    copy_with(&clipboard, CopyKind::SetupLine, 48060, Some("tok".into())).unwrap();
+    assert_eq!(
+        *clipboard.written.lock().unwrap(),
+        vec!["tok".to_string(), setup_line(48060, "tok")]
+    );
+}
+
+#[test]
+fn copying_without_a_token_writes_nothing() {
+    let clipboard = FakeClipboard::default();
+    let err = copy_with(&clipboard, CopyKind::Token, 48060, None).unwrap_err();
+    assert!(err.contains("no token"), "{err}");
+    assert!(clipboard.written.lock().unwrap().is_empty());
+}
+
 #[cfg(feature = "dev-insecure")]
 #[tokio::test]
 async fn dev_token_store_round_trips() {
