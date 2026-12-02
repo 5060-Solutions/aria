@@ -20,6 +20,8 @@
     <true/>
     <key>com.apple.security.personal-information.addressbook</key>
     <true/>
+    <key>com.apple.security.device.bluetooth</key>
+    <true/>
     <!-- Restricted: INFocusStatusCenter (Focus -> Do Not Disturb sync). -->
     <key>com.apple.developer.usernotifications.communication</key>
     <true/>

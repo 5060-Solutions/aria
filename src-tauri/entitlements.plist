@@ -16,5 +16,10 @@
          without a prompt and Aria never appears in System Settings. -->
     <key>com.apple.security.personal-information.addressbook</key>
     <true/>
+    <!-- Hardened Runtime resource access, not a restricted entitlement (no
+         provisioning profile needed): without it Bluetooth is refused without
+         a prompt for Bluetooth proximity (src/ble/macos.rs). -->
+    <key>com.apple.security.device.bluetooth</key>
+    <true/>
 </dict>
 </plist>
