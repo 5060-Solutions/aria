@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-import { SecureEntry, asProblem, type AtRestProblem, type SecureBackend } from "./secureStorage";
+import { SecureEntry, asProblem, retrySecureEntries, type AtRestProblem, type SecureBackend } from "./secureStorage";
 
 function memoryStorage() {
   const data = new Map<string, string>();
@@ -239,6 +239,106 @@ describe("key loss", () => {
     await new SecureEntry("call_history", { backend, storage }).load();
 
     expect(storage.data.get("aria_call_history")).toBe("[1]");
+  });
+});
+
+describe("a keychain that is only locked", () => {
+  it("is retried: what was added while locked is handed back to be merged and saved once it opens", async () => {
+    const storage = memoryStorage();
+    const backend = fakeBackend();
+    backend.data.set("contacts", "[1]");
+    backend.getError = unavailable;
+    const onRecovered = vi.fn();
+    const entry = new SecureEntry<number[]>("contacts", { backend, storage, onRecovered });
+
+    expect(await entry.load()).toBeNull();
+    expect(entry.state).toBe("locked");
+    // Still locked: a retry changes nothing and does not call back.
+    await entry.retry();
+    expect(onRecovered).not.toHaveBeenCalled();
+    expect(entry.state).toBe("locked");
+
+    backend.getError = null;
+    await entry.retry();
+
+    expect(entry.state).toBe("encrypted");
+    expect(onRecovered).toHaveBeenCalledWith([1]);
+    // The owner saves its merged value, and it reaches the store.
+    entry.save([1, 2]);
+    await entry.flush();
+    expect(backend.data.get("contacts")).toBe("[1,2]");
+  });
+
+  it("is retried by the next save, not only by a timer", async () => {
+    const backend = fakeBackend();
+    backend.data.set("contacts", "[1]");
+    backend.getError = unavailable;
+    const onRecovered = vi.fn();
+    const entry = new SecureEntry<number[]>("contacts", { backend, storage: memoryStorage(), onRecovered, retryEveryMs: 0 });
+    await entry.load();
+
+    backend.getError = null;
+    entry.save([1, 2]);
+    await vi.waitFor(() => expect(onRecovered).toHaveBeenCalledWith([1]));
+  });
+
+  it("does not hammer the keychain: saves while locked retry at most once per interval", async () => {
+    const backend = fakeBackend();
+    backend.getError = unavailable;
+    const entry = new SecureEntry<number[]>("contacts", { backend, storage: memoryStorage(), retryEveryMs: 60_000 });
+    await entry.load();
+    backend.get.mockClear();
+
+    for (let i = 0; i < 5; i++) entry.save([i]);
+    await Promise.resolve();
+
+    expect(backend.get.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("a save that fails because the keychain locked mid-session is kept in memory and recovered, never dropped", async () => {
+    const backend = fakeBackend();
+    backend.data.set("call_history", "[1]");
+    const onRecovered = vi.fn();
+    const entry = new SecureEntry<number[]>("call_history", { backend, storage: memoryStorage(), onRecovered });
+    await entry.load();
+
+    backend.setError = unavailable;
+    entry.save([1, 2]);
+    await entry.flush();
+    expect(entry.state).toBe("locked");
+    expect(backend.data.get("call_history")).toBe("[1]");
+
+    backend.setError = null;
+    await entry.retry();
+
+    // Handed back so the owner can save its in-memory [1, 2] on top.
+    expect(onRecovered).toHaveBeenCalledWith([1]);
+    entry.save([1, 2]);
+    await entry.flush();
+    expect(backend.data.get("call_history")).toBe("[1,2]");
+  });
+
+  it("moves plaintext kept during an outage over once the keychain is back", async () => {
+    const storage = memoryStorage();
+    const backend = fakeBackend();
+    storage.data.set("aria_contacts", "[1]");
+    backend.setError = unavailable;
+    const onRecovered = vi.fn();
+    const entry = new SecureEntry<number[]>("contacts", { backend, storage, onRecovered });
+    await entry.load();
+    expect(entry.state).toBe("plaintext");
+
+    backend.setError = null;
+    await entry.retry();
+
+    expect(entry.state).toBe("encrypted");
+    expect(backend.data.get("contacts")).toBe("[1]");
+    expect(storage.data.has("aria_contacts")).toBe(false);
+    expect(onRecovered).toHaveBeenCalledWith([1]);
+  });
+
+  it("retrySecureEntries is safe with nothing to retry", async () => {
+    await expect(retrySecureEntries()).resolves.toBeUndefined();
   });
 });
 

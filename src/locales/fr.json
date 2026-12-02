@@ -726,6 +726,18 @@
     "keyLost": "La clé de chiffrement de vos données protégées est absente du trousseau du système ; les enregistrements, l'historique et les contacts ne peuvent donc pas être ouverts pour le moment. Rien n'a été supprimé.",
     "keyUnavailable": "Le trousseau du système n'est pas disponible ; Aria n'a donc pas pu chiffrer ni ouvrir les données protégées. Rien n'a été supprimé ; Aria réessaiera au prochain démarrage.",
     "unreadable": "Certaines données protégées n'ont pas pu être ouvertes. Elles ont été conservées telles quelles et rien n'a été supprimé.",
-    "saveFailed": "Certaines données n'ont pas pu être enregistrées de manière sécurisée."
+    "saveFailed": "Certaines données n'ont pas pu être enregistrées de manière sécurisée.",
+    "settingsHint": "Les détails et les options se trouvent dans les Réglages.",
+    "recoveryTitle": "Les données protégées ne peuvent pas être ouvertes",
+    "recoveryKeyLost": "Aria protège les enregistrements, l'historique des appels et les contacts avec une clé conservée dans le trousseau du système. Cette clé est absente, donc ces données ne peuvent pas être ouvertes. Cela peut arriver après une réinitialisation du trousseau, sur un nouvel ordinateur ou après une restauration de sauvegarde. Rien n'a été supprimé et, si la clé revient, les données s'ouvriront de nouveau. Tant que vous n'avez pas décidé, les nouveautés restent uniquement en mémoire. « Repartir de zéro » met les données illisibles de côté (elles ne sont pas supprimées), crée une nouvelle clé et continue.",
+    "recoveryCorrupt": "Certaines données protégées ne s'ouvrent pas avec la clé actuelle : elles ont été chiffrées avec une autre clé ou sont endommagées. Rien n'a été supprimé. « Repartir de zéro » met ces données de côté (elles ne sont pas supprimées) et continue avec les données qui s'ouvrent encore.",
+    "recoveryLocked": "Le trousseau du système est verrouillé ou indisponible pour le moment, donc les données protégées ne peuvent pas être ouvertes. Aria réessaie et enregistre vos modifications dès qu'il est déverrouillé. Si vous quittez avant, les modifications faites entre-temps sont perdues.",
+    "tryAgain": "Réessayer",
+    "startFresh": "Repartir de zéro",
+    "stillUnavailable": "Les données protégées ne peuvent toujours pas être ouvertes.",
+    "confirmTitle": "Repartir de zéro ?",
+    "confirmBody": "Les données qui ne peuvent pas être ouvertes (historique, contacts et enregistrements chiffrés avec la clé manquante) sont mises de côté, pas supprimées, et n'apparaissent plus dans Aria. Aria crée ensuite une nouvelle clé et continue. Si l'ancienne clé est un jour restaurée, les fichiers mis de côté peuvent être remis en place à la main.",
+    "freshDone": "Nouveau départ effectué. Les données illisibles ont été mises de côté, pas supprimées.",
+    "freshFailed": "Impossible de repartir de zéro : {{error}}"
   }
 }

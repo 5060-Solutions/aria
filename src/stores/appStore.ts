@@ -954,11 +954,47 @@ export async function getAccountWithPassword(account: SipAccount): Promise<SipAc
   return { ...account, password: password ?? "" };
 }
 
-/** Contacts and call history are kept encrypted by the backend; see `secureStorage`. */
-const contactsStore = new SecureEntry<Contact[]>("contacts", { onProblem: reportAtRestProblem });
-const historyStore = new SecureEntry<CallHistoryEntry[]>("call_history", { onProblem: reportAtRestProblem });
+/**
+ * Contacts and call history are kept encrypted by the backend; see
+ * `secureStorage`. When an entry that could not be opened works again, what it
+ * holds is merged with what was added meanwhile and saved.
+ */
+const contactsStore = new SecureEntry<Contact[]>("contacts", {
+  onProblem: reportAtRestProblem,
+  onRecovered: (stored) => applyContacts(stored),
+});
+const historyStore = new SecureEntry<CallHistoryEntry[]>("call_history", {
+  onProblem: reportAtRestProblem,
+  onRecovered: (stored) => applyHistory(stored),
+});
 
 const MAX_HISTORY = 200;
+
+function applyHistory(history: CallHistoryEntry[] | null): void {
+  useAppStore.setState((s) => {
+    const have = new Set(s.callHistory.map((e) => e.id));
+    const callHistory = [...s.callHistory, ...(history ?? []).filter((e) => !have.has(e.id))]
+      .sort((a, b) => b.startTime - a.startTime)
+      .slice(0, MAX_HISTORY);
+    return { callHistory };
+  });
+  // What was added before the store could be read has not been saved.
+  const { callHistory } = useAppStore.getState();
+  if (callHistory.length > 0) historyStore.save(callHistory);
+}
+
+function applyContacts(contacts: Contact[] | null): void {
+  useAppStore.setState((s) => {
+    const known = new Set(s.contacts.map((c) => c.id));
+    const loaded = (contacts ?? [])
+      // Contacts without a source field are from before it existed: local.
+      .map((c) => ({ ...c, source: c.source ?? ("local" as ContactSource) }))
+      .filter((c) => !known.has(c.id));
+    return { contacts: [...loaded, ...s.contacts] };
+  });
+  const { contacts: merged } = useAppStore.getState();
+  if (merged.length > 0) contactsStore.save(merged);
+}
 
 /**
  * Load contacts and call history from the encrypted store, moving over any
@@ -968,20 +1004,6 @@ const MAX_HISTORY = 200;
  */
 export async function hydrateSecureData(): Promise<void> {
   const [history, contacts] = await Promise.all([historyStore.load(), contactsStore.load()]);
-  useAppStore.setState((s) => {
-    const have = new Set(s.callHistory.map((e) => e.id));
-    const callHistory = [...s.callHistory, ...(history ?? []).filter((e) => !have.has(e.id))]
-      .sort((a, b) => b.startTime - a.startTime)
-      .slice(0, MAX_HISTORY);
-    const known = new Set(s.contacts.map((c) => c.id));
-    const loaded = (contacts ?? [])
-      // Contacts without a source field are from before it existed: local.
-      .map((c) => ({ ...c, source: c.source ?? ("local" as ContactSource) }))
-      .filter((c) => !known.has(c.id));
-    return { callHistory, contacts: [...loaded, ...s.contacts] };
-  });
-  // What was added while loading has not been saved (saves wait for the load).
-  const { callHistory, contacts: merged } = useAppStore.getState();
-  if (callHistory.length > 0) historyStore.save(callHistory);
-  if (merged.length > 0) contactsStore.save(merged);
+  applyHistory(history);
+  applyContacts(contacts);
 }

@@ -1,22 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), convertFileSrc: (p: string, scheme: string) => `${scheme}://localhost/${encodeURIComponent(p)}` }));
 
 import { createRecordingPlayer, type PlayerDeps } from "./recordingPlayer";
 
 type FakeAudio = { url: string; paused: boolean; onended: ((ev: Event) => void) | null; play: () => Promise<void>; pause: () => void };
 
 function setup(
-  audioFor: (path: string) => ArrayBuffer | Promise<ArrayBuffer> = () => new ArrayBuffer(4),
+  checkFor: (path: string) => void | Promise<void> = () => {},
   playImpl: () => Promise<void> = async () => {},
 ) {
   const audios: FakeAudio[] = [];
-  const revoked: string[] = [];
-  let n = 0;
   const deps: PlayerDeps = {
-    fetchAudio: async (path) => audioFor(path),
-    createUrl: () => `blob:${++n}`,
-    revokeUrl: (u) => void revoked.push(u),
+    check: async (path) => checkFor(path),
+    urlFor: (path) => `aria-rec://localhost/${encodeURIComponent(path)}`,
     makeAudio: (url) => {
       const a: FakeAudio = {
         url,
@@ -31,50 +28,56 @@ function setup(
       return a;
     },
   };
-  return { player: createRecordingPlayer(deps), audios, revoked };
+  return { player: createRecordingPlayer(deps), audios };
 }
 
 describe("recording player", () => {
-  it("plays the decrypted audio from a blob URL and releases it when it ends", async () => {
-    const { player, audios, revoked } = setup();
+  it("points the audio element at the streaming scheme, never at a buffer of the whole call", async () => {
+    const { player, audios } = setup();
 
-    await player.play("/r/a.wav");
+    await player.play("/r/a b.wav");
+
     expect(audios).toHaveLength(1);
+    expect(audios[0].url).toBe("aria-rec://localhost/%2Fr%2Fa%20b.wav");
     expect(audios[0].play).toHaveBeenCalled();
-
-    audios[0].onended?.(new Event("ended"));
-    expect(revoked).toEqual(["blob:1"]);
   });
 
   it("stops the recording that is playing before starting another", async () => {
-    const { player, audios, revoked } = setup();
+    const { player, audios } = setup();
 
     await player.play("/r/a.wav");
     await player.play("/r/b.wav");
 
     expect(audios[0].paused).toBe(true);
-    expect(revoked).toEqual(["blob:1"]);
     expect(audios).toHaveLength(2);
   });
 
+  it("lets go of the recording when it ends", async () => {
+    const { player, audios } = setup();
+    await player.play("/r/a.wav");
+    audios[0].onended?.(new Event("ended"));
+    expect(audios[0].paused).toBe(true);
+  });
+
   it("plays only the latest of two quick requests", async () => {
-    let release!: (b: ArrayBuffer) => void;
-    const slow = new Promise<ArrayBuffer>((r) => (release = r));
-    const { player, audios } = setup((p) => (p === "/r/a.wav" ? slow : new ArrayBuffer(4)));
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    const { player, audios } = setup((p) => (p === "/r/a.wav" ? slow : undefined));
 
     const first = player.play("/r/a.wav");
     await player.play("/r/b.wav");
-    release(new ArrayBuffer(4));
+    release();
     await first;
 
     expect(audios).toHaveLength(1);
+    expect(audios[0].url).toContain("b.wav");
   });
 
-  it("releases the audio and reports it when playback cannot start", async () => {
-    const { player, revoked } = setup(undefined, () => Promise.reject(new Error("no audio device")));
+  it("stops and reports it when playback cannot start", async () => {
+    const { player, audios } = setup(undefined, () => Promise.reject(new Error("no audio device")));
 
     await expect(player.play("/r/a.wav")).rejects.toThrow("no audio device");
-    expect(revoked).toEqual(["blob:1"]);
+    expect(audios[0].paused).toBe(true);
   });
 
   it("surfaces a backend failure (key lost) to the caller and plays nothing", async () => {

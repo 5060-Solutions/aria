@@ -6,6 +6,7 @@ import type { CallHistoryEntry, Contact } from "../types/sip";
 const backend = vi.hoisted(() => ({
   data: new Map<string, string>(),
   failGet: null as unknown,
+  failSet: null as unknown,
 }));
 const invoke = vi.hoisted(() =>
   vi.fn(async (cmd: string, args?: { name?: string; value?: string }) => {
@@ -14,6 +15,7 @@ const invoke = vi.hoisted(() =>
       return backend.data.get(args?.name ?? "") ?? null;
     }
     if (cmd === "secure_store_set") {
+      if (backend.failSet) throw backend.failSet;
       backend.data.set(args?.name ?? "", args?.value ?? "");
       return undefined;
     }
@@ -45,6 +47,7 @@ vi.stubGlobal("window", {
 });
 
 const { useAppStore, hydrateSecureData } = await import("./appStore");
+const { retrySecureEntries } = await import("../utils/secureStorage");
 const { useToastStore } = await import("./toastStore");
 
 function call(id: string, startTime: number): CallHistoryEntry {
@@ -64,6 +67,7 @@ async function settle() {
 beforeEach(() => {
   backend.data.clear();
   backend.failGet = null;
+  backend.failSet = null;
   storage.clear();
   invoke.mockClear();
   useAppStore.setState({ callHistory: [], contacts: [] });
@@ -131,5 +135,44 @@ describe("call history and contacts in the encrypted store", () => {
     expect(invoke.mock.calls.filter(([cmd]) => cmd === "secure_store_set")).toHaveLength(0);
     expect(backend.data.get("call_history")).toBe("sealed bytes the fake cannot open");
     expect(useToastStore.getState().current?.severity).toBe("error");
+  });
+});
+
+describe("a keychain that is locked while the app runs", () => {
+  it("keeps what was added meanwhile and writes it, merged with the stored data, once it unlocks", async () => {
+    backend.data.set("call_history", JSON.stringify([call("old", 1000)]));
+    backend.data.set("contacts", JSON.stringify([contact("kept")]));
+    backend.failGet = { code: "keyUnavailable", message: "locked" };
+    await hydrateSecureData();
+
+    useAppStore.getState().addCallHistory(call("new", 5000));
+    useAppStore.getState().addContact(contact("added"));
+    await settle();
+    // Nothing written over the encrypted copies while it could not be read.
+    expect(JSON.parse(backend.data.get("call_history") ?? "[]").map((e: CallHistoryEntry) => e.id)).toEqual(["old"]);
+
+    backend.failGet = null;
+    await retrySecureEntries();
+    await settle();
+
+    expect(useAppStore.getState().callHistory.map((e) => e.id)).toEqual(["new", "old"]);
+    expect(JSON.parse(backend.data.get("call_history") ?? "[]").map((e: CallHistoryEntry) => e.id)).toEqual(["new", "old"]);
+    expect(JSON.parse(backend.data.get("contacts") ?? "[]").map((c: Contact) => c.id).sort()).toEqual(["added", "kept"]);
+  });
+
+  it("after starting fresh, writes what was held in memory under the new key", async () => {
+    backend.data.set("call_history", "sealed under a key that is gone");
+    backend.failGet = { code: "keyLost", message: "gone" };
+    await hydrateSecureData();
+    useAppStore.getState().addCallHistory(call("c1", 1000));
+    await settle();
+
+    // The backend moved the unreadable entry aside: the store is empty now.
+    backend.failGet = null;
+    backend.data.clear();
+    await retrySecureEntries();
+    await settle();
+
+    expect(JSON.parse(backend.data.get("call_history") ?? "[]").map((e: CallHistoryEntry) => e.id)).toEqual(["c1"]);
   });
 });

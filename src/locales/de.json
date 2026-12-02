@@ -97,11 +97,12 @@
     "encrypted": "Verschlüsselt",
     "notEncrypted": "Unverschlüsselt",
     "encryptedTooltip": "Ihre Sprache wird zwischen Aria und dem Server verschlüsselt (SRTP).",
+    "recordingToneFailed": "Der Aufnahmeton konnte nicht abgespielt werden",
     "endedEncryptionRequired": "Gespräch beendet: Dieses Konto erfordert Verschlüsselung, und die Gegenseite hat ohne sie geantwortet.",
     "callerVerified": "Anrufer verifiziert",
     "callerPartial": "Teilweise verifiziert",
     "callerUnverified": "Anrufer nicht verifiziert",
-    "notEncryptedRefused": "Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
+    "notEncryptedRefused":"Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
     "notEncryptedOff": "Die Medienverschlüsselung ist für dieses Konto ausgeschaltet. Ihre Sprache wird unverschlüsselt übertragen.",
     "dial": "Wählen",
     "inConference": "Konferenzgespräch",
@@ -252,7 +253,7 @@
       "failed": "Die Prüfung wurde nicht abgeschlossen. Versuchen Sie es erneut.",
       "prompt": "Aria entsperren, um Aufnahmen und Nachrichten zu sehen"
     },
-    "srtpRequiredNote": "Gespräche dieses Kontos werden nur verschlüsselt aufgebaut und angenommen. Ein Gespräch, das die Gegenseite nicht verschlüsselt, wird abgelehnt oder beendet, niemals unverschlüsselt verbunden.",
+    "srtpRequiredNote":"Gespräche dieses Kontos werden nur verschlüsselt aufgebaut und angenommen. Ein Gespräch, das die Gegenseite nicht verschlüsselt, wird abgelehnt oder beendet, niemals unverschlüsselt verbunden.",
     "srtpNoTlsWarning": "Ohne TLS überträgt SDES den Schlüssel im Klartext beim Verbindungsaufbau, sodass jeder auf dem Netzwerkpfad das Gespräch entschlüsseln kann. Verwenden Sie SDES zusammen mit TLS.",
     "pbxApiUrl": "Aria-PBX-API",
     "pbxApiUrlHelper": "Zeigt Ihre Voicemail in der App statt per Anruf abzufragen. Wird von einem Einrichtungslink ausgefüllt; bei anderen PBX-Systemen leer lassen."
@@ -549,6 +550,7 @@
     "enableControlNote": "Sie werden zuerst gefragt, bevor ein Assistent einen Anruf tätigt, annimmt, weiterleitet oder Tastentöne in einem Anruf sendet (einmal pro Anruf). Auflegen und Halten erfolgen ohne Rückfrage.",
     "port": "Port",
     "portNote": "Nur auf 127.0.0.1 erreichbar.",
+    "copyFailed": "Kopieren nicht möglich: {{error}}",
     "notRunning": "Der Server konnte nicht gestartet werden: {{error}}",
     "token": "Zugriffstoken",
     "copy": "Kopieren",
@@ -726,6 +728,18 @@
     "keyLost": "Der Verschlüsselungsschlüssel für Ihre geschützten Daten fehlt im System-Schlüsselbund, daher können Aufnahmen, Verlauf und Kontakte derzeit nicht geöffnet werden. Es wurde nichts gelöscht.",
     "keyUnavailable": "Der System-Schlüsselbund ist nicht verfügbar, daher konnte Aria geschützte Daten nicht verschlüsseln oder öffnen. Es wurde nichts gelöscht; Aria versucht es beim nächsten Start erneut.",
     "unreadable": "Einige geschützte Daten konnten nicht geöffnet werden. Sie wurden unverändert belassen, und es wurde nichts gelöscht.",
-    "saveFailed": "Einige Daten konnten nicht sicher gespeichert werden."
+    "saveFailed": "Einige Daten konnten nicht sicher gespeichert werden.",
+    "settingsHint": "Details und Optionen finden Sie in den Einstellungen.",
+    "recoveryTitle": "Geschützte Daten können nicht geöffnet werden",
+    "recoveryKeyLost": "Aria schützt Aufnahmen, Anrufverlauf und Kontakte mit einem Schlüssel im System-Schlüsselbund. Dieser Schlüssel fehlt, daher lassen sich diese Daten nicht öffnen. Das kann nach dem Zurücksetzen des Schlüsselbunds, auf einem neuen Computer oder nach dem Wiederherstellen einer Sicherung passieren. Es wurde nichts gelöscht, und wenn der Schlüssel zurückkehrt, lassen sich die Daten wieder öffnen. Bis Sie sich entscheiden, wird Neues nur im Arbeitsspeicher gehalten. „Neu beginnen“ legt die unlesbaren Daten beiseite (sie werden nicht gelöscht), erstellt einen neuen Schlüssel und macht weiter.",
+    "recoveryCorrupt": "Einige geschützte Daten lassen sich mit dem aktuellen Schlüssel nicht öffnen: Sie wurden mit einem anderen Schlüssel verschlüsselt oder sind beschädigt. Es wurde nichts gelöscht. „Neu beginnen“ legt diese Daten beiseite (sie werden nicht gelöscht) und macht mit den Daten weiter, die sich öffnen lassen.",
+    "recoveryLocked": "Der System-Schlüsselbund ist gesperrt oder derzeit nicht verfügbar, daher lassen sich geschützte Daten nicht öffnen. Aria versucht es weiter und speichert Ihre Änderungen, sobald er entsperrt ist. Beenden Sie die App vorher, gehen die Änderungen in der Zwischenzeit verloren.",
+    "tryAgain": "Erneut versuchen",
+    "startFresh": "Neu beginnen",
+    "stillUnavailable": "Die geschützten Daten lassen sich weiterhin nicht öffnen.",
+    "confirmTitle": "Neu beginnen?",
+    "confirmBody": "Die Daten, die sich nicht öffnen lassen (Verlauf, Kontakte und die mit dem fehlenden Schlüssel verschlüsselten Aufnahmen), werden beiseitegelegt, nicht gelöscht, und erscheinen nicht mehr in Aria. Danach erstellt Aria einen neuen Schlüssel und macht weiter. Wird der alte Schlüssel je wiederhergestellt, lassen sich die beiseitegelegten Dateien von Hand zurücklegen.",
+    "freshDone": "Neu begonnen. Die unlesbaren Daten wurden beiseitegelegt, nicht gelöscht.",
+    "freshFailed": "Neu beginnen war nicht möglich: {{error}}"
   }
 }

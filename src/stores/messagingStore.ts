@@ -33,7 +33,10 @@ import { reportAtRestProblem } from "../utils/atRestNotice";
  * When each thread was last opened. The keys carry phone numbers, so this is
  * kept in the encrypted store rather than localStorage (see `secureStorage`).
  */
-const readStore = new SecureEntry<ReadMarkers>("sms_read", { onProblem: reportAtRestProblem });
+const readStore = new SecureEntry<ReadMarkers>("sms_read", {
+  onProblem: reportAtRestProblem,
+  onRecovered: (stored) => applyReadAt(stored),
+});
 const BASELINE_KEY = "aria_sms_baseline";
 
 function readJson<T>(key: string, fallback: T): T {
@@ -310,7 +313,11 @@ export const useMessagingStore = create<MessagingStoreState>((set, get) => {
  * finishes keeps its newer marker.
  */
 export async function hydrateReadAt(): Promise<void> {
-  const loaded = (await readStore.load()) ?? {};
+  applyReadAt(await readStore.load());
+}
+
+function applyReadAt(stored: ReadMarkers | null): void {
+  const loaded = stored ?? {};
   useMessagingStore.setState((s) => {
     const readAt: ReadMarkers = { ...loaded };
     for (const [key, at] of Object.entries(s.readAt)) {

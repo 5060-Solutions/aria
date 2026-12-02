@@ -51,6 +51,7 @@ import { Transcription } from "./Transcription";
 import { CallHandoff } from "./CallHandoff";
 import { Ergonomics } from "./Ergonomics";
 import { LiveCaptions } from "./LiveCaptions";
+import { DataProtection } from "./DataProtection";
 import { Assistants } from "./Assistants";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
 import SyncIcon from "@mui/icons-material/Sync";
@@ -699,6 +700,8 @@ export function Settings() {
           {t("settings.title")}
         </Typography>
       </Box>
+
+      <DataProtection />
 
       <Box sx={{ px: 1.5 }}>
         {/* Accounts section */}
