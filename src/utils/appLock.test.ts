@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   appLockCovers,
+  unlockErrorKey,
   searchAvailable,
   DEFAULT_APP_LOCK_IDLE_MINUTES,
   parseAppLockIdleMinutes,
@@ -57,5 +58,13 @@ describe("searchAvailable", () => {
   it("hides search while locked, even when a call keeps the overlay away", () => {
     expect(searchAvailable({ locked: true })).toBe(false);
     expect(searchAvailable({ locked: false })).toBe(true);
+  });
+});
+
+describe("unlockErrorKey", () => {
+  it("maps the backend codes to locale keys and never shows backend text", () => {
+    expect(unlockErrorKey("unavailable")).toBe("settings.appLock.unavailable");
+    expect(unlockErrorKey("failed")).toBe("settings.appLock.failed");
+    expect(unlockErrorKey("The macOS prompt could not run")).toBe("settings.appLock.failed");
   });
 });

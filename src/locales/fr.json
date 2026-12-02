@@ -243,7 +243,7 @@
     "appLock": {
       "title": "Verrouillage de l’app",
       "hint": "Verrouille Aria après une période sans utilisation. Confirmation par Touch ID, Windows Hello ou votre mot de passe.",
-      "unavailable": "Pas encore disponible sur cet appareil.",
+      "unavailable": "Nécessite Touch ID ou le mot de passe de session du Mac, ou Windows Hello. Indisponible sous Linux et sur cet appareil.",
       "checking": "Vérification…",
       "idleLabel": "Verrouiller après",
       "idle": "{{minutes}} min",
@@ -707,7 +707,7 @@
     "headsetControl": "Boutons d'appel du casque",
     "headsetControlHint": "Répondre, raccrocher, couper le micro et mettre en attente avec un casque USB de téléphonie (Jabra, Poly, Yealink). Désactivé par défaut.",
     "focusDnd": "Suivre la Concentration système",
-    "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Fonctionne sous macOS 12 ou version ultérieure, où Aria demande votre autorisation la première fois, et sous GNOME. Pas encore disponible sous Windows."
+    "focusDndHint": "Active Ne pas déranger pour ce compte pendant que l'ordinateur est en Concentration, puis le désactive. Fonctionne sous macOS 12 ou version ultérieure, où Aria demande votre autorisation la première fois ; sous GNOME ; et sous Windows 11, où il suit les sessions de concentration (lancées depuis l'application Horloge ou le centre de notifications), même si une session est réglée pour ne pas couper les notifications. Ne pas déranger de Windows seul ne peut pas être lu."
   },
   "captions": {
     "enable": "Sous-titres en direct",
