@@ -103,11 +103,18 @@ objc2-intents = { version = "0.3", default-features = false, features = ["std", 
 # CoreBluetooth, for the Bluetooth proximity scanner and advertiser (ble/macos.rs).
 objc2-core-bluetooth = { version = "0.3", default-features = false, features = ["std", "dispatch2", "CBAdvertisementData", "CBCentralManager", "CBCentralManagerConstants", "CBPeripheralManager", "CBManager", "CBPeripheral", "CBPeer", "CBUUID", "CBDefines"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["alloc", "objc2"] }
+# LocalAuthentication.framework, for the app lock prompt (app_lock.rs).
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+# Windows Hello through UserConsentVerifier, for the app lock (app_lock.rs),
+# and Windows.UI.Shell.FocusSessionManager for the Focus state (focus.rs).
+# Same version tauri already pulls in.
 # The Bluetooth LE advertisement publisher and watcher for Bluetooth proximity (ble/winrt.rs).
-windows = { version = "0.62", features = ["Devices_Bluetooth_Advertisement", "Foundation", "Foundation_Collections", "Storage_Streams", "Win32_System_WinRT"] }
+windows = { version = "0.62", features = ["Devices_Bluetooth_Advertisement", "Foundation", "Foundation_Collections", "Security_Credentials_UI", "Storage_Streams", "UI_Shell", "Win32_Foundation", "Win32_System_WinRT"] }
+# IAsyncOperation and AsyncStatus live in windows-future since windows 0.61.
+windows-future = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # keyutils alone is in-memory and lost on reboot; the persistent store keeps

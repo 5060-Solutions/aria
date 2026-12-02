@@ -225,7 +225,7 @@
     "appLock": {
       "title": "App lock",
       "hint": "Locks Aria after a period without use. Confirms with Touch ID, Windows Hello or your password.",
-      "unavailable": "Not available on this device yet.",
+      "unavailable": "Needs Touch ID or a Mac login password, or Windows Hello. Not available on Linux or on this device.",
       "checking": "Checking…",
       "idleLabel": "Lock after",
       "idle": "{{minutes}} min",
@@ -705,7 +705,7 @@
     "headsetControl": "Headset call buttons",
     "headsetControlHint": "Answer, hang up, mute and hold from a USB telephony headset (Jabra, Poly, Yealink). Off by default.",
     "focusDnd": "Match OS Focus",
-    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Works on macOS 12 or later, where Aria asks your permission the first time, and on GNOME. Not available on Windows yet."
+    "focusDndHint": "Turn on Do Not Disturb for this account while your computer is in Focus, and turn it back off afterwards. Works on macOS 12 or later, where Aria asks your permission the first time; on GNOME; and on Windows 11, where it follows Focus sessions (started from the Clock app or the notification center), even one set not to silence notifications. Windows Do Not Disturb on its own cannot be read."
   },
   "captions": {
     "enable": "Live captions",
