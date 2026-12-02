@@ -104,6 +104,8 @@ objc2-local-authentication = { version = "0.3", default-features = false, featur
 keyring = { version = "3", features = ["windows-native"] }
 # Windows Hello through UserConsentVerifier, for the app lock (app_lock.rs).
 windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+# IAsyncOperation and AsyncStatus live in windows-future since windows 0.61.
+windows-future = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # keyutils alone is in-memory and lost on reboot; the persistent store keeps

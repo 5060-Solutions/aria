@@ -262,7 +262,7 @@ mod hello {
     };
     use std::time::Duration;
     use windows::core::HSTRING;
-    use windows::Foundation::{AsyncStatus, IAsyncOperation};
+    use windows_future::{AsyncStatus, IAsyncOperation};
     use windows::Security::Credentials::UI::{
         UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
     };

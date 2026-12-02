@@ -216,6 +216,7 @@ dependencies = [
  "tokio-util",
  "uuid 1.29.3",
  "windows",
+ "windows-future",
 ]
 
 [[package]]
