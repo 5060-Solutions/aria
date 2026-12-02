@@ -329,6 +329,11 @@ pub enum SipEvent {
     },
     VoicemailStatus(VoicemailStatusEvent),
     RecordingStateChanged(RecordingEvent),
+    /// A re-INVITE replaced the call's media session, so the taps on the old
+    /// one have closed. Listeners that tap the call (captions) resubscribe.
+    MediaReplaced {
+        call_id: String,
+    },
 }
 
 /// Emitted when the backend starts or stops recording a call on its own.
@@ -345,6 +350,10 @@ pub struct RecordingEvent {
     pub recording: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The recording is running, but its consent tone could not play. The
+    /// call screen shows a short notice; the recording itself is unaffected.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tone_failed: bool,
 }
 
 /// MWI (Message Waiting Indicator) status from a message-summary NOTIFY.
@@ -416,7 +425,8 @@ pub(crate) fn save_recording(
     media: &media::MediaSession,
 ) -> Result<Option<std::path::PathBuf>, String> {
     // The tone belongs to the recording: it stops with it, and with the call.
-    consent_tone::perform(media, consent_tone::ToneAction::Stop);
+    // Stopping a tone cannot fail, so there is nothing to report.
+    let _ = consent_tone::perform(media, consent_tone::ToneAction::Stop);
     let path = media
         .stop_recording()
         .map_err(|e| format!("Failed to stop recording: {}", e))?
@@ -538,18 +548,20 @@ impl ManagerState {
         }
 
         log::info!("Auto-recording started for call {}", call_id);
-        if let Some(account) = account {
+        let tone_failed = account.is_some_and(|account| {
             consent_tone::apply(
                 consent_tone::ConsentToneSetting::of(account),
                 consent_tone::Moment::RecordingStarted,
                 media,
-            );
-        }
+            )
+            .is_err()
+        });
         Some(RecordingEvent {
             account_id: account_id.to_string(),
             call_id: call_id.to_string(),
             recording: true,
             path: Some(output_path.to_string_lossy().to_string()),
+            tone_failed,
         })
     }
 
@@ -2655,12 +2667,24 @@ impl SipManager {
             media
                 .start_recording(output_path.clone())
                 .map_err(|e| format!("Failed to start recording: {}", e))?;
-            consent_tone::apply(
+            // The UI asked for this recording and does not expect an event,
+            // so a tone that cannot play is sent as one, to show the notice.
+            let tone = consent_tone::apply(
                 consent_tone::ConsentToneSetting::of(&account.config),
                 consent_tone::Moment::RecordingStarted,
                 media,
             );
-            Ok(output_path.to_string_lossy().to_string())
+            let path = output_path.to_string_lossy().to_string();
+            if tone.is_err() {
+                self.emit(SipEvent::RecordingStateChanged(RecordingEvent {
+                    account_id: account.config.id.clone(),
+                    call_id: call_id.to_string(),
+                    recording: true,
+                    path: Some(path.clone()),
+                    tone_failed: true,
+                }));
+            }
+            Ok(path)
         } else {
             Err("No active media session".into())
         }

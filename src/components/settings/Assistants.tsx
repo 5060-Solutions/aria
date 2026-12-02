@@ -22,6 +22,16 @@ interface McpStatus {
   running: boolean;
 }
 
+/**
+ * What the backend shows of the token, mirroring `TokenDisplay` in
+ * `mcp/mod.rs`. The full token never comes to the webview: copying happens
+ * in Rust.
+ */
+interface TokenDisplay {
+  masked: string;
+  setupLine: string;
+}
+
 const DEFAULT_PORT = 48060;
 
 /** A port the backend will accept; the default if the field is empty or junk. */
@@ -31,31 +41,23 @@ function clampPort(value: string): number {
   return Math.min(n, 65535);
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch (e) {
-    log.warn("[MCP] Clipboard write failed:", e);
-    return false;
-  }
-}
-
 /**
  * Settings for the local MCP server: whether assistants may read status
  * and traces, whether they may control calls, the port, the token, and the
  * one-line setup for Claude Code.
  *
- * The token is shown masked. Copy puts it on the clipboard; Regenerate
- * replaces it at once, so an assistant set up with the old one stops
- * working until it is given the new one.
+ * The token is shown masked. Copy puts the token, or the setup line with it,
+ * on the clipboard from the backend; Regenerate replaces it at once, so an
+ * assistant set up with the old one stops working until it is given the new
+ * one.
  */
 export function Assistants() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<McpStatus | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const [display, setDisplay] = useState<TokenDisplay | null>(null);
   const [portInput, setPortInput] = useState(String(DEFAULT_PORT));
   const [error, setError] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"token" | "setup" | null>(null);
   const [working, setWorking] = useState(false);
 
@@ -65,7 +67,7 @@ export function Assistants() {
         setStatus(s);
         setPortInput(String(s.port));
         if (s.enabled) {
-          invoke<string | null>("mcp_get_token").then(setToken).catch(() => {});
+          invoke<TokenDisplay | null>("mcp_get_token_display").then(setDisplay).catch(() => {});
         }
       })
       .catch((e) => log.error("Failed to load MCP settings:", e));
@@ -85,7 +87,7 @@ export function Assistants() {
       setStatus(applied);
       setPortInput(String(applied.port));
       if (applied.enabled) {
-        setToken(await invoke<string | null>("mcp_get_token"));
+        setDisplay(await invoke<TokenDisplay | null>("mcp_get_token_display"));
       }
     } catch (e) {
       setError(String(e));
@@ -99,7 +101,7 @@ export function Assistants() {
   const handleRegenerate = async () => {
     setWorking(true);
     try {
-      setToken(await invoke<string>("mcp_rotate_token"));
+      setDisplay(await invoke<TokenDisplay>("mcp_rotate_token"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -107,8 +109,15 @@ export function Assistants() {
     }
   };
 
-  const handleCopy = async (what: "token" | "setup", text: string) => {
-    if (await copyText(text)) setCopied(what);
+  const handleCopy = async (what: "token" | "setup") => {
+    setCopyError(null);
+    try {
+      await invoke("mcp_copy", { kind: what === "token" ? "token" : "setupLine" });
+      setCopied(what);
+    } catch (e) {
+      log.warn("[MCP] Copy failed:", e);
+      setCopyError(String(e));
+    }
   };
 
   if (!status) {
@@ -118,9 +127,6 @@ export function Assistants() {
       </Typography>
     );
   }
-
-  const port = status.port;
-  const setupLine = `claude mcp add --transport http aria http://127.0.0.1:${port}/mcp --header "Authorization: Bearer ${token ?? "<token>"}"`;
 
   const rowSx = {
     display: "flex",
@@ -216,6 +222,12 @@ export function Assistants() {
         </Typography>
       )}
 
+      {copyError && (
+        <Typography variant="caption" sx={{ color: "error.main", display: "block", my: 0.5 }}>
+          {t("mcp.copyFailed", { error: copyError })}
+        </Typography>
+      )}
+
       {status.enabled && (
         <>
           {/* Token */}
@@ -228,7 +240,7 @@ export function Assistants() {
                 variant="caption"
                 sx={{ color: "text.secondary", fontFamily: "monospace", letterSpacing: 1 }}
               >
-                {token ? "••••••••••••••••••••" : t("common.loading")}
+                {display ? display.masked : t("common.loading")}
               </Typography>
             </Box>
             <Box sx={{ display: "flex", gap: 0.5 }}>
@@ -236,8 +248,8 @@ export function Assistants() {
                 <span>
                   <IconButton
                     size="small"
-                    disabled={!token || working}
-                    onClick={() => token && void handleCopy("token", token)}
+                    disabled={!display || working}
+                    onClick={() => void handleCopy("token")}
                     aria-label={t("mcp.copy")}
                   >
                     <ContentCopyIcon sx={{ fontSize: 18 }} />
@@ -270,8 +282,8 @@ export function Assistants() {
                 <span>
                   <IconButton
                     size="small"
-                    disabled={!token}
-                    onClick={() => void handleCopy("setup", setupLine)}
+                    disabled={!display}
+                    onClick={() => void handleCopy("setup")}
                     aria-label={t("mcp.copy")}
                   >
                     <ContentCopyIcon sx={{ fontSize: 18 }} />
@@ -294,7 +306,7 @@ export function Assistants() {
                 userSelect: "all",
               }}
             >
-              {token ? setupLine : setupLine.replace(/Bearer .*"/, 'Bearer …"')}
+              {display?.setupLine ?? t("common.loading")}
             </Box>
             <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 0.5 }}>
               {t("mcp.setupNote")}
