@@ -41,6 +41,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
+# rotates_at in the PBX's ble-token answer is RFC 3339.
+chrono = { version = "0.4", default-features = false }
 log = "0.4"
 env_logger = "0.11"
 # Shared SIP protocol utilities
@@ -94,13 +96,18 @@ keyring = { version = "3", features = ["apple-native"] }
 # Contacts.framework, for importing the address book (system_contacts.rs).
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSError", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSString", "NSValue"] }
 objc2-contacts = { version = "0.3", default-features = false, features = ["std", "block2", "CNContact", "CNFetchRequest", "CNContactFetchRequest", "CNContactStore", "CNLabeledValue", "CNPhoneNumber"] }
 # Intents.framework, for INFocusStatusCenter (the Focus state, focus.rs).
 objc2-intents = { version = "0.3", default-features = false, features = ["std", "block2", "INFocusStatus", "INFocusStatusCenter"] }
+# CoreBluetooth, for the Bluetooth proximity scanner and advertiser (ble/macos.rs).
+objc2-core-bluetooth = { version = "0.3", default-features = false, features = ["std", "dispatch2", "CBAdvertisementData", "CBCentralManager", "CBCentralManagerConstants", "CBPeripheralManager", "CBManager", "CBPeripheral", "CBPeer", "CBUUID", "CBDefines"] }
+dispatch2 = { version = "0.3", default-features = false, features = ["alloc", "objc2"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+# The Bluetooth LE advertisement publisher and watcher for Bluetooth proximity (ble/winrt.rs).
+windows = { version = "0.62", features = ["Devices_Bluetooth_Advertisement", "Foundation", "Foundation_Collections", "Storage_Streams", "Win32_System_WinRT"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # keyutils alone is in-memory and lost on reboot; the persistent store keeps

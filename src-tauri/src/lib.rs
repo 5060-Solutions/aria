@@ -169,7 +169,10 @@ pub fn run() {
         .manage(std::sync::Arc::new(voicemail::VoicemailState::new()))
         .manage(messaging::MessagingLive::default())
         .manage(headset::HeadsetControl::default())
-        .manage(std::sync::Arc::new(ble::BleState::new(Box::new(ble::NoScanner))))
+        .manage(std::sync::Arc::new({
+            let (scanner, advertiser) = ble::platform();
+            ble::BleState::new(scanner, advertiser)
+        }))
         .manage(std::sync::Arc::new(captions::CaptionManager::new(
             app_data_root().map(|d| d.join("captions.json")),
         )))
@@ -510,6 +513,7 @@ pub fn run() {
             commands::network_fingerprint,
             commands::ble_available,
             commands::ble_set_scanning,
+            commands::ble_set_advertising,
             commands::ble_sightings,
             commands::pbx_bind,
             mcp::mcp_get_config,
