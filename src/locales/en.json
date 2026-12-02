@@ -667,8 +667,9 @@
     "autoMoveOnLock": "Move the call when this computer locks",
     "autoMoveOnLockHint": "If you lock this computer during a call, the call moves to your phone.",
     "ble": "Bluetooth proximity",
-    "bleUnavailable": "Not available in the desktop app yet.",
-    "bleHint": "Lets this computer notice your other devices nearby over Bluetooth. Off by default.",
+    "bleUnavailable": "Not available on this computer.",
+    "bleHint": "Lets this computer and your other devices notice each other over Bluetooth, so a call can move to the device you are near. Turning it on asks this computer for Bluetooth permission, and it applies to all your devices. Off by default.",
+    "bleLimits": "Aria sends a code that changes every 15 minutes, but this computer's Bluetooth hardware decides when its radio address changes, so someone nearby could still tell it is the same device for a while. An iPhone that is locked or in the background may not notice this computer.",
     "devicesUnavailable": "Your other devices could not be read from the PBX. Check the connection and try again."
   },
   "search": {

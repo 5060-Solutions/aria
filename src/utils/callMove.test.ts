@@ -172,14 +172,25 @@ describe("handoff", () => {
 
   it("names the device in the query and sends the proximity as a hash only", () => {
     expect(withSipInstance("/me/devices/current/proximity", "urn:uuid:a")).toBe("/me/devices/current/proximity?sip_instance=urn%3Auuid%3Aa");
-    expect(proximityBody("ab".repeat(32))).toEqual({ network_hash: "ab".repeat(32), ble_seen: [] });
+    expect(proximityBody("ab".repeat(32))).toEqual({ network_hash: "ab".repeat(32) });
   });
 
-  it("carries the Bluetooth tokens heard, and still reports with no network hash", () => {
-    const token = "cd".repeat(16);
-    expect(proximityBody("ab".repeat(32), [token])).toEqual({ network_hash: "ab".repeat(32), ble_seen: [{ token }] });
-    expect(proximityBody(null, [token])).toEqual({ ble_seen: [{ token }] });
-    expect(proximityBody(null)).toEqual({ ble_seen: [] });
+  it("carries the Bluetooth tokens heard with their age, and still reports with no network hash", () => {
+    const seen = { token: "cd".repeat(12), age_secs: 7, rssi: -62 };
+    expect(proximityBody("ab".repeat(32), [seen])).toEqual({ network_hash: "ab".repeat(32), ble_seen: [seen] });
+    expect(proximityBody(null, [seen])).toEqual({ ble_seen: [seen] });
+  });
+
+  it("leaves ble_seen out with nothing heard, so the report is never throttled", () => {
+    expect(proximityBody(null)).toEqual({});
+    expect(proximityBody(null, [])).toEqual({});
+  });
+
+  it("omits an rssi that is not a number and sends no more than 32 entries", () => {
+    const one = { token: "cd".repeat(12), age_secs: 0 };
+    expect(proximityBody(null, [one])).toEqual({ ble_seen: [{ token: "cd".repeat(12), age_secs: 0 }] });
+    const many = Array.from({ length: 40 }, (_, i) => ({ token: i.toString(16).padStart(24, "0"), age_secs: i }));
+    expect((proximityBody(null, many).ble_seen ?? []).length).toBe(32);
   });
 
   it("reads the context answer", () => {

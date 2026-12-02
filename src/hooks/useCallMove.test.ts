@@ -10,38 +10,42 @@ vi.mock("../stores/appStore", async () => {
   return { useAppStore: create(() => ({ accounts: [], activeAccountId: null, activeCalls: [] })) };
 });
 
-import { syncBleScanning } from "./useCallMove";
+import { syncBle } from "./useCallMove";
 
 const mailbox = { accountId: "acct", apiUrl: "https://api.example.com", extension: "1001", domain: "t.example" };
 
-describe("Bluetooth scanning follows the opt-in", () => {
+describe("Bluetooth scanning and advertising follow the opt-in", () => {
   beforeEach(() => {
     invoke.mockReset();
     invoke.mockResolvedValue(undefined);
   });
 
-  it("scans when the person has opted in and there is an account", async () => {
-    await syncBleScanning(mailbox, true, true);
+  it("scans and advertises when the person has opted in and there is an account", async () => {
+    await syncBle(mailbox, true, true);
     expect(invoke).toHaveBeenCalledWith("ble_set_scanning", { on: true });
+    expect(invoke).toHaveBeenCalledWith("ble_set_advertising", { on: true, mailbox });
   });
 
-  it("does not scan without the opt-in", async () => {
-    await syncBleScanning(mailbox, false, true);
+  it("does neither without the opt-in, and hands over no account", async () => {
+    await syncBle(mailbox, false, true);
     expect(invoke).toHaveBeenCalledWith("ble_set_scanning", { on: false });
+    expect(invoke).toHaveBeenCalledWith("ble_set_advertising", { on: false, mailbox: null });
   });
 
   it("is off when there is no mailbox, even with the opt-in", async () => {
-    await syncBleScanning(null, true, true);
+    await syncBle(null, true, true);
     expect(invoke).toHaveBeenCalledWith("ble_set_scanning", { on: false });
+    expect(invoke).toHaveBeenCalledWith("ble_set_advertising", { on: false, mailbox: null });
   });
 
-  it("does nothing when this computer cannot scan", async () => {
-    await syncBleScanning(mailbox, true, false);
+  it("does nothing when this computer cannot do Bluetooth", async () => {
+    await syncBle(mailbox, true, false);
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("a failed change is logged and not thrown", async () => {
-    invoke.mockRejectedValueOnce(new Error("no adapter"));
-    await expect(syncBleScanning(mailbox, true, true)).resolves.toBeUndefined();
+  it("a failed change is logged and not thrown, and one failing does not stop the other", async () => {
+    invoke.mockRejectedValueOnce(new Error("permission refused"));
+    await expect(syncBle(mailbox, true, true)).resolves.toBeUndefined();
+    expect(invoke).toHaveBeenCalledWith("ble_set_advertising", { on: true, mailbox });
   });
 });

@@ -10,13 +10,15 @@ vi.mock("../stores/appStore", async () => {
   return { useAppStore: create(() => ({ accounts: [], activeAccountId: null, activeCalls: [] })) };
 });
 
-import { reportProximity } from "./useCallMove";
+import { reportProximity, reportSightings } from "./useCallMove";
+import type { BleSeen } from "../utils/callMove";
 
 const mailbox = { accountId: "acct", apiUrl: "https://api.example.com", extension: "1001", domain: "t.example" };
+const SEEN: BleSeen = { token: "cd".repeat(12), age_secs: 4, rssi: -60 };
 const URN = "urn:uuid:6f1c1d3e-0a4b-4c55-9f0e-2d3b8a7c9e10";
 
 /** Answers the desktop commands a report makes, and records the PBX request. */
-function desktop(hash: string | null, heard: string[] | Error) {
+function desktop(hash: string | null, heard: BleSeen[] | Error) {
   const posted: unknown[] = [];
   invoke.mockImplementation(async (cmd: string, args?: { body?: unknown; path?: string }) => {
     if (cmd === "network_fingerprint") return hash;
@@ -40,22 +42,22 @@ describe("reporting proximity", () => {
   });
 
   it("sends the network hash and the Bluetooth tokens heard", async () => {
-    const posted = desktop("ab".repeat(32), ["cd".repeat(16)]);
+    const posted = desktop("ab".repeat(32), [SEEN]);
     await reportProximity(mailbox);
     expect(posted).toEqual([
       expect.objectContaining({
         method: "POST",
         path: `/me/devices/current/proximity?sip_instance=${encodeURIComponent(URN)}`,
-        body: { network_hash: "ab".repeat(32), ble_seen: [{ token: "cd".repeat(16) }] },
+        body: { network_hash: "ab".repeat(32), ble_seen: [SEEN] },
       }),
     ]);
   });
 
   it("reports tokens heard even with no network hash", async () => {
-    const posted = desktop(null, ["cd".repeat(16)]);
+    const posted = desktop(null, [SEEN]);
     await reportProximity(mailbox);
     expect(posted).toHaveLength(1);
-    expect(posted[0]).toMatchObject({ body: { ble_seen: [{ token: "cd".repeat(16) }] } });
+    expect(posted[0]).toMatchObject({ body: { ble_seen: [SEEN] } });
   });
 
   it("does not report when there is nothing to say", async () => {
@@ -68,6 +70,32 @@ describe("reporting proximity", () => {
     const posted = desktop("ab".repeat(32), new Error("no scanner"));
     await reportProximity(mailbox);
     expect(posted).toHaveLength(1);
-    expect(posted[0]).toMatchObject({ body: { network_hash: "ab".repeat(32), ble_seen: [] } });
+    expect(posted[0]).toEqual(expect.objectContaining({ body: { network_hash: "ab".repeat(32) } }));
+  });
+});
+
+describe("reporting only the Bluetooth sightings", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+  });
+
+  it("sends the tokens due, with their age, and no network hash", async () => {
+    const posted = desktop("ab".repeat(32), [SEEN]);
+    await reportSightings(mailbox);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ body: { ble_seen: [SEEN] } });
+    expect(posted[0]).not.toMatchObject({ body: { network_hash: expect.anything() } });
+  });
+
+  it("sends nothing when none are due", async () => {
+    const posted = desktop("ab".repeat(32), []);
+    await reportSightings(mailbox);
+    expect(posted).toEqual([]);
+  });
+
+  it("sends nothing when the read fails", async () => {
+    const posted = desktop("ab".repeat(32), new Error("no scanner"));
+    await reportSightings(mailbox);
+    expect(posted).toEqual([]);
   });
 });

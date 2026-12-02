@@ -309,15 +309,35 @@ export function withSipInstance(path: string, sipInstance: string): string {
   return `${path}?sip_instance=${encodeURIComponent(sipInstance)}`;
 }
 
+/** One Bluetooth token this computer heard: 24 hex digits, whole seconds since, and the signal. */
+export interface BleSeen {
+  token: string;
+  age_secs: number;
+  rssi?: number;
+}
+
+/** Most `ble_seen` entries one report may carry. */
+export const MAX_BLE_SEEN = 32;
+
 /**
  * Body of `POST /me/devices/current/proximity`: a network hash (never raw
  * network details; absent with no IPv4 route) and the Bluetooth tokens this
- * computer heard. The PBX matches the tokens only among the person's own devices.
+ * computer heard, each with its age. The PBX matches the tokens only among the
+ * person's own devices. With no tokens `ble_seen` is left out, so the report is
+ * the network-only one that the PBX never throttles.
  */
-export function proximityBody(networkHash: string | null, bleSeen: string[] = []) {
+export function proximityBody(networkHash: string | null, bleSeen: BleSeen[] = []) {
   return {
     ...(networkHash ? { network_hash: networkHash } : {}),
-    ble_seen: bleSeen.map((token) => ({ token })),
+    ...(bleSeen.length > 0
+      ? {
+          ble_seen: bleSeen.slice(0, MAX_BLE_SEEN).map(({ token, age_secs, rssi }) => ({
+            token,
+            age_secs,
+            ...(typeof rssi === "number" ? { rssi } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

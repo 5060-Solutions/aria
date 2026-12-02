@@ -79,7 +79,7 @@ interface CallMoveState {
   suggestion: HandoffSuggestion | null;
   handoff: HandoffSettings;
   handoffLoaded: boolean;
-  /** Whether this computer can hear Bluetooth proximity tokens (a property of the build, not the account). */
+  /** Whether this computer can scan and advertise for Bluetooth proximity (a property of the platform, not the account). */
   bleAvailable: boolean;
 
   /** Make the store the given account's: anything from another account is dropped. */
@@ -112,7 +112,7 @@ interface CallMoveState {
   clearMovedTo: () => void;
   loadHandoff: (mailbox: Mailbox) => Promise<void>;
   saveHandoff: (mailbox: Mailbox, next: HandoffSettings) => Promise<void>;
-  /** Ask the desktop whether it can hear Bluetooth proximity tokens. */
+  /** Ask the desktop whether it can do Bluetooth proximity. */
   loadBle: () => Promise<void>;
 }
 

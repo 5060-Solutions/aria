@@ -5,6 +5,7 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { useTranslation } from "react-i18next";
 import { useCallMoveStore } from "../../stores/callMoveStore";
+import { useErgonomicsStore } from "../../stores/ergonomicsStore";
 import { useMoveMailbox } from "../../hooks/useCallMove";
 import type { HandoffSettings } from "../../utils/callMove";
 
@@ -48,6 +49,8 @@ export function CallHandoff() {
   const loaded = useCallMoveStore((s) => s.handoffLoaded);
   const save = useCallMoveStore((s) => s.saveHandoff);
   const bleAvailable = useCallMoveStore((s) => s.bleAvailable);
+  const bleLocal = useErgonomicsStore((s) => s.bleProximity);
+  const setBleLocal = useErgonomicsStore((s) => s.setBleProximity);
 
   if (!mailbox) return null;
   const set = (patch: Partial<HandoffSettings>) => void save(mailbox, { ...handoff, ...patch });
@@ -88,15 +91,20 @@ export function CallHandoff() {
             disabled={disabled}
             onChange={(on) => set({ autoMoveOnLock: on })}
           />
-          {/* Shown off and unavailable on a build whose desktop cannot hear
-              Bluetooth, rather than saved and silently doing nothing. */}
+          {/* Shown off and unavailable on a computer without Bluetooth support
+              (Linux), rather than saved and silently doing nothing. It is on
+              only when the account has it on and this computer was asked too:
+              the OS's Bluetooth prompt appears only from this switch. */}
           <Row
             id="handoff-ble"
             label={t("callMove.ble")}
-            hint={bleAvailable ? t("callMove.bleHint") : t("callMove.bleUnavailable")}
-            checked={bleAvailable && handoff.bleOptIn}
+            hint={bleAvailable ? `${t("callMove.bleHint")} ${t("callMove.bleLimits")}` : t("callMove.bleUnavailable")}
+            checked={bleAvailable && handoff.bleOptIn && bleLocal}
             disabled={disabled || !bleAvailable}
-            onChange={(on) => set({ bleOptIn: on })}
+            onChange={(on) => {
+              setBleLocal(on);
+              set({ bleOptIn: on });
+            }}
           />
         </Box>
       </Collapse>
