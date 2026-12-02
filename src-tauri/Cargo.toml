@@ -101,6 +101,9 @@ objc2-intents = { version = "0.3", default-features = false, features = ["std", 
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+# Windows.UI.Shell.FocusSessionManager, for the Focus state (focus.rs). Same
+# version tauri already pulls in.
+windows = { version = "0.62", default-features = false, features = ["UI_Shell"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # keyutils alone is in-memory and lost on reboot; the persistent store keeps
