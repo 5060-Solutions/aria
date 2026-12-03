@@ -39,7 +39,6 @@ const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
 const ADVERTISING_MANAGER: &str = "org.bluez.LEAdvertisingManager1";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 
 type Props = HashMap<String, OwnedValue>;

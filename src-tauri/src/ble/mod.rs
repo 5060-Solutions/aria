@@ -120,7 +120,9 @@ impl SightingBuffer {
 pub enum Problem {
     /// The person has not allowed Bluetooth for Aria.
     Permission,
-    /// A policy (parental controls, device management) forbids it.
+    /// A policy (parental controls, device management) forbids it. Linux has
+    /// no such state: BlueZ's access denials are a permission problem there.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Restricted,
     /// There is no Bluetooth adapter, or it is switched off.
     NoRadio,
