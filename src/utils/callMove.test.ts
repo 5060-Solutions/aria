@@ -18,6 +18,8 @@ import {
   handoffBody,
   parseContextResult,
   proximityBody,
+  bleHintFor,
+  parseBleStatus,
   withSipInstance,
   startedAtMs,
   type ActiveElsewhereCall,
@@ -172,14 +174,25 @@ describe("handoff", () => {
 
   it("names the device in the query and sends the proximity as a hash only", () => {
     expect(withSipInstance("/me/devices/current/proximity", "urn:uuid:a")).toBe("/me/devices/current/proximity?sip_instance=urn%3Auuid%3Aa");
-    expect(proximityBody("ab".repeat(32))).toEqual({ network_hash: "ab".repeat(32), ble_seen: [] });
+    expect(proximityBody("ab".repeat(32))).toEqual({ network_hash: "ab".repeat(32) });
   });
 
-  it("carries the Bluetooth tokens heard, and still reports with no network hash", () => {
-    const token = "cd".repeat(16);
-    expect(proximityBody("ab".repeat(32), [token])).toEqual({ network_hash: "ab".repeat(32), ble_seen: [{ token }] });
-    expect(proximityBody(null, [token])).toEqual({ ble_seen: [{ token }] });
-    expect(proximityBody(null)).toEqual({ ble_seen: [] });
+  it("carries the Bluetooth tokens heard with their age, and still reports with no network hash", () => {
+    const seen = { token: "cd".repeat(12), age_secs: 7, rssi: -62 };
+    expect(proximityBody("ab".repeat(32), [seen])).toEqual({ network_hash: "ab".repeat(32), ble_seen: [seen] });
+    expect(proximityBody(null, [seen])).toEqual({ ble_seen: [seen] });
+  });
+
+  it("leaves ble_seen out with nothing heard, so the report is never throttled", () => {
+    expect(proximityBody(null)).toEqual({});
+    expect(proximityBody(null, [])).toEqual({});
+  });
+
+  it("omits an rssi that is not a number and sends no more than 32 entries", () => {
+    const one = { token: "cd".repeat(12), age_secs: 0 };
+    expect(proximityBody(null, [one])).toEqual({ ble_seen: [{ token: "cd".repeat(12), age_secs: 0 }] });
+    const many = Array.from({ length: 40 }, (_, i) => ({ token: i.toString(16).padStart(24, "0"), age_secs: i }));
+    expect((proximityBody(null, many).ble_seen ?? []).length).toBe(32);
   });
 
   it("reads the context answer", () => {
@@ -230,5 +243,29 @@ describe("settleMove", () => {
   });
   it("parses call_move_failed", () => {
     expect(parseCallEvent({ type: "call_move_failed", call_id: "c", move_id: "m", detail: "x" })).toEqual({ type: "call_move_failed", callId: "c", moveId: "m", detail: "x" });
+  });
+});
+
+describe("the Bluetooth radio's status", () => {
+  it("reads what the backend sends, and anything else as nothing wrong", () => {
+    expect(parseBleStatus({ scanProblem: "permission", advertisingProblem: "other", optedOut: true })).toEqual({
+      scanProblem: "permission",
+      advertisingProblem: "other",
+      optedOut: true,
+    });
+    expect(parseBleStatus(null)).toEqual({ scanProblem: null, advertisingProblem: null, optedOut: false });
+    expect(parseBleStatus({ scanProblem: "nonsense", optedOut: "yes" })).toEqual({
+      scanProblem: null,
+      advertisingProblem: null,
+      optedOut: false,
+    });
+  });
+
+  it("says the scan refusal first, then that advertising is not working, else nothing", () => {
+    const none = { scanProblem: null, advertisingProblem: null, optedOut: false } as const;
+    expect(bleHintFor(none)).toBeNull();
+    expect(bleHintFor({ ...none, advertisingProblem: "other" })).toBe("advertising");
+    expect(bleHintFor({ ...none, scanProblem: "noRadio", advertisingProblem: "other" })).toBe("noRadio");
+    expect(bleHintFor({ ...none, optedOut: true })).toBeNull();
   });
 });

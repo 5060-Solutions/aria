@@ -2,9 +2,10 @@ import { useEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "../stores/appStore";
+import { useErgonomicsStore } from "../stores/ergonomicsStore";
 import { meRequest, useCallMoveStore } from "../stores/callMoveStore";
 import { messagingMailboxFor } from "../utils/messaging";
-import { POLL_MS, contextToReport, parseCallEvent, proximityBody, withSipInstance, type ContextKind } from "../utils/callMove";
+import { POLL_MS, contextToReport, parseBleStatus, parseCallEvent, proximityBody, withSipInstance, type BleSeen, type ContextKind } from "../utils/callMove";
 import { log } from "../utils/log";
 import type { Mailbox } from "../utils/voicemail";
 
@@ -19,33 +20,63 @@ export function useMoveMailbox(): Mailbox | null {
   return useMemo(() => JSON.parse(json) as Mailbox | null, [json]);
 }
 
-/**
- * Report where this computer is: the network it is on, as a hash, and the
- * Bluetooth tokens it has heard lately. A failed Bluetooth read costs only
- * those tokens; the network still goes.
- */
-export async function reportProximity(mailbox: Mailbox): Promise<void> {
-  const hash = await invoke<string | null>("network_fingerprint", { mailbox });
-  const heard = await invoke<string[]>("ble_sightings").catch((e) => {
+/** What the scanner heard that is due to be reported; none when a read fails. */
+async function readSightings(): Promise<BleSeen[]> {
+  try {
+    return await invoke<BleSeen[]>("ble_sightings");
+  } catch (e) {
     log.warn("[callMove] Bluetooth sightings not read:", e);
-    return [] as string[];
-  });
-  if (!hash && heard.length === 0) return;
-  const urn = await invoke<string>("sip_instance_urn");
-  await meRequest(mailbox, "POST", withSipInstance("/me/devices/current/proximity", urn), proximityBody(hash, heard));
+    return [];
+  }
 }
 
 /**
- * Hear nearby devices' Bluetooth tokens only while the person has opted in and
- * this computer can. Off whenever there is no account to report for.
+ * Report where this computer is: the network it is on, as a hash, and the
+ * Bluetooth tokens it has heard lately. A failed Bluetooth read costs only
+ * those tokens; the network still goes. This is the report of a window coming
+ * back or the network returning; the regular ones (every 12 s with tokens,
+ * every minute without) are sent by the backend on its own timer, which a
+ * hidden window cannot slow. The ten-second gap on reports with tokens is used
+ * up only once the PBX took one.
  */
-export async function syncBleScanning(mailbox: Mailbox | null, bleOn: boolean, bleAvailable: boolean): Promise<void> {
+export async function reportProximity(mailbox: Mailbox): Promise<void> {
+  const hash = await invoke<string | null>("network_fingerprint", { mailbox });
+  const heard = await readSightings();
+  if (!hash && heard.length === 0) return;
+  const urn = await invoke<string>("sip_instance_urn");
+  await meRequest(mailbox, "POST", withSipInstance("/me/devices/current/proximity", urn), proximityBody(hash, heard));
+  if (heard.length > 0) await invoke("ble_mark_reported");
+}
+
+/**
+ * Advertise this computer's token and hear nearby devices' tokens only while
+ * the person has opted in (on the account and on this computer) and this
+ * computer can. Both are off whenever there is no account to report for.
+ * Turning them on is what makes the OS ask for Bluetooth permission.
+ */
+export async function syncBle(mailbox: Mailbox | null, bleOn: boolean, bleAvailable: boolean): Promise<void> {
   if (!bleAvailable) return;
+  const on = Boolean(mailbox) && bleOn;
   try {
-    await invoke("ble_set_scanning", { on: Boolean(mailbox) && bleOn });
+    await invoke("ble_set_scanning", { on });
   } catch (e) {
+    // The OS said no (permission, no radio): the settings hint says so, from
+    // the status the backend keeps.
     log.warn("[callMove] Bluetooth scanning not changed:", e);
   }
+  try {
+    // The backend sends the reports itself, on its own timer, so a hidden
+    // window or an idle app does not slow them.
+    await invoke("ble_set_reporting", { on, mailbox: on ? mailbox : null });
+  } catch (e) {
+    log.warn("[callMove] Bluetooth reporting not changed:", e);
+  }
+  try {
+    await invoke("ble_set_advertising", { on, mailbox: on ? mailbox : null });
+  } catch (e) {
+    log.warn("[callMove] Bluetooth advertising not changed:", e);
+  }
+  await useCallMoveStore.getState().loadBleStatus();
 }
 
 /**
@@ -62,6 +93,13 @@ export function useCallMove(): void {
     useCallMoveStore.getState().forAccount(mailbox?.accountId ?? null);
     if (!mailbox) return;
     const store = useCallMoveStore.getState();
+    // The radio's status changes: a refusal, an advertisement Windows aborted,
+    // or the PBX saying (403) the person opted out, which is read again at once.
+    const unlistenBle = listen<unknown>("ble-status", (e) => {
+      const status = parseBleStatus(e.payload);
+      useCallMoveStore.getState().setBleStatus(status);
+      if (status.optedOut) void useCallMoveStore.getState().loadHandoff(mailbox);
+    });
     const unlisten = listen<{ accountId: string; event: unknown }>("pbx-call-event", (e) => {
       if (e.payload.accountId !== mailbox.accountId) return;
       const event = parseCallEvent(e.payload.event);
@@ -88,6 +126,9 @@ export function useCallMove(): void {
     const onFocus = () => {
       refresh();
       proximity();
+      // An opt-out made on another device is seen at once, not at the next
+      // token rotation.
+      void store.loadHandoff(mailbox);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") onFocus();
@@ -102,6 +143,7 @@ export function useCallMove(): void {
     }, 60_000);
     return () => {
       void unlisten.then((fn) => fn());
+      void unlistenBle.then((fn) => fn());
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", proximity);
@@ -110,10 +152,15 @@ export function useCallMove(): void {
     };
   }, [mailbox]);
 
-  const bleOn = useCallMoveStore((s) => s.handoff.bleOptIn);
+  // On the account (the PBX's `ble_opt_in`) and on this computer, which only
+  // its own switch sets, so an opt-in made on a phone never makes this
+  // computer ask the OS for Bluetooth by itself.
+  const bleAccountOn = useCallMoveStore((s) => s.handoff.bleOptIn);
+  const bleLocalOn = useErgonomicsStore((s) => s.bleProximity);
+  const bleOn = bleAccountOn && bleLocalOn;
   const bleAvailable = useCallMoveStore((s) => s.bleAvailable);
   useEffect(() => {
-    void syncBleScanning(mailbox, bleOn, bleAvailable);
+    void syncBle(mailbox, bleOn, bleAvailable);
   }, [mailbox, bleOn, bleAvailable]);
 
   // A suggestion is about the call held here: once no call is, it is stale.

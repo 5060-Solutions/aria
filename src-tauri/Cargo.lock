@@ -196,7 +196,9 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "bytes",
+ "chrono",
  "dirs",
+ "dispatch2",
  "env_logger",
  "futures-util",
  "hex",
@@ -207,6 +209,7 @@ dependencies = [
  "md-5 0.11.0",
  "objc2",
  "objc2-contacts",
+ "objc2-core-bluetooth",
  "objc2-foundation",
  "objc2-intents",
  "objc2-local-authentication",
@@ -3896,6 +3899,18 @@ checksum = "5a89f2ec274a0cf4a32642b2991e8b351a404d290da87bb6a9a9d8632490bd1c"
 dependencies = [
  "bitflags 2.13.2",
  "objc2",
+]
+
+[[package]]
+name = "objc2-core-bluetooth"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79b30b9eacc37434a61377866f68b27acef9fa5496f25cc9ca8b2549032e0394"
+dependencies = [
+ "bitflags 2.13.2",
+ "dispatch2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]

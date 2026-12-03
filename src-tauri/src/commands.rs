@@ -2526,23 +2526,184 @@ pub async fn pbx_me_extension_id(
     crate::pbx_me::extension_id(&state, &mailbox, &password).await
 }
 
-/// Whether this build and machine can hear Bluetooth proximity tokens.
+/// Whether this build and machine can do Bluetooth proximity (scan and advertise).
 #[tauri::command]
 pub fn ble_available(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> bool {
     ble.available()
 }
 
 /// Start or stop hearing nearby devices' tokens (only while the person has
-/// opted in to Bluetooth proximity).
+/// opted in to Bluetooth proximity and is signed in). Starting is what makes
+/// the OS ask for Bluetooth permission.
 #[tauri::command]
 pub fn ble_set_scanning(on: bool, ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Result<(), String> {
     ble.set_scanning(on).map_err(|e| e.to_string())
 }
 
-/// The tokens heard lately, for the next proximity report.
+/// The tokens to send with the next proximity report: what was heard lately,
+/// as `ble_seen` entries, or nothing when a report with tokens went out less
+/// than ten seconds ago.
 #[tauri::command]
-pub fn ble_sightings(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Vec<String> {
+pub fn ble_sightings(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Vec<crate::ble::Seen> {
     ble.sightings()
+}
+
+/// Where this device's token comes from: `GET /me/devices/current/ble-token`
+/// for one account, through the same session as every other `me` route.
+struct PbxTokenSource {
+    mailbox: Mailbox,
+    bindings: std::sync::Arc<PbxBindings>,
+    state: std::sync::Arc<VoicemailState>,
+}
+
+impl crate::ble::TokenSource for PbxTokenSource {
+    fn fetch(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::ble::FetchResult> + Send + '_>> {
+        use crate::ble::FetchResult;
+        Box::pin(async move {
+            let Ok(mailbox) = self.bindings.resolve(&self.mailbox.account_id) else {
+                return FetchResult::Failed;
+            };
+            let Ok(password) = messaging_password(&mailbox.account_id).await else {
+                return FetchResult::Failed;
+            };
+            let path = format!(
+                "/me/devices/current/ble-token?sip_instance={}",
+                format!("urn:uuid:{}", crate::sip::instance_id()).replace(':', "%3A")
+            );
+            match crate::pbx_me::request(&self.state, &mailbox, &password, "GET", &path, None).await {
+                Ok(v) => crate::ble::parse_issued(&v).map_or(FetchResult::Failed, FetchResult::Issued),
+                Err(e) => match e.status {
+                    Some(403) => FetchResult::OptedOut,
+                    Some(404) => FetchResult::Gone,
+                    Some(429) => FetchResult::RateLimited,
+                    _ => FetchResult::Failed,
+                },
+            }
+        })
+    }
+}
+
+/// Sends the proximity report (`POST /me/devices/current/proximity`) for one
+/// account from the backend: the network hash and the Bluetooth tokens heard,
+/// through the same session as every other `me` route. Run on a timer of the
+/// backend, so a hidden or minimized window does not slow it.
+struct PbxReporter {
+    mailbox: Mailbox,
+    bindings: std::sync::Arc<PbxBindings>,
+    state: std::sync::Arc<VoicemailState>,
+}
+
+impl crate::ble::Reporter for PbxReporter {
+    fn report(
+        &self,
+        seen: Vec<crate::ble::Seen>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::ble::ReportOutcome> + Send + '_>> {
+        use crate::ble::ReportOutcome;
+        Box::pin(async move {
+            let Ok(mailbox) = self.bindings.resolve(&self.mailbox.account_id) else {
+                return ReportOutcome::Failed;
+            };
+            let Ok(password) = messaging_password(&mailbox.account_id).await else {
+                return ReportOutcome::Failed;
+            };
+            // A network hash that cannot be made costs only itself.
+            let hash = match crate::pbx_me::extension_id(&self.state, &mailbox, &password).await {
+                Ok(extension_id) => {
+                    tokio::task::spawn_blocking(move || crate::desktop_context::network_fingerprint(&extension_id))
+                        .await
+                        .ok()
+                        .flatten()
+                }
+                Err(_) => None,
+            };
+            let mut body = serde_json::Map::new();
+            if let Some(h) = hash {
+                body.insert("network_hash".into(), h.into());
+            }
+            if !seen.is_empty() {
+                body.insert("ble_seen".into(), serde_json::to_value(&seen).unwrap_or_default());
+            }
+            if body.is_empty() {
+                return ReportOutcome::Sent;
+            }
+            let path = format!(
+                "/me/devices/current/proximity?sip_instance={}",
+                format!("urn:uuid:{}", crate::sip::instance_id()).replace(':', "%3A")
+            );
+            match crate::pbx_me::request(
+                &self.state,
+                &mailbox,
+                &password,
+                "POST",
+                &path,
+                Some(serde_json::Value::Object(body)),
+            )
+            .await
+            {
+                Ok(_) => ReportOutcome::Sent,
+                Err(e) if e.status == Some(403) => ReportOutcome::OptedOut,
+                Err(_) => ReportOutcome::Failed,
+            }
+        })
+    }
+}
+
+/// Start or stop reporting proximity from the backend for `mailbox` (while
+/// the person has opted in and is signed in): every 12 seconds the tokens
+/// heard, and at least every minute the network, whatever the window is doing.
+#[tauri::command]
+pub async fn ble_set_reporting(
+    on: bool,
+    mailbox: Option<Mailbox>,
+    ble: State<'_, std::sync::Arc<crate::ble::BleState>>,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+) -> Result<(), String> {
+    let reporter = mailbox.map(|mailbox| {
+        std::sync::Arc::new(PbxReporter {
+            mailbox,
+            bindings: std::sync::Arc::clone(&bindings),
+            state: std::sync::Arc::clone(&state),
+        }) as std::sync::Arc<dyn crate::ble::Reporter>
+    });
+    ble.set_reporting(on, reporter).await;
+    Ok(())
+}
+
+/// What the Bluetooth settings show of the radio: the last refusal of
+/// scanning and advertising, and whether the PBX said the person opted out.
+#[tauri::command]
+pub fn ble_status(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> crate::ble::BleStatus {
+    ble.status()
+}
+
+/// The webview's own proximity report (on focus, say) reached the PBX with
+/// the tokens `ble_sightings` gave: no more tokens for ten seconds.
+#[tauri::command]
+pub fn ble_mark_reported(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) {
+    ble.mark_reported();
+}
+
+/// Start or stop advertising this device's token, fetched from the PBX and
+/// rotated every 15 minutes (only while the person has opted in and is signed
+/// in). Starting is what makes the OS ask for Bluetooth permission.
+#[tauri::command]
+pub async fn ble_set_advertising(
+    on: bool,
+    mailbox: Option<Mailbox>,
+    ble: State<'_, std::sync::Arc<crate::ble::BleState>>,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+) -> Result<(), String> {
+    let source = mailbox.map(|mailbox| {
+        std::sync::Arc::new(PbxTokenSource {
+            mailbox,
+            bindings: std::sync::Arc::clone(&bindings),
+            state: std::sync::Arc::clone(&state),
+        }) as std::sync::Arc<dyn crate::ble::TokenSource>
+    });
+    ble.set_advertising(on, source).await;
+    Ok(())
 }
 
 // ── Which PBX API an account's password may go to ───────────────────────────

@@ -670,8 +670,14 @@
     "autoMoveOnLock": "Anruf beim Sperren dieses Computers verschieben",
     "autoMoveOnLockHint": "Wenn Sie diesen Computer während eines Anrufs sperren, wechselt der Anruf auf Ihr Telefon.",
     "ble": "Bluetooth-Nähe",
-    "bleUnavailable": "In der Desktop-App noch nicht verfügbar.",
-    "bleHint": "Lässt diesen Computer deine anderen Geräte in der Nähe über Bluetooth erkennen. Standardmäßig aus.",
+    "bleUnavailable": "Auf diesem Computer nicht verfügbar.",
+    "bleHint": "Lässt diesen Computer und deine anderen Geräte einander über Bluetooth erkennen, damit ein Anruf auf das Gerät in deiner Nähe wechseln kann. Beim Einschalten fragt dieser Computer nach der Bluetooth-Berechtigung, und die Einstellung gilt für alle deine Geräte. Standardmäßig aus.",
+    "bleLimits": "Aria sendet einen Code, der sich alle 15 Minuten ändert. Wann sich die Funkadresse ändert, entscheidet aber die Bluetooth-Hardware dieses Computers, sodass jemand in der Nähe das Gerät eine Weile wiedererkennen könnte. Ein iPhone, das gesperrt ist oder im Hintergrund läuft, bemerkt diesen Computer möglicherweise nicht.",
+    "bleProblemPermission": "Bluetooth ist für Aria ausgeschaltet. Erlaube es in den Bluetooth-Datenschutzeinstellungen deines Computers.",
+    "bleProblemRestricted": "Bluetooth ist auf diesem Computer eingeschränkt, daher kann Aria es nicht nutzen.",
+    "bleProblemNoRadio": "Dieser Computer hat kein Bluetooth, oder es ist ausgeschaltet.",
+    "bleProblemOther": "Bluetooth konnte auf diesem Computer nicht gestartet werden.",
+    "bleAdvertisingFailed": "Das Senden per Bluetooth funktioniert auf diesem Computer nicht.",
     "devicesUnavailable": "Deine anderen Geräte konnten nicht von der PBX gelesen werden. Prüfe die Verbindung und versuche es erneut."
   },
   "search": {

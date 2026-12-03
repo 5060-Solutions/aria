@@ -22,11 +22,14 @@ import {
   moveFailureKey,
   parseActiveCalls,
   parseDevices,
+  NO_BLE_STATUS,
+  parseBleStatus,
   parseHandoff,
   parseSuggestion,
   pendingActive,
   startedAtMs,
   type ActiveElsewhereCall,
+  type BleStatus,
   type CallEvent,
   type Device,
   type HandoffSettings,
@@ -79,8 +82,10 @@ interface CallMoveState {
   suggestion: HandoffSuggestion | null;
   handoff: HandoffSettings;
   handoffLoaded: boolean;
-  /** Whether this computer can hear Bluetooth proximity tokens (a property of the build, not the account). */
+  /** Whether this computer can scan and advertise for Bluetooth proximity (a property of the platform, not the account). */
   bleAvailable: boolean;
+  /** The radio's refusals, as the backend last said. */
+  bleStatus: BleStatus;
 
   /** Make the store the given account's: anything from another account is dropped. */
   forAccount: (accountId: string | null) => void;
@@ -112,8 +117,11 @@ interface CallMoveState {
   clearMovedTo: () => void;
   loadHandoff: (mailbox: Mailbox) => Promise<void>;
   saveHandoff: (mailbox: Mailbox, next: HandoffSettings) => Promise<void>;
-  /** Ask the desktop whether it can hear Bluetooth proximity tokens. */
+  /** Ask the desktop whether it can do Bluetooth proximity. */
   loadBle: () => Promise<void>;
+  /** Read the radio's status (refusals, an opt-out) from the desktop. */
+  loadBleStatus: () => Promise<void>;
+  setBleStatus: (status: BleStatus) => void;
 }
 
 const EMPTY = {
@@ -132,6 +140,7 @@ const EMPTY = {
 export const useCallMoveStore = create<CallMoveState>((set, get) => ({
   accountId: null,
   bleAvailable: false,
+  bleStatus: NO_BLE_STATUS,
   ...EMPTY,
 
   forAccount: (accountId) => {
@@ -384,6 +393,16 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
       log.warn("[callMove] Bluetooth availability not read:", e);
     }
   },
+
+  loadBleStatus: async () => {
+    try {
+      set({ bleStatus: parseBleStatus(await invoke<unknown>("ble_status")) });
+    } catch (e) {
+      log.warn("[callMove] Bluetooth status not read:", e);
+    }
+  },
+
+  setBleStatus: (status) => set({ bleStatus: status }),
 
   saveHandoff: async (mailbox, next) => {
     const before = get().handoff;

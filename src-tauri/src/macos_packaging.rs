@@ -83,6 +83,18 @@ fn the_focus_entitlements_add_exactly_the_restricted_keys_to_the_base() {
         .starts_with("<true/>"));
 }
 
+/// Bluetooth proximity needs the hardened runtime's Bluetooth resource access
+/// (an ordinary entitlement, so it belongs in the base set and travels into the
+/// focus set with the rest) and the usage string macOS shows when asking.
+#[test]
+fn bluetooth_proximity_has_its_entitlement_and_usage_string() {
+    const BLUETOOTH: &str = "com.apple.security.device.bluetooth";
+    assert!(!RESTRICTED.contains(&BLUETOOTH));
+    assert!(keys(BASE_ENTITLEMENTS).iter().any(|k| k == BLUETOOTH));
+    assert!(keys(FOCUS_ENTITLEMENTS).iter().any(|k| k == BLUETOOTH));
+    assert!(keys(INFO_PLIST).iter().any(|k| k == "NSBluetoothAlwaysUsageDescription"));
+}
+
 #[test]
 fn the_hardened_runtime_grants_no_code_loading_exceptions_in_either_set() {
     for set in [BASE_ENTITLEMENTS, FOCUS_ENTITLEMENTS] {

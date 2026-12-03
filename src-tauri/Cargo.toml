@@ -41,6 +41,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
+# rotates_at in the PBX's ble-token answer is RFC 3339.
+chrono = { version = "0.4", default-features = false }
 log = "0.4"
 env_logger = "0.11"
 # Shared SIP protocol utilities
@@ -98,10 +100,13 @@ keyring = { version = "3", features = ["apple-native"] }
 # Contacts.framework, for importing the address book (system_contacts.rs).
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSError", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSProcessInfo", "NSString", "NSValue"] }
 objc2-contacts = { version = "0.3", default-features = false, features = ["std", "block2", "CNContact", "CNFetchRequest", "CNContactFetchRequest", "CNContactStore", "CNLabeledValue", "CNPhoneNumber"] }
 # Intents.framework, for INFocusStatusCenter (the Focus state, focus.rs).
 objc2-intents = { version = "0.3", default-features = false, features = ["std", "block2", "INFocusStatus", "INFocusStatusCenter"] }
+# CoreBluetooth, for the Bluetooth proximity scanner and advertiser (ble/macos.rs).
+objc2-core-bluetooth = { version = "0.3", default-features = false, features = ["std", "dispatch2", "CBAdvertisementData", "CBCentralManager", "CBCentralManagerConstants", "CBPeripheralManager", "CBManager", "CBPeripheral", "CBPeer", "CBUUID", "CBDefines"] }
+dispatch2 = { version = "0.3", default-features = false, features = ["alloc", "objc2"] }
 # LocalAuthentication.framework, for the app lock prompt (app_lock.rs).
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
 
@@ -110,7 +115,8 @@ keyring = { version = "3", features = ["windows-native"] }
 # Windows Hello through UserConsentVerifier, for the app lock (app_lock.rs),
 # and Windows.UI.Shell.FocusSessionManager for the Focus state (focus.rs).
 # Same version tauri already pulls in.
-windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "UI_Shell", "Win32_Foundation", "Win32_System_WinRT"] }
+# The Bluetooth LE advertisement publisher and watcher for Bluetooth proximity (ble/winrt.rs).
+windows = { version = "0.62", features = ["Devices_Bluetooth", "Devices_Bluetooth_Advertisement", "Foundation", "Foundation_Collections", "Security_Credentials_UI", "Storage_Streams", "UI_Shell", "Win32_Foundation", "Win32_System_WinRT"] }
 # IAsyncOperation and AsyncStatus live in windows-future since windows 0.61.
 windows-future = "0.3"
 

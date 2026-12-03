@@ -309,15 +309,65 @@ export function withSipInstance(path: string, sipInstance: string): string {
   return `${path}?sip_instance=${encodeURIComponent(sipInstance)}`;
 }
 
+/** One Bluetooth token this computer heard: 24 hex digits, whole seconds since, and the signal. */
+export interface BleSeen {
+  token: string;
+  age_secs: number;
+  rssi?: number;
+}
+
+/** Why the OS will not let Bluetooth proximity run (the backend's `Problem`). */
+export type BleProblem = "permission" | "restricted" | "noRadio" | "other";
+
+/** What the backend says of the Bluetooth radio (`ble_status`, and the `ble-status` event). */
+export interface BleStatus {
+  scanProblem: BleProblem | null;
+  advertisingProblem: BleProblem | null;
+  /** The PBX said (403) the person turned Bluetooth proximity off. */
+  optedOut: boolean;
+}
+
+export const NO_BLE_STATUS: BleStatus = { scanProblem: null, advertisingProblem: null, optedOut: false };
+
+/** Read a status from the backend, tolerating anything else as "nothing wrong". */
+export function parseBleStatus(raw: unknown): BleStatus {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const problem = (v: unknown): BleProblem | null =>
+    v === "permission" || v === "restricted" || v === "noRadio" || v === "other" ? v : null;
+  return { scanProblem: problem(o.scanProblem), advertisingProblem: problem(o.advertisingProblem), optedOut: o.optedOut === true };
+}
+
+/**
+ * What the settings hint should say: a refusal of scanning (permission, no
+ * radio) first, since nothing works without it, else that advertising is not
+ * working, else nothing. A turned-off setting needs no hint.
+ */
+export function bleHintFor(status: BleStatus): BleProblem | "advertising" | null {
+  return status.scanProblem ?? (status.advertisingProblem ? "advertising" : null);
+}
+
+/** Most `ble_seen` entries one report may carry. */
+export const MAX_BLE_SEEN = 32;
+
 /**
  * Body of `POST /me/devices/current/proximity`: a network hash (never raw
  * network details; absent with no IPv4 route) and the Bluetooth tokens this
- * computer heard. The PBX matches the tokens only among the person's own devices.
+ * computer heard, each with its age. The PBX matches the tokens only among the
+ * person's own devices. With no tokens `ble_seen` is left out, so the report is
+ * the network-only one that the PBX never throttles.
  */
-export function proximityBody(networkHash: string | null, bleSeen: string[] = []) {
+export function proximityBody(networkHash: string | null, bleSeen: BleSeen[] = []) {
   return {
     ...(networkHash ? { network_hash: networkHash } : {}),
-    ble_seen: bleSeen.map((token) => ({ token })),
+    ...(bleSeen.length > 0
+      ? {
+          ble_seen: bleSeen.slice(0, MAX_BLE_SEEN).map(({ token, age_secs, rssi }) => ({
+            token,
+            age_secs,
+            ...(typeof rssi === "number" ? { rssi } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

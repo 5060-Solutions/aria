@@ -670,8 +670,14 @@
     "autoMoveOnLock": "Mover la llamada al bloquear este equipo",
     "autoMoveOnLockHint": "Si bloqueas este equipo durante una llamada, la llamada pasa a tu teléfono.",
     "ble": "Proximidad por Bluetooth",
-    "bleUnavailable": "Aún no está disponible en la aplicación de escritorio.",
-    "bleHint": "Permite que este equipo detecte tus otros dispositivos cercanos por Bluetooth. Desactivado por defecto.",
+    "bleUnavailable": "No disponible en este equipo.",
+    "bleHint": "Permite que este equipo y tus otros dispositivos se detecten entre sí por Bluetooth, para que una llamada pueda pasar al dispositivo que tienes cerca. Al activarlo, este equipo pide permiso de Bluetooth, y se aplica a todos tus dispositivos. Desactivado por defecto.",
+    "bleLimits": "Aria envía un código que cambia cada 15 minutos, pero es el hardware Bluetooth de este equipo el que decide cuándo cambia su dirección de radio, así que alguien cerca podría reconocer el mismo dispositivo durante un tiempo. Un iPhone bloqueado o en segundo plano puede no detectar este equipo.",
+    "bleProblemPermission": "Bluetooth está desactivado para Aria. Permítelo en los ajustes de privacidad de Bluetooth de tu equipo.",
+    "bleProblemRestricted": "Bluetooth está restringido en este equipo, así que Aria no puede usarlo.",
+    "bleProblemNoRadio": "Este equipo no tiene Bluetooth o está desactivado.",
+    "bleProblemOther": "No se pudo iniciar Bluetooth en este equipo.",
+    "bleAdvertisingFailed": "La difusión por Bluetooth no funciona en este equipo.",
     "devicesUnavailable": "No se pudieron leer tus otros dispositivos desde la PBX. Comprueba la conexión e inténtalo de nuevo."
   },
   "search": {

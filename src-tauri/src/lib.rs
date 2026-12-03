@@ -244,7 +244,10 @@ pub fn run() {
         .manage(std::sync::Arc::new(voicemail::VoicemailState::new()))
         .manage(messaging::MessagingLive::default())
         .manage(headset::HeadsetControl::default())
-        .manage(std::sync::Arc::new(ble::BleState::new(Box::new(ble::NoScanner))))
+        .manage(std::sync::Arc::new({
+            let (scanner, advertiser) = ble::platform();
+            ble::BleState::new(scanner, advertiser).with_activity(ble::platform_activity())
+        }))
         .manage(std::sync::Arc::new(captions::CaptionManager::new(
             app_data_root().map(|d| d.join("captions.json")),
         )))
@@ -261,6 +264,13 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 sip_manager.start_background_tasks();
             });
+
+            // Tell the settings screen when the Bluetooth radio's status changes
+            // (a refusal, an advertisement Windows aborted, an opt-out).
+            let ble_handle = app.handle().clone();
+            app.state::<std::sync::Arc<ble::BleState>>().set_notifier(std::sync::Arc::new(move |status| {
+                let _ = ble_handle.emit("ble-status", status);
+            }));
 
             // Set up event forwarding from SIP manager to frontend ONCE at startup
             let app_handle = app.handle().clone();
@@ -592,7 +602,11 @@ pub fn run() {
             commands::network_fingerprint,
             commands::ble_available,
             commands::ble_set_scanning,
+            commands::ble_set_advertising,
             commands::ble_sightings,
+            commands::ble_set_reporting,
+            commands::ble_status,
+            commands::ble_mark_reported,
             commands::pbx_bind,
             mcp::mcp_get_config,
             mcp::mcp_set_config,

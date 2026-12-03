@@ -9,6 +9,8 @@ import { create } from "zustand";
 
 export const HEADSET_CONTROL_KEY = "aria_headset_control";
 export const FOCUS_DND_KEY = "aria_focus_dnd";
+/** This computer's own yes to Bluetooth proximity: the account setting alone never makes it ask the OS for Bluetooth. */
+export const BLE_PROXIMITY_KEY = "aria_ble_proximity";
 
 function readFlag(key: string): boolean {
   try {
@@ -30,13 +32,16 @@ function writeFlag(key: string, value: boolean): void {
 interface ErgonomicsState {
   headsetControl: boolean;
   focusDnd: boolean;
+  bleProximity: boolean;
   setHeadsetControl: (on: boolean) => void;
   setFocusDnd: (on: boolean) => void;
+  setBleProximity: (on: boolean) => void;
 }
 
 export const useErgonomicsStore = create<ErgonomicsState>((set) => ({
   headsetControl: readFlag(HEADSET_CONTROL_KEY),
   focusDnd: readFlag(FOCUS_DND_KEY),
+  bleProximity: readFlag(BLE_PROXIMITY_KEY),
   setHeadsetControl: (on) => {
     writeFlag(HEADSET_CONTROL_KEY, on);
     set({ headsetControl: on });
@@ -44,5 +49,9 @@ export const useErgonomicsStore = create<ErgonomicsState>((set) => ({
   setFocusDnd: (on) => {
     writeFlag(FOCUS_DND_KEY, on);
     set({ focusDnd: on });
+  },
+  setBleProximity: (on) => {
+    writeFlag(BLE_PROXIMITY_KEY, on);
+    set({ bleProximity: on });
   },
 }));
