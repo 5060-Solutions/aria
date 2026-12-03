@@ -698,7 +698,10 @@
     "errOffline": "Cet appareil est hors ligne ou ne peut pas passer d'appels pour le moment.",
     "errRules": "Vos règles d'appel n'autorisent pas cet appel. Les numéros d'urgence ne peuvent pas être composés ainsi ; composez-les directement sur le téléphone.",
     "errLimit": "Trop d'appels ont été lancés récemment. Patientez un instant et réessayez.",
-    "errGeneric": "L'appel n'a pas pu être lancé depuis un autre appareil."
+    "errGeneric": "L'appel n'a pas pu être lancé depuis un autre appareil.",
+    "busyHere": "L'appel n'a pas pu être passé depuis cet ordinateur : vous êtes déjà en communication",
+    "statusUnknown": "Le PBX a donné une réponse que cette application ne comprend pas, donc l'appel depuis {{device}} ne peut pas être suivi.",
+    "statusDenied": "Le PBX n'a pas permis à cette application de lire l'état de l'appel depuis {{device}}. Il est peut-être encore en cours."
   },
   "search": {
     "title": "Rechercher",

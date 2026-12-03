@@ -41,6 +41,11 @@ describe("an originate leg", () => {
     expect(f.originateId).toBeUndefined();
   });
 
+  it("is muted, and rings unmuted when it could not be answered", () => {
+    expect(originateCallFields(o, "pbx").muted).toBe(true);
+    expect(ringInstead("sip:x@pbx", undefined).muted).toBe(false);
+  });
+
   it("plays no ringback tone", () => {
     expect(shouldPlayRingback(originateCallFields(o, "pbx"))).toBe(false);
     expect(shouldPlayRingback({ state: "dialing" })).toBe(true);

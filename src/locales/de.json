@@ -698,7 +698,10 @@
     "errOffline": "Dieses Gerät ist offline oder kann derzeit keine Anrufe tätigen.",
     "errRules": "Ihre Anrufregeln erlauben diesen Anruf nicht. Notrufnummern können so nicht gewählt werden; wählen Sie sie direkt am Telefon.",
     "errLimit": "Zu viele Anrufe wurden kürzlich gestartet. Warten Sie einen Moment und versuchen Sie es erneut.",
-    "errGeneric": "Der Anruf konnte nicht von einem anderen Gerät gestartet werden."
+    "errGeneric": "Der Anruf konnte nicht von einem anderen Gerät gestartet werden.",
+    "busyHere": "Der Anruf konnte von diesem Computer nicht aufgebaut werden: Sie telefonieren bereits",
+    "statusUnknown": "Die PBX hat eine Antwort gegeben, die diese App nicht versteht. Der Anruf von {{device}} kann deshalb nicht verfolgt werden.",
+    "statusDenied": "Die PBX hat dieser App nicht erlaubt, den Stand des Anrufs von {{device}} zu lesen. Er läuft möglicherweise noch."
   },
   "search": {
     "title": "Suche",

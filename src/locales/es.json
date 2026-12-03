@@ -698,7 +698,10 @@
     "errOffline": "Ese dispositivo está sin conexión o no puede hacer llamadas ahora mismo.",
     "errRules": "Tus reglas de llamadas no permiten esta llamada. Los números de emergencia no se pueden marcar así; márcalos en el propio teléfono.",
     "errLimit": "Se iniciaron demasiadas llamadas hace poco. Espera un momento e inténtalo de nuevo.",
-    "errGeneric": "No se pudo iniciar la llamada desde otro dispositivo."
+    "errGeneric": "No se pudo iniciar la llamada desde otro dispositivo.",
+    "busyHere": "No se pudo hacer la llamada desde este equipo: ya está en una llamada",
+    "statusUnknown": "La PBX dio una respuesta que esta aplicación no entiende, así que no se puede seguir la llamada desde {{device}}.",
+    "statusDenied": "La PBX no permitió a esta aplicación leer cómo va la llamada desde {{device}}. Puede que siga en curso."
   },
   "search": {
     "title": "Buscar",

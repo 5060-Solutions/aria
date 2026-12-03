@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useCallMoveStore } from "../../stores/callMoveStore";
 import { useCallFromDeviceStore } from "../../stores/callFromDeviceStore";
 import { useMoveMailbox } from "../../hooks/useCallMove";
-import { destinationOf, placeableDevices } from "../../utils/callFromDevice";
+import { destinationOf, offerable, placeableDevices } from "../../utils/callFromDevice";
 
 /**
  * "Call from <device>": rings another of the user's devices through the PBX and
@@ -23,7 +23,8 @@ export function CallFromDeviceMenu({ target, size = "small" }: { target: string;
   const [failed, setFailed] = useState(false);
   const destination = destinationOf(target);
 
-  if (!mailbox || !destination) return null;
+  // An emergency number is dialed on the phone itself, never through the PBX.
+  if (!mailbox || !offerable(destination)) return null;
 
   const open = async (el: HTMLElement) => {
     setAnchor(el);

@@ -305,6 +305,40 @@ async fn a_refer_to_another_number_is_refused_and_nothing_is_dialed() {
 }
 
 #[tokio::test]
+async fn a_refer_to_the_right_number_at_another_host_is_refused() {
+    let (_mgr, seen, sock, pbx, client, ok) = answered_originate("13035550100").await;
+    let invites_before = seen.lock().unwrap().invites.len();
+
+    sock.send_to(
+        refer(pbx, client, &ok, 2, "sip:+13035550100@evil.test").as_bytes(),
+        client,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    assert!(reply_codes(&seen, "REFER")
+        .iter()
+        .any(|l| l.contains(" 403 ")));
+    assert_eq!(seen.lock().unwrap().invites.len(), invites_before);
+
+    // The account's own domain still works: the mark was not used up.
+    sock.send_to(
+        refer(pbx, client, &ok, 3, "sip:+13035550100@harness.lan").as_bytes(),
+        client,
+    )
+    .await
+    .unwrap();
+    wait_for_seen(
+        &seen,
+        Duration::from_secs(3),
+        "the REFER to the domain was not followed",
+        |s| s.invites.len() > invites_before,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_refer_on_an_ordinary_call_is_still_followed() {
     // Click-to-call: an unmarked call's REFER goes through as before.
     let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;

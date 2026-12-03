@@ -12,6 +12,8 @@ import {
   originateOutcome,
   parseOriginated,
   parseOriginateStatus,
+  STATUS_UNKNOWN_KEY,
+  statusReadDeniedKey,
   type OriginateStatus,
 } from "../utils/callFromDevice";
 
@@ -109,14 +111,22 @@ export const useCallFromDeviceStore = create<CallFromDeviceState>((set, get) => 
         return;
       }
       get().dismiss();
-      if (outcome === "done") {
+      if (outcome === "unreadable") {
+        notifyError(i18n.t(STATUS_UNKNOWN_KEY, { device: p.device }));
+      } else if (outcome === "done") {
         useToastStore.getState().show(i18n.t("callFromDevice.connected", { device: p.device }), "success");
       } else if (status === "failed" || status === "expired") {
         notifyError(i18n.t(originateFailedKey(status), { device: p.device }));
       }
     } catch (e) {
-      // Not a signal: the limit runs on regardless.
       log.warn("[callFromDevice] status not read:", e);
+      // The PBX refusing to answer for this call is final: say so now. Any
+      // other failure is not a signal, and the limit runs on regardless.
+      const denied = statusReadDeniedKey(statusOf(e));
+      if (denied && get().progress?.callId === p.callId) {
+        get().dismiss();
+        notifyError(i18n.t(denied, { device: p.device }));
+      }
     }
   },
 

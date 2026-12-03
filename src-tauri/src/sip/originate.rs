@@ -79,10 +79,11 @@ pub fn invite_mark(header: Option<&str>, trusted: bool) -> Option<Originate> {
     header.and_then(parse)
 }
 
-/// The digits of a number or of a URI's user part, for comparing spellings:
-/// `+1 (303) 555-0100`, `sip:+13035550100@pbx` and `tel:+13035550100` all
-/// give `13035550100`. A leading North American `1` is dropped from an
-/// eleven-digit number so `3035550100` matches it too.
+/// The dialable characters of a number or of a URI's user part, for comparing
+/// spellings: `+1 (303) 555-0100`, `sip:+13035550100@pbx` and
+/// `tel:+13035550100` all give `3035550100`. `*` and `#` are kept, so a feature
+/// code is never mistaken for a different number. A leading North American
+/// `1` is dropped from an eleven-digit number so `3035550100` matches it too.
 pub fn digits(value: &str) -> String {
     let value = value.trim();
     let user = match value.split_once(':') {
@@ -96,19 +97,49 @@ pub fn digits(value: &str) -> String {
     // The user part: before the host, and before any parameters.
     let user = user.split('@').next().unwrap_or_default();
     let user = user.split(';').next().unwrap_or_default();
-    let d: String = user.chars().filter(char::is_ascii_digit).collect();
+    let d: String = user
+        .chars()
+        .filter(|c| c.is_ascii_digit() || matches!(c, '*' | '#'))
+        .collect();
     match d.strip_prefix('1') {
-        Some(rest) if d.len() == 11 => rest.to_string(),
+        Some(rest) if d.len() == 11 && d.chars().all(|c| c.is_ascii_digit()) => rest.to_string(),
         _ => d,
     }
 }
 
+/// The host of a `sip:`/`sips:` URI, lower case and without port or
+/// parameters; `None` for a `tel:` URI or one with no host.
+pub fn uri_host(value: &str) -> Option<String> {
+    let value = value.trim().trim_matches(['<', '>']);
+    let (scheme, rest) = value.split_once(':')?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "sip" | "sips") {
+        return None;
+    }
+    let (_, host) = rest.split_once('@')?;
+    let host = host.split([';', '?']).next().unwrap_or_default();
+    host_only(host)
+}
+
+/// A configured host (`pbx.example.com`, `pbx.example.com:5061`, `[::1]:5060`)
+/// as a bare lower-case name.
+pub fn host_only(value: &str) -> Option<String> {
+    let value = value.trim();
+    let host = match value.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => value.split(':').next().unwrap_or_default(),
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 impl Originate {
     /// Decide a REFER on this call. Only the first one whose target is the
-    /// marked destination is followed.
-    pub fn judge_refer(&mut self, refer_to: &str) -> ReferVerdict {
+    /// marked destination, at the account's own domain or registrar
+    /// (`hosts`), is followed: the PBX dials through itself, so a REFER to
+    /// another host is not the PBX's.
+    pub fn judge_refer(&mut self, refer_to: &str, hosts: &[String]) -> ReferVerdict {
         let want = digits(&self.to);
-        if self.followed || want.is_empty() || digits(refer_to) != want {
+        let host_ok = uri_host(refer_to).is_some_and(|h| hosts.contains(&h));
+        if self.followed || want.is_empty() || digits(refer_to) != want || !host_ok {
             return ReferVerdict::Refuse;
         }
         self.followed = true;
@@ -176,15 +207,55 @@ mod tests {
         assert_eq!(digits("sip:alice@pbx"), "");
     }
 
+    fn hosts() -> Vec<String> {
+        vec!["pbx.example.com".into(), "sip.example.net".into()]
+    }
+
+    #[test]
+    fn feature_codes_keep_their_star_and_hash() {
+        assert_ne!(digits("*67"), digits("67"));
+        assert_ne!(digits("sip:*72@pbx"), digits("sip:72@pbx"));
+        assert_eq!(digits("sip:#21@pbx"), "#21");
+        assert_eq!(digits("*98"), "*98");
+        let mut m = parse(&format!("{ID};to=*67")).unwrap();
+        assert_eq!(
+            m.judge_refer("sip:67@pbx.example.com", &hosts()),
+            ReferVerdict::Refuse
+        );
+        assert_eq!(
+            m.judge_refer("sip:*67@pbx.example.com", &hosts()),
+            ReferVerdict::Follow
+        );
+    }
+
+    #[test]
+    fn the_host_of_a_uri_is_read_without_port_or_parameters() {
+        assert_eq!(
+            uri_host("sip:1002@PBX.Example.com:5061;user=phone").as_deref(),
+            Some("pbx.example.com")
+        );
+        assert_eq!(
+            uri_host("<sips:1002@[2001:db8::1]:5061>").as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(uri_host("tel:+13035550100"), None);
+        assert_eq!(uri_host("sip:1002"), None);
+        assert_eq!(
+            host_only("pbx.example.com:5060").as_deref(),
+            Some("pbx.example.com")
+        );
+        assert_eq!(host_only(""), None);
+    }
+
     #[test]
     fn the_matching_refer_is_followed_once() {
         let mut m = parse(&format!("{ID};to=13035550100")).unwrap();
         assert_eq!(
-            m.judge_refer("sip:+13035550100@pbx.example.com"),
+            m.judge_refer("sip:+13035550100@pbx.example.com", &hosts()),
             ReferVerdict::Follow
         );
         assert_eq!(
-            m.judge_refer("sip:+13035550100@pbx.example.com"),
+            m.judge_refer("sip:+13035550100@pbx.example.com", &hosts()),
             ReferVerdict::Refuse,
             "a second REFER is not part of the originate"
         );
@@ -193,8 +264,38 @@ mod tests {
     #[test]
     fn another_target_is_refused_and_does_not_use_up_the_mark() {
         let mut m = parse(&format!("{ID};to=1002")).unwrap();
-        assert_eq!(m.judge_refer("sip:900@pbx"), ReferVerdict::Refuse);
-        assert_eq!(m.judge_refer("sip:alice@pbx"), ReferVerdict::Refuse);
-        assert_eq!(m.judge_refer("sip:1002@pbx"), ReferVerdict::Follow);
+        assert_eq!(
+            m.judge_refer("sip:900@pbx.example.com", &hosts()),
+            ReferVerdict::Refuse
+        );
+        assert_eq!(
+            m.judge_refer("sip:alice@pbx.example.com", &hosts()),
+            ReferVerdict::Refuse
+        );
+        assert_eq!(
+            m.judge_refer("sip:1002@pbx.example.com", &hosts()),
+            ReferVerdict::Follow
+        );
+    }
+
+    #[test]
+    fn a_refer_to_another_host_is_refused_and_does_not_use_up_the_mark() {
+        let mut m = parse(&format!("{ID};to=1002")).unwrap();
+        for target in [
+            "sip:1002@evil.test",
+            "sip:1002@pbx.example.com.evil.test",
+            "tel:1002",
+            "sip:1002",
+        ] {
+            assert_eq!(
+                m.judge_refer(target, &hosts()),
+                ReferVerdict::Refuse,
+                "{target}"
+            );
+        }
+        assert_eq!(
+            m.judge_refer("sip:1002@SIP.example.net:5061", &hosts()),
+            ReferVerdict::Follow
+        );
     }
 }

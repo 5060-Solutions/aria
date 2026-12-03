@@ -3,7 +3,9 @@ import {
   destinationOf,
   originateErrorKey,
   originateFailedKey,
+  offerable,
   originateOutcome,
+  statusReadDeniedKey,
   parseOriginated,
   parseOriginateStatus,
   placeableDevices,
@@ -44,12 +46,16 @@ describe("the PBX's answers", () => {
     expect(parseOriginated(null)).toBeNull();
   });
 
-  it("reads each status, and treats a new one as still waiting", () => {
+  it("reads each status, and reports a new or missing one as unreadable", () => {
     for (const s of ["pending", "ringing", "connected", "failed", "expired"] as const) {
       expect(parseOriginateStatus({ status: s })).toBe(s);
     }
     expect(parseOriginateStatus({ status: "dialing" })).toBe("unknown");
-    expect(originateOutcome("unknown")).toBe("waiting");
+    expect(parseOriginateStatus({})).toBe("unknown");
+    expect(parseOriginateStatus({ status: 3 })).toBe("unknown");
+    expect(parseOriginateStatus({ call: { status: "connected" } })).toBe("unknown");
+    expect(parseOriginateStatus(null)).toBe("unknown");
+    expect(originateOutcome("unknown")).toBe("unreadable");
     expect(originateOutcome("pending")).toBe("waiting");
     expect(originateOutcome("ringing")).toBe("waiting");
     expect(originateOutcome("connected")).toBe("done");
@@ -68,5 +74,23 @@ describe("the PBX's answers", () => {
     expect(originateFailedKey("expired")).toBe("callFromDevice.notAnswered");
     expect(originateFailedKey("timeout")).toBe("callFromDevice.notAnswered");
     expect(originateFailedKey("failed")).toBe("callFromDevice.failed");
+  });
+});
+
+describe("a refused status read", () => {
+  it("is final for 401, 403 and 404 only", () => {
+    for (const s of [401, 403, 404]) expect(statusReadDeniedKey(s)).toBe("callFromDevice.statusDenied");
+    for (const s of [undefined, 400, 429, 500, 503]) expect(statusReadDeniedKey(s)).toBeNull();
+  });
+});
+
+describe("offerable", () => {
+  it("is not offered for an emergency number, nor for nothing", () => {
+    for (const n of ["911", "112", "999", "000", "+911"]) expect(offerable(n)).toBe(false);
+    expect(offerable("")).toBe(false);
+  });
+
+  it("is offered for any other number, including one that only contains an emergency number", () => {
+    for (const n of ["1002", "9111", "+13035550100", "*67", "9999"]) expect(offerable(n)).toBe(true);
   });
 });

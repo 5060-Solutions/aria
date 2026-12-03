@@ -21,7 +21,7 @@ export function originateOf(p: OriginatePayload): { id: string; to: string } | n
 export function originateCallFields(
   o: { id: string; to: string },
   domain: string | undefined,
-): Pick<ActiveCall, "remoteUri" | "remoteName" | "state" | "direction" | "originateId" | "originateTo"> {
+): Pick<ActiveCall, "remoteUri" | "remoteName" | "state" | "direction" | "originateId" | "originateTo" | "muted"> {
   return {
     remoteUri: domain ? `sip:${o.to}@${domain}` : `sip:${o.to}`,
     remoteName: undefined,
@@ -29,6 +29,8 @@ export function originateCallFields(
     direction: "outbound",
     originateId: o.id,
     originateTo: o.to,
+    // Muted from the start, for good: nothing from the room goes out on this leg.
+    muted: true,
   };
 }
 
@@ -36,7 +38,7 @@ export function originateCallFields(
 export function ringInstead(
   remoteUri: string,
   remoteName: string | undefined,
-): Pick<ActiveCall, "remoteUri" | "remoteName" | "state" | "direction" | "originateId" | "originateTo"> {
+): Pick<ActiveCall, "remoteUri" | "remoteName" | "state" | "direction" | "originateId" | "originateTo" | "muted"> {
   return {
     remoteUri,
     remoteName,
@@ -44,6 +46,7 @@ export function ringInstead(
     direction: "inbound",
     originateId: undefined,
     originateTo: undefined,
+    muted: false,
   };
 }
 

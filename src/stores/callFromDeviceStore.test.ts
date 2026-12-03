@@ -94,6 +94,33 @@ describe("callFromDeviceStore", () => {
     expect(toast()).toBeNull();
   });
 
+  it("says at once when the status is one this app does not know or is missing", async () => {
+    for (const body of [{ status: "dialing" }, {}]) {
+      pbx({ "POST /me/calls": { call_id: CALL }, [statusRoute]: body });
+      await store().start(mailbox, device, "1002");
+      await vi.advanceTimersByTimeAsync(ORIGINATE_POLL_MS);
+      expect(store().progress).toBeNull();
+      expect(toast()).toMatchObject({ message: "callFromDevice.statusUnknown:iPhone", severity: "error" });
+      useToastStore.setState({ current: null, queue: [] });
+    }
+  });
+
+  it.each([401, 403, 404])("says at once when reading the status is refused with %i", async (status) => {
+    pbx({ "POST /me/calls": { call_id: CALL }, [statusRoute]: Object.assign(new Error("x"), { status }) });
+    await store().start(mailbox, device, "1002");
+    await vi.advanceTimersByTimeAsync(ORIGINATE_POLL_MS);
+    expect(store().progress).toBeNull();
+    expect(toast()).toMatchObject({ message: "callFromDevice.statusDenied:iPhone", severity: "error" });
+  });
+
+  it("keeps waiting through a server error on the status read", async () => {
+    pbx({ "POST /me/calls": { call_id: CALL }, [statusRoute]: Object.assign(new Error("x"), { status: 503 }) });
+    await store().start(mailbox, device, "1002");
+    await vi.advanceTimersByTimeAsync(ORIGINATE_POLL_MS * 2);
+    expect(store().progress?.status).toBe("pending");
+    expect(toast()).toBeNull();
+  });
+
   it.each([
     [400, "callFromDevice.errMalformed"],
     [403, "callFromDevice.errNoExtension"],

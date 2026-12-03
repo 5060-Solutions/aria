@@ -4,6 +4,7 @@
  * state and timers are in callFromDeviceStore.
  */
 import type { Device } from "./callMove";
+import { isEmergencyNumber } from "./sipUri";
 
 /** How often the call's status is read. */
 export const ORIGINATE_POLL_MS = 2_000;
@@ -26,6 +27,17 @@ export function destinationOf(target: string): string {
   return (bare.split(/[@;>?]/)[0] ?? "").replace(/\s+/g, "");
 }
 
+/**
+ * Whether "Call from another device" is offered for a destination: there must
+ * be one, and it must not be an emergency number (the PBX refuses those with a
+ * 422; this keeps the button from being there at all). Defense in depth, with
+ * the same list as `sipUri` and the backend's `sip::emergency`.
+ */
+export function offerable(destination: string): boolean {
+  if (!destination) return false;
+  return !isEmergencyNumber(destination.replace(/^\+/, ""));
+}
+
 /** `POST /me/calls` answers 201 with the PBX's id for the call. */
 export function parseOriginated(raw: unknown): string | null {
   const id = raw && typeof raw === "object" ? (raw as { call_id?: unknown }).call_id : undefined;
@@ -34,7 +46,11 @@ export function parseOriginated(raw: unknown): string | null {
 
 export type OriginateStatus = "pending" | "ringing" | "connected" | "failed" | "expired";
 
-/** `GET /tenants/{tid}/calls/{call_id}`: its status, `unknown` when it is not one this app knows. */
+/**
+ * `GET /tenants/{tid}/calls/{call_id}`: its status, `unknown` when it is not
+ * one this app knows or is missing. The one place the field is read: the
+ * response shape awaits the PBX contract (a top-level `status` for now).
+ */
 export function parseOriginateStatus(raw: unknown): OriginateStatus | "unknown" {
   const s = raw && typeof raw === "object" ? (raw as { status?: unknown }).status : undefined;
   return s === "pending" || s === "ringing" || s === "connected" || s === "failed" || s === "expired"
@@ -42,9 +58,17 @@ export function parseOriginateStatus(raw: unknown): OriginateStatus | "unknown" 
     : "unknown";
 }
 
-/** What a status means for the person watching: keep waiting, done, or failed. */
-export function originateOutcome(status: OriginateStatus | "unknown"): "waiting" | "done" | "failed" {
+/**
+ * What a status means for the person watching: keep waiting, done, failed, or
+ * unreadable (a status this app does not know: said at once, not left to the
+ * time limit).
+ */
+export function originateOutcome(
+  status: OriginateStatus | "unknown",
+): "waiting" | "done" | "failed" | "unreadable" {
   switch (status) {
+    case "unknown":
+      return "unreadable";
     case "connected":
       return "done";
     case "failed":
@@ -86,3 +110,15 @@ export function originateFailedKey(status: OriginateStatus | "timeout"): string 
     ? "callFromDevice.notAnswered"
     : "callFromDevice.failed";
 }
+
+/**
+ * The i18n key for a refused status read (401, 403, 404): the PBX will not
+ * answer for this call, so waiting would only run out the clock. `null` for
+ * any other error, which may pass.
+ */
+export function statusReadDeniedKey(status: number | undefined): string | null {
+  return status === 401 || status === 403 || status === 404 ? "callFromDevice.statusDenied" : null;
+}
+
+/** The i18n key for a status answer this app cannot read. */
+export const STATUS_UNKNOWN_KEY = "callFromDevice.statusUnknown";

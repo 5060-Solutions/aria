@@ -698,7 +698,10 @@
     "errOffline": "That device is offline or cannot place calls right now.",
     "errRules": "Your calling rules do not allow this call. Emergency numbers cannot be dialed this way; dial them on the phone itself.",
     "errLimit": "Too many calls were started recently. Wait a moment and try again.",
-    "errGeneric": "The call could not be started from another device."
+    "errGeneric": "The call could not be started from another device.",
+    "busyHere": "Could not place the call from this computer: you are already on a call",
+    "statusUnknown": "The PBX gave an answer this app does not understand, so the call from {{device}} cannot be followed.",
+    "statusDenied": "The PBX would not let this app read how the call from {{device}} is going. It may still be in progress."
   },
   "search": {
     "title": "Search",
