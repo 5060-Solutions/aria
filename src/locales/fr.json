@@ -243,7 +243,7 @@
     "appLock": {
       "title": "Verrouillage de l’app",
       "hint": "Verrouille Aria après une période sans utilisation. Confirmation par Touch ID, Windows Hello ou votre mot de passe.",
-      "unavailable": "Nécessite Touch ID ou le mot de passe de session du Mac, ou Windows Hello. Indisponible sous Linux et sur cet appareil.",
+      "unavailable": "Nécessite Touch ID ou le mot de passe de session du Mac, Windows Hello ou, sous Linux, polkit avec un agent d'authentification et le fichier de politique d'Aria (installé par les paquets .deb et .rpm, pas par l'AppImage). Indisponible sur cet appareil.",
       "checking": "Vérification…",
       "idleLabel": "Verrouiller après",
       "idle": "{{minutes}} min",
@@ -674,6 +674,7 @@
     "bleHint": "Permet à cet ordinateur et à vos autres appareils de se détecter par Bluetooth, afin qu'un appel puisse passer sur l'appareil près de vous. L'activer demande à cet ordinateur l'autorisation d'utiliser le Bluetooth, et le réglage s'applique à tous vos appareils. Désactivé par défaut.",
     "bleLimits": "Aria envoie un code qui change toutes les 15 minutes, mais c'est le matériel Bluetooth de cet ordinateur qui décide quand son adresse radio change ; une personne à proximité pourrait donc le reconnaître pendant un moment. Un iPhone verrouillé ou en arrière-plan peut ne pas remarquer cet ordinateur.",
     "bleProblemPermission": "Le Bluetooth est désactivé pour Aria. Autorisez-le dans les réglages de confidentialité Bluetooth de votre ordinateur.",
+    "bleProblemPermissionLinux": "Le Bluetooth n'est pas accessible à Aria. Vérifiez que votre compte est dans le groupe bluetooth (ou a une session active) et que BlueZ l'autorise.",
     "bleProblemRestricted": "Le Bluetooth est restreint sur cet ordinateur, Aria ne peut donc pas l'utiliser.",
     "bleProblemNoRadio": "Cet ordinateur n'a pas de Bluetooth, ou il est désactivé.",
     "bleProblemOther": "Le Bluetooth n'a pas pu démarrer sur cet ordinateur.",
