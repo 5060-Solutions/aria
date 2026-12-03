@@ -2165,7 +2165,13 @@ mod tests {
     #[test]
     fn whisper_sign_offs_are_not_captions() {
         let loud = tone(900);
-        for filler in ["Thank you.", "you", "Bye.", "Thanks for watching!", " thank you "] {
+        for filler in [
+            "Thank you.",
+            "you",
+            "Bye.",
+            "Thanks for watching!",
+            " thank you ",
+        ] {
             assert_eq!(caption_text(filler, &loud), None, "{filler}");
             assert_eq!(caption_text(filler, &quiet()), None, "{filler}");
         }

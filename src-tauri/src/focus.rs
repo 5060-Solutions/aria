@@ -29,7 +29,10 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 /// Other platforms only answer `Unknown`, so On and Off are never built there.
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    allow(dead_code)
+)]
 pub enum FocusState {
     On,
     Off,
@@ -399,8 +402,14 @@ mod tests {
     #[test]
     fn turning_the_sync_on_prompts_once_and_then_reads() {
         let fake = Fake::new(FocusAuth::NotDetermined, Some(true));
-        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::On);
-        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::On);
+        assert_eq!(
+            request_focus_access(&fake, &PromptGate::new()),
+            FocusState::On
+        );
+        assert_eq!(
+            request_focus_access(&fake, &PromptGate::new()),
+            FocusState::On
+        );
         assert_eq!(fake.prompts.get(), 1);
     }
 
@@ -408,8 +417,14 @@ mod tests {
     fn a_refused_prompt_leaves_the_state_unknown_and_is_not_repeated() {
         let mut fake = Fake::new(FocusAuth::NotDetermined, Some(true));
         fake.granted_on_prompt = false;
-        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::Unknown);
-        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::Unknown);
+        assert_eq!(
+            request_focus_access(&fake, &PromptGate::new()),
+            FocusState::Unknown
+        );
+        assert_eq!(
+            request_focus_access(&fake, &PromptGate::new()),
+            FocusState::Unknown
+        );
         assert_eq!(fake.prompts.get(), 1);
         assert_eq!(fake.auth.get(), FocusAuth::Denied);
     }
@@ -465,7 +480,10 @@ mod tests {
     #[test]
     fn a_restricted_device_is_never_prompted() {
         let fake = Fake::new(FocusAuth::Restricted, Some(true));
-        assert_eq!(request_focus_access(&fake, &PromptGate::new()), FocusState::Unknown);
+        assert_eq!(
+            request_focus_access(&fake, &PromptGate::new()),
+            FocusState::Unknown
+        );
         assert_eq!(fake.prompts.get(), 0);
     }
 
@@ -497,21 +515,33 @@ mod tests {
 
     #[test]
     fn a_running_focus_session_is_focus_on_and_none_is_off() {
-        let on = FakeSessions { supported: true, active: Some(true) };
-        let off = FakeSessions { supported: true, active: Some(false) };
+        let on = FakeSessions {
+            supported: true,
+            active: Some(true),
+        };
+        let off = FakeSessions {
+            supported: true,
+            active: Some(false),
+        };
         assert_eq!(read_focus_sessions(&on), FocusState::On);
         assert_eq!(read_focus_sessions(&off), FocusState::Off);
     }
 
     #[test]
     fn a_windows_without_focus_session_support_is_unknown_even_if_it_answers() {
-        let src = FakeSessions { supported: false, active: Some(true) };
+        let src = FakeSessions {
+            supported: false,
+            active: Some(true),
+        };
         assert_eq!(read_focus_sessions(&src), FocusState::Unknown);
     }
 
     #[test]
     fn a_failed_focus_session_read_is_unknown_so_nothing_is_changed() {
-        let src = FakeSessions { supported: true, active: None };
+        let src = FakeSessions {
+            supported: true,
+            active: None,
+        };
         assert_eq!(read_focus_sessions(&src), FocusState::Unknown);
     }
 

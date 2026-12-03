@@ -246,9 +246,18 @@ mod tests {
     #[test]
     fn an_element_is_matched_by_its_whole_name_outside_comments() {
         let xml = "<statement>no</statement><!-- <state>terminated</state> --><state id=\"1\">confirmed</state>";
-        assert_eq!(extract_xml_element(xml, "state").as_deref(), Some("confirmed"));
-        assert_eq!(extract_xml_element("<state/><state>early</state>", "state"), None);
-        assert_eq!(extract_xml_element("<state >early</state>", "state").as_deref(), Some("early"));
+        assert_eq!(
+            extract_xml_element(xml, "state").as_deref(),
+            Some("confirmed")
+        );
+        assert_eq!(
+            extract_xml_element("<state/><state>early</state>", "state"),
+            None
+        );
+        assert_eq!(
+            extract_xml_element("<state >early</state>", "state").as_deref(),
+            Some("early")
+        );
         assert_eq!(extract_xml_element("<!-- <state>x</state>", "state"), None);
         assert_eq!(extract_xml_element("<basic>open</basic>", "state"), None);
     }

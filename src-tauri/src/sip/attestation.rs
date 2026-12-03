@@ -325,6 +325,9 @@ mod tests {
             from: Some("<sip:+1@x>;verstat=TN-Validation-Failed"),
             ..Default::default()
         };
-        assert_eq!(assessed(&ev, true).map(|t| t.trust), Some(Trust::Unverified));
+        assert_eq!(
+            assessed(&ev, true).map(|t| t.trust),
+            Some(Trust::Unverified)
+        );
     }
 }

@@ -3,12 +3,12 @@ pub mod attestation;
 pub mod auth;
 // Not reached from the media path yet: rtp-engine has no hook to mix into
 // the outgoing audio. See the module docs.
-#[allow(dead_code)]
-pub mod consent_tone;
 pub mod builder;
 pub mod call_move;
 pub mod codec;
 pub mod connection;
+#[allow(dead_code)]
+pub mod consent_tone;
 pub mod diagnostics;
 pub(crate) mod emergency;
 mod handlers;
@@ -2386,10 +2386,9 @@ impl SipManager {
 
         // A required account answers only encrypted, and only when it can
         // key its own side. Declined before any media starts.
-        if let Some(reason) = srtp_policy::refuse_unencrypted(
-            srtp_mode,
-            use_srtp && our_srtp_key.is_some(),
-        ) {
+        if let Some(reason) =
+            srtp_policy::refuse_unencrypted(srtp_mode, use_srtp && our_srtp_key.is_some())
+        {
             self.decline_incoming(call_id, &raw_invite, &to_tag, 488, "Not Acceptable Here")
                 .await;
             return Err(reason.into());
@@ -3249,13 +3248,17 @@ impl SipManager {
         call_id: &str,
         include_mic: bool,
         capacity: usize,
-    ) -> Option<(rtp_engine::AudioTapReceiver, Option<rtp_engine::AudioTapReceiver>)> {
+    ) -> Option<(
+        rtp_engine::AudioTapReceiver,
+        Option<rtp_engine::AudioTapReceiver>,
+    )> {
         use rtp_engine::AudioTapSource;
         let s = self.state.read().await;
         let (_, call) = s.find_call(call_id)?;
         let media = call.media()?;
         let remote = media.subscribe_audio_tap(AudioTapSource::Remote, capacity);
-        let mic = include_mic.then(|| media.subscribe_audio_tap(AudioTapSource::Microphone, capacity));
+        let mic =
+            include_mic.then(|| media.subscribe_audio_tap(AudioTapSource::Microphone, capacity));
         Some((remote, mic))
     }
 

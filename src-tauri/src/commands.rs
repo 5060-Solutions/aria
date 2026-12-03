@@ -7,7 +7,10 @@
 ///
 /// Canonicalizes both sides first — comparing the raw strings would be
 /// defeated by `..`, a symlink, or a `.` component.
-pub(crate) fn confine_to(base: &std::path::Path, candidate: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn confine_to(
+    base: &std::path::Path,
+    candidate: &str,
+) -> Result<std::path::PathBuf, String> {
     let base = base
         .canonicalize()
         .map_err(|e| format!("Recordings directory unavailable: {e}"))?;
@@ -669,8 +672,8 @@ pub async fn probe_recording(
     path: String,
 ) -> Result<(), crate::at_rest::AtRestError> {
     use crate::at_rest::{AtRestError, Code};
-    let path = confine_to(&recordings_root(&app)?, &path)
-        .map_err(|e| AtRestError::new(Code::Io, e))?;
+    let path =
+        confine_to(&recordings_root(&app)?, &path).map_err(|e| AtRestError::new(Code::Io, e))?;
     tokio::task::spawn_blocking(move || {
         let mut reader = match crate::at_rest::global() {
             Some(at_rest) => at_rest.open_recording(&path)?,
@@ -732,8 +735,8 @@ pub async fn export_recording(
     filter_name: Option<String>,
 ) -> Result<bool, crate::at_rest::AtRestError> {
     use crate::at_rest::{AtRestError, Code};
-    let source = confine_to(&recordings_root(&app)?, &path)
-        .map_err(|e| AtRestError::new(Code::Io, e))?;
+    let source =
+        confine_to(&recordings_root(&app)?, &path).map_err(|e| AtRestError::new(Code::Io, e))?;
     let name = source
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -773,9 +776,7 @@ pub async fn at_rest_problem() -> Option<crate::at_rest::AtRestError> {
 
 /// Read an entry of the encrypted store (call history, contacts, read marks).
 #[tauri::command]
-pub async fn secure_store_get(
-    name: String,
-) -> Result<Option<String>, crate::at_rest::AtRestError> {
+pub async fn secure_store_get(name: String) -> Result<Option<String>, crate::at_rest::AtRestError> {
     tokio::task::spawn_blocking(move || store()?.store_get(&name))
         .await
         .map_err(|e| crate::at_rest::AtRestError::new(crate::at_rest::Code::Io, e.to_string()))?
@@ -1678,7 +1679,12 @@ mod tests {
     use super::*;
     use crate::sip::diagnostics::{DiagnosticLog, MessageDirection};
 
-    fn qr(server: &str, user: &str, name: Option<&str>, transport: Option<&str>) -> QrProvisionPayload {
+    fn qr(
+        server: &str,
+        user: &str,
+        name: Option<&str>,
+        transport: Option<&str>,
+    ) -> QrProvisionPayload {
         QrProvisionPayload {
             server: server.into(),
             port: 5060,
@@ -1691,7 +1697,13 @@ mod tests {
 
     #[test]
     fn a_qr_account_keeps_valid_fields_and_cleans_the_name() {
-        let a = qr_account(qr("PBX.Example.com", "1001", Some("Front \"Desk\" <1>\r\n"), Some("tls"))).unwrap();
+        let a = qr_account(qr(
+            "PBX.Example.com",
+            "1001",
+            Some("Front \"Desk\" <1>\r\n"),
+            Some("tls"),
+        ))
+        .unwrap();
         assert_eq!(a.domain, "pbx.example.com");
         assert_eq!(a.registrar.as_deref(), Some("pbx.example.com"));
         assert_eq!(a.username, "1001");
@@ -2536,7 +2548,10 @@ pub fn ble_available(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> bo
 /// opted in to Bluetooth proximity and is signed in). Starting is what makes
 /// the OS ask for Bluetooth permission.
 #[tauri::command]
-pub fn ble_set_scanning(on: bool, ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Result<(), String> {
+pub fn ble_set_scanning(
+    on: bool,
+    ble: State<'_, std::sync::Arc<crate::ble::BleState>>,
+) -> Result<(), String> {
     ble.set_scanning(on).map_err(|e| e.to_string())
 }
 
@@ -2544,7 +2559,9 @@ pub fn ble_set_scanning(on: bool, ble: State<'_, std::sync::Arc<crate::ble::BleS
 /// as `ble_seen` entries, or nothing when a report with tokens went out less
 /// than ten seconds ago.
 #[tauri::command]
-pub fn ble_sightings(ble: State<'_, std::sync::Arc<crate::ble::BleState>>) -> Vec<crate::ble::Seen> {
+pub fn ble_sightings(
+    ble: State<'_, std::sync::Arc<crate::ble::BleState>>,
+) -> Vec<crate::ble::Seen> {
     ble.sightings()
 }
 
@@ -2557,7 +2574,10 @@ struct PbxTokenSource {
 }
 
 impl crate::ble::TokenSource for PbxTokenSource {
-    fn fetch(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::ble::FetchResult> + Send + '_>> {
+    fn fetch(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::ble::FetchResult> + Send + '_>>
+    {
         use crate::ble::FetchResult;
         Box::pin(async move {
             let Ok(mailbox) = self.bindings.resolve(&self.mailbox.account_id) else {
@@ -2570,8 +2590,11 @@ impl crate::ble::TokenSource for PbxTokenSource {
                 "/me/devices/current/ble-token?sip_instance={}",
                 format!("urn:uuid:{}", crate::sip::instance_id()).replace(':', "%3A")
             );
-            match crate::pbx_me::request(&self.state, &mailbox, &password, "GET", &path, None).await {
-                Ok(v) => crate::ble::parse_issued(&v).map_or(FetchResult::Failed, FetchResult::Issued),
+            match crate::pbx_me::request(&self.state, &mailbox, &password, "GET", &path, None).await
+            {
+                Ok(v) => {
+                    crate::ble::parse_issued(&v).map_or(FetchResult::Failed, FetchResult::Issued)
+                }
                 Err(e) => match e.status {
                     Some(403) => FetchResult::OptedOut,
                     Some(404) => FetchResult::Gone,
@@ -2597,7 +2620,8 @@ impl crate::ble::Reporter for PbxReporter {
     fn report(
         &self,
         seen: Vec<crate::ble::Seen>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::ble::ReportOutcome> + Send + '_>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::ble::ReportOutcome> + Send + '_>>
+    {
         use crate::ble::ReportOutcome;
         Box::pin(async move {
             let Ok(mailbox) = self.bindings.resolve(&self.mailbox.account_id) else {
@@ -2608,12 +2632,12 @@ impl crate::ble::Reporter for PbxReporter {
             };
             // A network hash that cannot be made costs only itself.
             let hash = match crate::pbx_me::extension_id(&self.state, &mailbox, &password).await {
-                Ok(extension_id) => {
-                    tokio::task::spawn_blocking(move || crate::desktop_context::network_fingerprint(&extension_id))
-                        .await
-                        .ok()
-                        .flatten()
-                }
+                Ok(extension_id) => tokio::task::spawn_blocking(move || {
+                    crate::desktop_context::network_fingerprint(&extension_id)
+                })
+                .await
+                .ok()
+                .flatten(),
                 Err(_) => None,
             };
             let mut body = serde_json::Map::new();
@@ -2621,7 +2645,10 @@ impl crate::ble::Reporter for PbxReporter {
                 body.insert("network_hash".into(), h.into());
             }
             if !seen.is_empty() {
-                body.insert("ble_seen".into(), serde_json::to_value(&seen).unwrap_or_default());
+                body.insert(
+                    "ble_seen".into(),
+                    serde_json::to_value(&seen).unwrap_or_default(),
+                );
             }
             if body.is_empty() {
                 return ReportOutcome::Sent;

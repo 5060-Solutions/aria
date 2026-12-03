@@ -18,8 +18,7 @@ const BASE_CONFIG: &str = include_str!("../tauri.conf.json");
 const INFO_PLIST: &str = include_str!("../Info.plist");
 const PROFILE: &[u8] = include_bytes!("../macos/embedded.provisionprofile");
 const RELEASE_WORKFLOW: &str = include_str!("../../.github/workflows/release.yml");
-const MACOS_CHECK_WORKFLOW: &str =
-    include_str!("../../.github/workflows/macos-signed-check.yml");
+const MACOS_CHECK_WORKFLOW: &str = include_str!("../../.github/workflows/macos-signed-check.yml");
 const CI_WORKFLOW: &str = include_str!("../../.github/workflows/ci.yml");
 
 const COMMUNICATION: &str = "com.apple.developer.usernotifications.communication";
@@ -69,7 +68,11 @@ fn the_focus_entitlements_add_exactly_the_restricted_keys_to_the_base() {
     for key in &base {
         assert!(focus.contains(key), "{key} is missing from the focus set");
     }
-    let mut added: Vec<String> = focus.iter().filter(|k| !base.contains(k)).cloned().collect();
+    let mut added: Vec<String> = focus
+        .iter()
+        .filter(|k| !base.contains(k))
+        .cloned()
+        .collect();
     added.sort();
     let mut expected: Vec<String> = RESTRICTED.iter().map(|k| k.to_string()).collect();
     expected.sort();
@@ -92,7 +95,9 @@ fn bluetooth_proximity_has_its_entitlement_and_usage_string() {
     assert!(!RESTRICTED.contains(&BLUETOOTH));
     assert!(keys(BASE_ENTITLEMENTS).iter().any(|k| k == BLUETOOTH));
     assert!(keys(FOCUS_ENTITLEMENTS).iter().any(|k| k == BLUETOOTH));
-    assert!(keys(INFO_PLIST).iter().any(|k| k == "NSBluetoothAlwaysUsageDescription"));
+    assert!(keys(INFO_PLIST)
+        .iter()
+        .any(|k| k == "NSBluetoothAlwaysUsageDescription"));
 }
 
 #[test]
@@ -168,7 +173,9 @@ fn every_release_macos_build_applies_the_overlay_and_nothing_else_does() {
         if args.contains("matrix.target") {
             // Shared with Linux and Windows: only the macOS run takes it.
             assert!(
-                args.contains(&format!("runner.os == 'macOS' && ' --config {OVERLAY_ARG}'")),
+                args.contains(&format!(
+                    "runner.os == 'macOS' && ' --config {OVERLAY_ARG}'"
+                )),
                 "{name}: {args}"
             );
         } else if args.contains("apple-darwin") {

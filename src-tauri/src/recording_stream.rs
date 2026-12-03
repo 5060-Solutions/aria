@@ -159,7 +159,10 @@ mod tests {
             parse_range(Some("bytes=0-"), total),
             Span::Bytes(0, MAX_SLICE as u64 - 1)
         );
-        assert_eq!(parse_range(None, total), Span::Bytes(0, MAX_SLICE as u64 - 1));
+        assert_eq!(
+            parse_range(None, total),
+            Span::Bytes(0, MAX_SLICE as u64 - 1)
+        );
         assert_eq!(parse_range(Some("bytes=100-"), 100), Span::Unsatisfiable);
         assert_eq!(parse_range(Some("bytes=0-"), 0), Span::Unsatisfiable);
     }
@@ -180,7 +183,9 @@ mod tests {
         let at_rest = AtRest::new(Box::new(FakeVault::default()), dir.path());
         let path = dir.path().join("call.wav");
         // Several chunks and a ragged tail.
-        let audio: Vec<u8> = (0..(3 * 64 * 1024 + 123)).map(|i| (i % 253) as u8).collect();
+        let audio: Vec<u8> = (0..(3 * 64 * 1024 + 123))
+            .map(|i| (i % 253) as u8)
+            .collect();
         std::fs::write(&path, &audio).unwrap();
         at_rest.protect_recording(&path).unwrap();
 

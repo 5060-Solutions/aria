@@ -20,7 +20,10 @@ use serde::Serialize;
 pub enum Availability {
     /// The device can prompt. `method` names what it will ask for (for
     /// example "Touch ID or password").
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows", target_os = "linux", test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux", test)),
+        allow(dead_code)
+    )]
     Available { method: String },
     /// The device cannot prompt. `reason` is shown where the lock would be set.
     Unavailable { reason: String },
@@ -37,7 +40,10 @@ pub trait UserAuthenticator: Send + Sync {
 
 /// The authenticator for a platform with no system prompt: it reports why,
 /// and never prompts.
-#[cfg_attr(any(target_os = "macos", target_os = "windows", target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "macos", target_os = "windows", target_os = "linux"),
+    allow(dead_code)
+)]
 pub struct UnavailableAuthenticator {
     reason: &'static str,
 }
@@ -267,7 +273,6 @@ mod hello {
     };
     use std::time::Duration;
     use windows::core::HSTRING;
-    use windows_future::{AsyncStatus, IAsyncOperation};
     use windows::Security::Credentials::UI::{
         UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
     };
@@ -275,6 +280,7 @@ mod hello {
     use windows::Win32::System::WinRT::{
         IUserConsentVerifierInterop, RoInitialize, RO_INIT_MULTITHREADED,
     };
+    use windows_future::{AsyncStatus, IAsyncOperation};
 
     pub struct WindowsHello {
         /// The main window's `HWND` as an integer, or `None` when not known.
@@ -303,11 +309,10 @@ mod hello {
             let message = HSTRING::from(reason);
             let operation: IAsyncOperation<UserConsentVerificationResult> = match self.window {
                 Some(handle) => {
-                    let interop = windows::core::factory::<
-                        UserConsentVerifier,
-                        IUserConsentVerifierInterop,
-                    >()
-                    .map_err(|e| e.to_string())?;
+                    let interop =
+                        windows::core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>(
+                        )
+                        .map_err(|e| e.to_string())?;
                     // SAFETY: the handle came from Tauri's live main window.
                     unsafe {
                         interop.RequestVerificationForWindowAsync(
@@ -439,7 +444,11 @@ pub async fn app_lock_unlock(window: tauri::Window, reason: String) -> Result<bo
     let handle = window_handle(&window);
     bring_to_front(&window);
     tokio::task::spawn_blocking(move || {
-        unlock_for_webview(&UNLOCK_GATE, platform_authenticator(handle).as_ref(), &reason)
+        unlock_for_webview(
+            &UNLOCK_GATE,
+            platform_authenticator(handle).as_ref(),
+            &reason,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -483,7 +492,12 @@ pub fn unlock_for_webview(
     let unavailable = matches!(auth.availability(), Availability::Unavailable { .. });
     unlock_once(gate, auth, reason).map_err(|detail| {
         log::warn!("app lock unlock failed: {detail}");
-        if unavailable { UNLOCK_UNAVAILABLE } else { UNLOCK_FAILED }.to_string()
+        if unavailable {
+            UNLOCK_UNAVAILABLE
+        } else {
+            UNLOCK_FAILED
+        }
+        .to_string()
     })
 }
 
@@ -714,7 +728,9 @@ mod tests {
     #[test]
     fn a_prompt_that_never_answers_is_given_up_on_at_the_deadline() {
         use std::time::Duration;
-        let finished = poll_until(Duration::from_millis(60), Duration::from_millis(5), || false);
+        let finished = poll_until(Duration::from_millis(60), Duration::from_millis(5), || {
+            false
+        });
         assert!(!finished);
     }
 
@@ -746,7 +762,9 @@ mod tests {
         }
         fn authenticate(&self, _reason: &str) -> Result<bool, String> {
             use std::time::Duration;
-            if !poll_until(Duration::from_millis(30), Duration::from_millis(5), || false) {
+            if !poll_until(Duration::from_millis(30), Duration::from_millis(5), || {
+                false
+            }) {
                 self.canceled.store(true, Ordering::SeqCst);
                 return Ok(false);
             }
@@ -781,7 +799,10 @@ mod tests {
                 Err("detail".into())
             }
         }
-        assert_eq!(unlock_for_webview(&gate, &Broken, "x"), Err(UNLOCK_FAILED.into()));
+        assert_eq!(
+            unlock_for_webview(&gate, &Broken, "x"),
+            Err(UNLOCK_FAILED.into())
+        );
     }
 
     #[test]

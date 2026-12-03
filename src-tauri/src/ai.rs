@@ -160,14 +160,14 @@ pub use disabled::*;
 #[cfg(feature = "ai")]
 mod enabled {
     use super::{
-        is_voicemail_call_id, voicemail_call_id, AiActionItemDto,
-        AiDownloadProgressDto, AiInsightDto, AiInsightSummaryDto, AiModelDto, AiSegmentDto,
+        is_voicemail_call_id, voicemail_call_id, AiActionItemDto, AiDownloadProgressDto,
+        AiInsightDto, AiInsightSummaryDto, AiModelDto, AiSegmentDto,
     };
     use aria_ai_core::engine::{AiConfig, AiEngine};
-    use aria_ai_core::types::ActionOwner;
     use aria_ai_core::insights::InsightStore;
     use aria_ai_core::models::catalog::ModelKind;
     use aria_ai_core::models::DeviceCapability;
+    use aria_ai_core::types::ActionOwner;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, OnceLock};
 
@@ -331,8 +331,11 @@ mod enabled {
     /// transcribes a finished recording best: measured on an M4 Max, base ran
     /// at about 0.3x real time, small at 0.8x to 2x, and the large turbo model
     /// at 5x to 6x, which falls ever further behind a live call.
-    const CAPTION_MODEL_ORDER: [&str; 3] =
-        ["whisper-base-q5_1", "whisper-tiny-q5_1", "whisper-small-q5_1"];
+    const CAPTION_MODEL_ORDER: [&str; 3] = [
+        "whisper-base-q5_1",
+        "whisper-tiny-q5_1",
+        "whisper-small-q5_1",
+    ];
 
     /// The installed model to caption with: the fastest listed above, else
     /// whichever speech model is installed (which may lag; lag is counted).
@@ -838,14 +841,17 @@ mod enabled {
             let engine = AiEngine::new(AiConfig::new(&root, DeviceCapability::desktop_default()))
                 .expect("engine");
             let t0 = Instant::now();
-            let transcriber = engine.transcriber(&model).expect("model installed under root/models");
+            let transcriber = engine
+                .transcriber(&model)
+                .expect("model installed under root/models");
             println!("model load: {} ms", t0.elapsed().as_millis());
             if std::env::var("ARIA_CAPTION_BENCH_LOADONLY").is_ok() {
                 return;
             }
             let mut recognizer = WhisperChunks(transcriber);
 
-            let (samples, rate) = aria_ai_core::audio::wav::read_mono_i16(Path::new(&wav)).expect("wav");
+            let (samples, rate) =
+                aria_ai_core::audio::wav::read_mono_i16(Path::new(&wav)).expect("wav");
             let pcm = aria_ai_core::audio::SincResampler::resample_all(
                 rate,
                 aria_ai_core::audio::TARGET_RATE_HZ,
@@ -869,7 +875,10 @@ mod enabled {
                 audio_ms += len;
                 took_ms += took;
                 worst = worst.max(took);
-                println!("chunk {:>6}-{:>6} ms ({len:>5} ms) took {took:>5} ms: {text}", c.start_ms, c.end_ms);
+                println!(
+                    "chunk {:>6}-{:>6} ms ({len:>5} ms) took {took:>5} ms: {text}",
+                    c.start_ms, c.end_ms
+                );
             }
             println!(
                 "{} chunks, {audio_ms} ms of speech, {took_ms} ms recognizing: real-time factor {:.3}, slowest chunk {worst} ms",
