@@ -243,7 +243,7 @@
     "appLock": {
       "title": "App-Sperre",
       "hint": "Sperrt Aria nach einer Zeit ohne Nutzung. Bestätigung mit Touch ID, Windows Hello oder Ihrem Passwort.",
-      "unavailable": "Erfordert Touch ID oder das Anmeldepasswort des Macs, oder Windows Hello. Unter Linux und auf diesem Gerät nicht verfügbar.",
+      "unavailable": "Erfordert Touch ID oder das Anmeldepasswort des Macs, Windows Hello oder unter Linux polkit mit einem Authentifizierungs-Agenten und der Richtliniendatei von Aria (von den Paketen .deb und .rpm installiert, nicht vom AppImage). Auf diesem Gerät nicht verfügbar.",
       "checking": "Wird geprüft…",
       "idleLabel": "Sperren nach",
       "idle": "{{minutes}} Min.",

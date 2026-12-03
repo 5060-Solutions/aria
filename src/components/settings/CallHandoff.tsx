@@ -94,7 +94,7 @@ export function CallHandoff() {
             onChange={(on) => set({ autoMoveOnLock: on })}
           />
           {/* Shown off and unavailable on a computer without Bluetooth support
-              (Linux), rather than saved and silently doing nothing. It is on
+              (a platform with no backend), rather than saved and silently doing nothing. It is on
               only when the account has it on and this computer was asked too:
               the OS's Bluetooth prompt appears only from this switch. */}
           <Row

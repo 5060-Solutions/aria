@@ -70,7 +70,21 @@
           "libwebkit2gtk-4.1-0",
           "libayatana-appindicator3-1"
         ],
-        "section": "comm"
+        "recommends": [
+          "polkitd | policykit-1"
+        ],
+        "section": "comm",
+        "files": {
+          "/usr/share/polkit-1/actions/com.5060solutions.aria.policy": "linux/com.5060solutions.aria.policy"
+        }
+      },
+      "rpm": {
+        "recommends": [
+          "polkit"
+        ],
+        "files": {
+          "/usr/share/polkit-1/actions/com.5060solutions.aria.policy": "linux/com.5060solutions.aria.policy"
+        }
       }
     },
     "createUpdaterArtifacts": true

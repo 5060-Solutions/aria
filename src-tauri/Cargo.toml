@@ -126,6 +126,10 @@ windows-future = "0.3"
 # crypto-rust encrypts secrets on the session bus without OpenSSL; vendored
 # builds libdbus in, so neither CI nor users need libdbus-1-dev.
 keyring = { version = "3", features = ["linux-native-sync-persistent", "crypto-rust", "vendored"] }
+# BlueZ (Bluetooth proximity, ble/bluez.rs) and polkit (the app lock prompt,
+# app_lock/polkit.rs) over D-Bus, in pure Rust. Same version and default
+# features tauri's plugins already pull in, so the lockfile gains no package.
+zbus = "5"
 
 # Must be repeated here: [patch.crates-io] only applies at a workspace root, so
 # depending on aria-ai-core does not inherit its patches. They let whisper.cpp

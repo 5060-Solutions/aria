@@ -1,11 +1,16 @@
 //! The optional app lock: the operating system's own user check (Touch ID or
 //! the account password on macOS, Windows Hello on Windows) before the
-//! recordings, transcripts and message threads are shown again.
+//! recordings, transcripts and message threads are shown again. On Linux the
+//! check is polkit's, which has the desktop's authentication agent ask for the
+//! account password (`polkit.rs`).
 //!
 //! The check sits behind [`UserAuthenticator`], so the unlock rules and the
 //! mapping of each OS's answers are tested with fakes and plain codes; only
-//! the thin `apple` and `hello` modules touch the OS. Linux has no
-//! comparable system prompt and reports the lock as unavailable.
+//! the thin `apple`, `hello` and `polkit::ZbusAuthority` parts touch the OS.
+//! Where there is no prompt the lock reports itself unavailable.
+
+#[cfg(any(target_os = "linux", test))]
+mod polkit;
 
 use serde::Serialize;
 
@@ -15,7 +20,7 @@ use serde::Serialize;
 pub enum Availability {
     /// The device can prompt. `method` names what it will ask for (for
     /// example "Touch ID or password").
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows", test)), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows", target_os = "linux", test)), allow(dead_code))]
     Available { method: String },
     /// The device cannot prompt. `reason` is shown where the lock would be set.
     Unavailable { reason: String },
@@ -32,7 +37,7 @@ pub trait UserAuthenticator: Send + Sync {
 
 /// The authenticator for a platform with no system prompt: it reports why,
 /// and never prompts.
-#[cfg_attr(any(target_os = "macos", target_os = "windows"), allow(dead_code))]
+#[cfg_attr(any(target_os = "macos", target_os = "windows", target_os = "linux"), allow(dead_code))]
 pub struct UnavailableAuthenticator {
     reason: &'static str,
 }
@@ -139,7 +144,7 @@ pub fn hello_outcome(code: i32) -> Result<bool, String> {
 }
 
 /// How long to wait for the person to answer a prompt before giving up.
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// The longest prompt text passed to the OS, in characters.
@@ -344,7 +349,14 @@ pub fn platform_authenticator(window: Option<isize>) -> Box<dyn UserAuthenticato
     {
         Box::new(hello::WindowsHello { window })
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(polkit::PolkitAuthenticator::new(
+            std::sync::Arc::new(polkit::ZbusAuthority),
+            PROMPT_WAIT,
+        ))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         Box::new(UnavailableAuthenticator {
             reason: "App lock is not available on this platform",

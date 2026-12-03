@@ -225,7 +225,7 @@
     "appLock": {
       "title": "App lock",
       "hint": "Locks Aria after a period without use. Confirms with Touch ID, Windows Hello or your password.",
-      "unavailable": "Needs Touch ID or a Mac login password, or Windows Hello. Not available on Linux or on this device.",
+      "unavailable": "Needs Touch ID or a Mac login password, Windows Hello, or on Linux polkit with an authentication agent and Aria's policy file (installed by the .deb and .rpm packages, not by the AppImage). Not available on this device.",
       "checking": "Checking…",
       "idleLabel": "Lock after",
       "idle": "{{minutes}} min",

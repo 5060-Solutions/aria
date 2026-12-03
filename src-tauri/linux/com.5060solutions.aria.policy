@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!--
+  The polkit action behind Aria's app lock (src-tauri/src/app_lock/polkit.rs).
+  auth_self asks for the signed-in user's own password, never an
+  administrator's, and every time (not auth_self_keep), so unlocking Aria asks
+  for the password again after it has locked. The action grants nothing: it is
+  only a way to have the desktop's authentication dialog verify the person.
+-->
+<policyconfig>
+  <vendor>5060 Solutions</vendor>
+  <vendor_url>https://5060solutions.com</vendor_url>
+
+  <action id="com.5060solutions.aria.unlock">
+    <description>Unlock Aria</description>
+    <message>Enter your password to unlock Aria</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

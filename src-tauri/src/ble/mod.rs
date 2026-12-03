@@ -16,6 +16,8 @@ mod report;
 mod rotation;
 mod token;
 
+#[cfg(target_os = "linux")]
+mod bluez;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -114,7 +116,7 @@ impl SightingBuffer {
 /// logged).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows, target_os = "linux")), allow(dead_code))]
 pub enum Problem {
     /// The person has not allowed Bluetooth for Aria.
     Permission,
@@ -147,10 +149,10 @@ pub fn problem_of_bluetooth_error(code: i32) -> Option<Problem> {
 pub enum BleError {
     /// This build or this machine has no Bluetooth for the role. Only the
     /// stand-ins of platforms without a backend say so.
-    #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+    #[cfg_attr(any(target_os = "macos", windows, target_os = "linux"), allow(dead_code))]
     Unavailable,
     /// The OS refused: permission not given, no radio, a policy.
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows, target_os = "linux")), allow(dead_code))]
     Refused(Problem, String),
 }
 
@@ -258,10 +260,10 @@ pub trait Advertiser: Send + Sync {
 }
 
 /// The scanner of a build that has none.
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(any(not(any(target_os = "macos", windows, target_os = "linux")), test))]
 pub struct NoScanner;
 
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(any(not(any(target_os = "macos", windows, target_os = "linux")), test))]
 impl Scanner for NoScanner {
     fn available(&self) -> bool {
         false
@@ -273,10 +275,10 @@ impl Scanner for NoScanner {
 }
 
 /// The advertiser of a build that has none.
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(any(not(any(target_os = "macos", windows, target_os = "linux")), test))]
 pub struct NoAdvertiser;
 
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(any(not(any(target_os = "macos", windows, target_os = "linux")), test))]
 impl Advertiser for NoAdvertiser {
     fn available(&self) -> bool {
         false
@@ -309,7 +311,11 @@ pub fn platform() -> (Box<dyn Scanner>, Box<dyn Advertiser>) {
     {
         (Box::new(winrt::WinScanner::new()), Box::new(winrt::WinAdvertiser::new()))
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        (Box::new(bluez::BluezScanner::new()), Box::new(bluez::BluezAdvertiser::new()))
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         (Box::new(NoScanner), Box::new(NoAdvertiser))
     }
