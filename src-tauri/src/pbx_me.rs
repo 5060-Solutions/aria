@@ -1,6 +1,8 @@
 //! The signed-in user's own routes on the Aria PBX (`/api/v1/me/...`): calls
 //! active on other devices, moving a call, the device list, proximity and
-//! context reports, and the call-handoff settings.
+//! context reports, the call-handoff settings, and placing a call from one of
+//! the user's devices (`POST /me/calls`, with its status read from
+//! `/tenants/current/calls/{id}`; see `request` for `current`).
 //!
 //! The session token stays in this process (see `messaging`), so the webview
 //! asks for a route by name and path and this module refuses everything that
@@ -50,6 +52,28 @@ pub fn ensure_own_extension(route: &MeRoute, own: &str) -> Result<(), MessagingE
     }
 }
 
+/// The tenant segment the webview writes for the signed-in user's own tenant.
+/// The webview never learns the tenant id (the session stays in this
+/// process), so `request` swaps this for it; any other tenant is refused.
+const OWN_TENANT: &str = "current";
+
+/// `POST /me/calls` carries a destination to dial and the registration id of
+/// the device to dial from, and nothing else.
+fn originate_body_ok(body: Option<&Value>) -> bool {
+    let Some(Value::Object(f)) = body else {
+        return false;
+    };
+    let text = |k: &str, max: usize, ok: fn(char) -> bool| {
+        f.get(k).and_then(Value::as_str).is_some_and(|v| {
+            let v = v.trim();
+            !v.is_empty() && v.len() <= max && v.chars().all(ok)
+        })
+    };
+    f.len() == 2
+        && text("destination", 64, |c| !c.is_control() && !c.is_whitespace())
+        && text("device_id", 64, |c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 /// A features GET has no body; a features PUT is exactly one boolean flag.
 fn features_body_ok(method: &str, body: Option<&Value>) -> bool {
     match (method, body) {
@@ -87,6 +111,9 @@ pub fn check(method: &str, path: &str, body: Option<&Value>) -> Result<MeRoute, 
         ("GET", ["me", "devices", "current", "ble-token"]) => true,
         ("GET" | "PUT", ["me", "call-handoff"]) => true,
         ("POST", ["me", "calls", id, "move"]) => is_uuid(id),
+        // Place a call from another of the user's devices, and read how it is going.
+        ("POST", ["me", "calls"]) => originate_body_ok(body),
+        ("GET", ["tenants", OWN_TENANT, "calls", id]) => is_uuid(id),
         // The extension's feature flags (Do Not Disturb). The id must be the
         // signed-in extension (`ensure_own_extension`), and the body is only
         // the one flag, checked below.
@@ -141,7 +168,16 @@ pub async fn request(
         reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| VoicemailError::Malformed)?;
     let bytes = call(state, mailbox, password, &|http, api, s| {
         let mut segments = vec!["api", "v1"];
-        segments.extend(route_.segments.iter().map(String::as_str));
+        segments.extend(route_.segments.iter().map(|seg| {
+            // `tenants/current/...` is the session's own tenant.
+            if route_.segments.first().map(String::as_str) == Some("tenants")
+                && seg == OWN_TENANT
+            {
+                s.tenant_id.as_str()
+            } else {
+                seg.as_str()
+            }
+        }));
         let mut url = route(api, &segments);
         if let Some((k, v)) = &route_.query {
             url.query_pairs_mut().append_pair(k, v);
@@ -312,5 +348,33 @@ mod tests {
         assert_eq!(r.query, Some(("sip_instance".into(), "urn:uuid:x".into())));
         assert!(check("GET", "/me/call-handoff?sip_instance=urn:uuid:x", None).is_err());
         assert!(check("GET", "/me/devices/current?other=1", None).is_err());
+    }
+
+    #[test]
+    fn placing_a_call_from_a_device_passes_with_exactly_its_two_fields() {
+        let ok = serde_json::json!({"destination": "+13035550100", "device_id": ID});
+        assert!(check("POST", "/me/calls", Some(&ok)).is_ok());
+        for bad in [
+            serde_json::json!({"destination": "+13035550100"}),
+            serde_json::json!({"destination": "", "device_id": ID}),
+            serde_json::json!({"destination": "1002", "device_id": "../x"}),
+            serde_json::json!({"destination": "1002", "device_id": ID, "extra": 1}),
+            serde_json::json!({"destination": "10 02", "device_id": ID}),
+            serde_json::json!({"destination": 1002, "device_id": ID}),
+        ] {
+            assert!(check("POST", "/me/calls", Some(&bad)).is_err(), "{bad}");
+        }
+        assert!(check("POST", "/me/calls", None).is_err());
+        assert!(check("GET", "/me/calls", None).is_err());
+    }
+
+    #[test]
+    fn a_calls_status_is_readable_only_for_the_own_tenant() {
+        assert!(check("GET", &format!("/tenants/current/calls/{ID}"), None).is_ok());
+        assert!(check("GET", &format!("/tenants/{ID}/calls/{ID}"), None).is_err());
+        assert!(check("GET", "/tenants/current/calls/not-a-uuid", None).is_err());
+        assert!(check("DELETE", &format!("/tenants/current/calls/{ID}"), None).is_err());
+        assert!(check("GET", "/tenants/current/calls", None).is_err());
+        assert!(check("GET", &format!("/tenants/current/calls/{ID}/x"), None).is_err());
     }
 }

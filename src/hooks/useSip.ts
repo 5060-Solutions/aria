@@ -13,6 +13,7 @@ import { useRingtone } from "./useRingtone";
 import { useRingback } from "./useRingback";
 import { shouldPlayRingback } from "../utils/ringback";
 import { shownCallerTrust } from "../utils/callerTrust";
+import { filedInHistory, originateCallFields, originateOf, ringInstead, shownState } from "../utils/originateCall";
 import { log } from "../utils/log";
 import { playRecordingAudio } from "../utils/recordingPlayer";
 import type { ConnectionReport } from "../types/connection";
@@ -68,9 +69,12 @@ interface CallPayload {
   moveAutoAnswer?: boolean;
   /** On "ended": why the call ended, when the user should be told. */
   reason?: string;
-  /** On "incoming": the caller's STIR/SHAKEN trust, and its attestation letter. */
-  callerTrust?: string;
-  attestation?: string;
+  /** On "incoming": what the PBX said about the caller (passed, failed or none), and the attestation letter of a pass. */
+  callerResult?: string;
+  callerAttest?: string;
+  /** On "incoming": the PBX is having this device place a call (`X-Aria-Originate`): its id and the number. */
+  originateId?: string;
+  originateTo?: string;
 }
 
 interface VoicemailPayload {
@@ -333,7 +337,9 @@ function finishCall(
   if (!call || call.state === "ended") return;
 
   const endTime = Date.now();
-  store.addCallHistory({
+  // The leg the PBX had this device answer to place a call is plumbing: the
+  // call it referred this device to is the one that is filed.
+  if (filedInHistory(call)) store.addCallHistory({
     id: call.id,
     accountId: call.accountId,
     remoteUri: details.remoteUri || call.remoteUri,
@@ -506,6 +512,9 @@ export function useSipEvents() {
           return;
         }
         const move = incomingMove(p);
+        // The PBX has this device place a call for another of the user's
+        // devices: answered at once, shown as outgoing.
+        const originate = originateOf(p);
         store.setActiveCall({
           id: p.callId,
           accountId: p.accountId,
@@ -523,15 +532,26 @@ export function useSipEvents() {
           sipCallId: p.sipCallId,
           hasEarlyMedia: false,
           callerTrust: shownCallerTrust(
-            p.callerTrust,
+            p.callerResult,
+            p.callerAttest,
             store.accounts.find((a) => a.id === p.accountId)?.showCallerVerification === true,
           ),
-          attestation: p.attestation,
+          attestation: p.callerAttest,
           moveId: move.moveId,
           moveAuto: move.auto,
           moveFrom: move.from,
+          ...(originate
+            ? originateCallFields(originate, store.accounts.find((a) => a.id === p.accountId)?.domain)
+            : {}),
         });
         store.setCurrentView("dialer");
+        if (originate) {
+          void sipAnswer(p.callId).catch((e) => {
+            log.error("[originate] could not answer:", e);
+            store.updateCall(p.callId, ringInstead(p.remoteUri, p.remoteName ?? undefined));
+          });
+          return;
+        }
         if (move.auto) {
           // A move this app asked for: pick it up now, with no ring. If that
           // fails, the call rings like any other so the person can still
@@ -576,9 +596,11 @@ export function useSipEvents() {
         return;
       }
       store.updateCall(p.callId, {
-        state: p.state as CallState,
+        state: shownState(call, p.state),
         connectTime:
-          p.state === "connected" && !call.connectTime ? (call.moveStartTime ?? Date.now()) : call.connectTime,
+          p.state === "connected" && !call.connectTime && !call.originateId
+            ? (call.moveStartTime ?? Date.now())
+            : call.connectTime,
         sipCallId: p.sipCallId ?? call.sipCallId,
         srtpActive: p.srtpActive ?? call.srtpActive,
         signalingTls: p.signalingTls ?? call.signalingTls,

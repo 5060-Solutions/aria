@@ -119,7 +119,7 @@ export interface SipAccount {
   /** SRTP mode - disabled, optional (offer but accept plain), or required */
   srtpMode?: SrtpMode;
   /**
-   * Show the caller's STIR/SHAKEN trust badge. Off by default: it is only
+   * Show the caller's verification badge. Off by default: it is only
    * meaningful behind a PBX that verifies the evidence itself.
    */
   showCallerVerification?: boolean;
@@ -232,7 +232,7 @@ export interface ActiveCall {
   signalingTls?: boolean;
   /** SIP Call-ID header (for linking to PCAP/diagnostic traces) */
   sipCallId?: string;
-  /** On an incoming call: the caller's STIR/SHAKEN trust, from the backend. */
+  /** On an incoming call: what the PBX said about the caller, as a badge. */
   callerTrust?: CallerTrust;
   /** With callerTrust: the attestation letter (A, B or C), when there was one. */
   attestation?: string;
@@ -255,6 +255,14 @@ export interface ActiveCall {
   moveFrom?: string;
   /** The device the PBX moved this call to, once it has (the call then ends). */
   movedTo?: string;
+  /**
+   * Set on the leg the PBX had this device answer to place a call for another
+   * of the user's devices (`X-Aria-Originate`): the PBX's id for it, and the
+   * number it is dialing. The leg shows as "Calling <number>" and is not filed
+   * in history; the call it refers this device to is.
+   */
+  originateId?: string;
+  originateTo?: string;
 }
 
 export interface CallHistoryEntry {
@@ -269,7 +277,7 @@ export interface CallHistoryEntry {
   recordingPath?: string;
   /** SIP Call-ID header (for retrieving per-call PCAP from diagnostics) */
   sipCallId?: string;
-  /** The caller's STIR/SHAKEN trust, for an inbound call that carried it. */
+  /** The caller's verification badge, for an inbound call that carried it. */
   callerTrust?: CallerTrust;
 }
 

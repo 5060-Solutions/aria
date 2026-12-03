@@ -8,6 +8,7 @@ import { AssistantCallDialog } from "../mcp/AssistantCallDialog";
 import { NavRail } from "./NavRail";
 import { StatusBar } from "./StatusBar";
 import { CallMoveBanner } from "../call/CallMoveBanner";
+import { CallFromDeviceBanner } from "../call/CallFromDeviceBanner";
 import { Dialer } from "../dialer/Dialer";
 import { CallScreen } from "../call/CallScreen";
 import { CallHistory } from "../history/CallHistory";
@@ -74,6 +75,7 @@ export function AppShell() {
       >
         <StatusBar />
         <CallMoveBanner />
+        <CallFromDeviceBanner />
         <Box sx={{ flex: 1, overflow: "auto", position: "relative" }}>
           <AnimatePresence mode="wait">
             {showCallScreen ? (

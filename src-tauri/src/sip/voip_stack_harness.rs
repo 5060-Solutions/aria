@@ -26,6 +26,10 @@ use tokio::net::UdpSocket;
 /// Codec negotiation, mute and hold, and media that moves mid-call.
 mod media_tests;
 
+/// The PBX's contract headers: caller verification, and a call the PBX has
+/// this device place (`X-Aria-Originate`).
+mod pbx_contract_tests;
+
 const REALM: &str = "voip_stack";
 const USER: &str = "ghostbook";
 const PASSWORD: &str = "correct-horse";

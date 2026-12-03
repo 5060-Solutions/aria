@@ -1,5 +1,5 @@
 pub mod account;
-pub mod attestation;
+pub mod caller_verification;
 pub mod auth;
 // Not reached from the media path yet: rtp-engine has no hook to mix into
 // the outgoing audio. See the module docs.
@@ -7,6 +7,7 @@ pub mod auth;
 pub mod consent_tone;
 pub mod builder;
 pub mod call_move;
+pub mod originate;
 pub mod codec;
 pub mod connection;
 pub mod diagnostics;
@@ -105,8 +106,10 @@ impl CallEventPayload {
             move_id: None,
             move_auto_answer: None,
             reason: None,
-            caller_trust: None,
-            attestation: None,
+            caller_result: None,
+            caller_attest: None,
+            originate_id: None,
+            originate_to: None,
         }
     }
 
@@ -133,8 +136,10 @@ impl CallEventPayload {
             move_id: None,
             move_auto_answer: None,
             reason: None,
-            caller_trust: None,
-            attestation: None,
+            caller_result: None,
+            caller_attest: None,
+            originate_id: None,
+            originate_to: None,
         }
     }
 
@@ -170,10 +175,19 @@ impl CallEventPayload {
         self
     }
 
-    /// The caller's assessed STIR/SHAKEN trust, on an incoming call.
-    pub fn with_caller_trust(mut self, trust: attestation::CallerTrust) -> Self {
-        self.caller_trust = Some(trust.trust.as_str().to_string());
-        self.attestation = trust.attestation.map(String::from);
+    /// What the PBX said about the caller, on an incoming call
+    /// (`X-Aria-Caller-Verification`, already checked to be from a trusted source).
+    pub fn with_caller_verification(mut self, v: caller_verification::CallerVerification) -> Self {
+        self.caller_result = Some(v.result.as_str().to_string());
+        self.caller_attest = v.attest.map(String::from);
+        self
+    }
+
+    /// Mark an incoming call as one the PBX is having this device place
+    /// (`X-Aria-Originate`): answered at once and shown as outgoing.
+    pub fn with_originate(mut self, o: &originate::Originate) -> Self {
+        self.originate_id = Some(o.call_id.clone());
+        self.originate_to = Some(o.to.clone());
         self
     }
 
@@ -227,13 +241,20 @@ pub struct CallEventPayload {
     /// (a required-encryption call the far end answered in the clear).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// On an incoming call: how far the caller's STIR/SHAKEN evidence goes,
-    /// "verified", "partial" or "unverified". See `sip::attestation`.
+    /// On an incoming call that carried `X-Aria-Caller-Verification` from the
+    /// registrar: "passed", "failed" or "none". See `sip::caller_verification`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub caller_trust: Option<String>,
-    /// With `caller_trust`: the attestation letter (A, B or C), when there was one.
+    pub caller_result: Option<String>,
+    /// With a "passed" result: the attestation letter (A, B or C), when given.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub attestation: Option<String>,
+    pub caller_attest: Option<String>,
+    /// The `X-Aria-Originate` call id of an incoming call the PBX is having
+    /// this device place. See `sip::originate`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub originate_id: Option<String>,
+    /// With `originate_id`: the number it will call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub originate_to: Option<String>,
 }
 
 /// Protocol timers.
@@ -412,6 +433,10 @@ pub(crate) struct ManagerState {
     /// therefore landed in a directory that nothing in the UI ever opened.
     /// Resolving it once at startup keeps every recording path in agreement.
     pub(crate) recordings_dir: Option<std::path::PathBuf>,
+    /// Tests only: treat plain UDP as if it were TLS when deciding whether a
+    /// header from the registrar is believed. The loopback harness has no TLS.
+    #[cfg(test)]
+    pub(crate) trust_plain_transport: bool,
 }
 
 /// Save the recording in progress on `media`, if any, and queue it for
@@ -759,6 +784,8 @@ impl SipManager {
                 preferred_input_device: None,
                 preferred_output_device: None,
                 recordings_dir: None,
+                #[cfg(test)]
+                trust_plain_transport: false,
             })),
             event_tx,
             background_tasks: Arc::new(std::sync::Once::new()),
