@@ -28,13 +28,13 @@ use aes_gcm::aead::array::typenum::U12;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use serde::Serialize;
-use zeroize::Zeroizing;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
+use zeroize::Zeroizing;
 
 /// First bytes of every encrypted file. A WAV starts with `RIFF`, so this
 /// cannot be mistaken for one, which is how readers tell the two apart.
@@ -240,7 +240,12 @@ struct Sealer<'a, W: Write> {
 }
 
 impl<'a, W: Write> Sealer<'a, W> {
-    fn new(key: &[u8; 32], context: &[u8], chunk: usize, out: &'a mut W) -> Result<Self, AtRestError> {
+    fn new(
+        key: &[u8; 32],
+        context: &[u8],
+        chunk: usize,
+        out: &'a mut W,
+    ) -> Result<Self, AtRestError> {
         let io_err = |e: io::Error| AtRestError::io("encrypting", &e);
         if context.len() > MAX_ID {
             return Err(AtRestError::new(Code::Io, "identity too long"));
@@ -363,7 +368,11 @@ struct Header {
 /// Read and check a header. `context` is the identity the file must carry;
 /// `legacy` is the constant a version 1 file was sealed under, which that
 /// format never stored.
-fn read_header(input: &mut impl Read, context: &[u8], legacy: &[u8]) -> Result<Header, AtRestError> {
+fn read_header(
+    input: &mut impl Read,
+    context: &[u8],
+    legacy: &[u8],
+) -> Result<Header, AtRestError> {
     let io_err = |e: io::Error| AtRestError::io("decrypting", &e);
     let mut raw = vec![0_u8; HEADER_V1];
     if read_full(input, &mut raw).map_err(io_err)? < HEADER_V1 {
@@ -382,7 +391,12 @@ fn read_header(input: &mut impl Read, context: &[u8], legacy: &[u8]) -> Result<H
     if v1 {
         let mut aad = raw;
         aad.extend_from_slice(legacy);
-        return Ok(Header { len: HEADER_V1, chunk, prefix, aad });
+        return Ok(Header {
+            len: HEADER_V1,
+            chunk,
+            prefix,
+            aad,
+        });
     }
     let mut id_len = [0_u8; 2];
     if read_full(input, &mut id_len).map_err(io_err)? < 2 {
@@ -404,7 +418,12 @@ fn read_header(input: &mut impl Read, context: &[u8], legacy: &[u8]) -> Result<H
     }
     raw.extend_from_slice(&(id_len as u16).to_be_bytes());
     raw.extend_from_slice(&id);
-    Ok(Header { len: FIXED + id_len, chunk, prefix, aad: raw })
+    Ok(Header {
+        len: FIXED + id_len,
+        chunk,
+        prefix,
+        aad: raw,
+    })
 }
 
 fn decrypt_stream(
@@ -475,7 +494,12 @@ pub struct SealedReader {
 }
 
 impl SealedReader {
-    fn open(key: &[u8; 32], mut file: File, context: &[u8], legacy: &[u8]) -> Result<Self, AtRestError> {
+    fn open(
+        key: &[u8; 32],
+        mut file: File,
+        context: &[u8],
+        legacy: &[u8],
+    ) -> Result<Self, AtRestError> {
         let io_err = |e: io::Error| AtRestError::io("reading the recording", &e);
         let file_len = file.metadata().map_err(io_err)?.len();
         let header = read_header(&mut file, context, legacy)?;
@@ -566,7 +590,10 @@ fn tmp_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(
         ".{}{TMP_SUFFIX}",
-        unique.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        unique
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     ));
     path.with_file_name(name)
 }
@@ -694,7 +721,12 @@ fn store_entry_state(key: &[u8; 32], name: &str, path: &Path) -> EntryState {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return EntryState::Missing,
         Err(e) => return EntryState::Error(AtRestError::io("reading stored data", &e)),
     };
-    match decrypt_stream(key, &AtRest::store_context(name), &mut file, &mut io::sink()) {
+    match decrypt_stream(
+        key,
+        &AtRest::store_context(name),
+        &mut file,
+        &mut io::sink(),
+    ) {
         Ok(_) => EntryState::Readable,
         Err(e) if e.code == Code::Corrupt => EntryState::Unreadable(e),
         Err(e) => EntryState::Error(e),
@@ -865,7 +897,10 @@ impl AtRest {
     /// anything is written, and the recording stays as it was.
     pub fn protect_recording(&self, path: &Path) -> Result<Protected, AtRestError> {
         let io_err = |e: io::Error| AtRestError::io("encrypting the recording", &e);
-        let _guard = self.recording_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = self
+            .recording_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         // Checked under the lock: another sealing may have just finished.
         if is_encrypted_file(path).map_err(io_err)? {
             return Ok(Protected::Already);
@@ -891,7 +926,10 @@ impl AtRest {
     /// one: nothing goes to disk as plaintext.
     fn upgrade_recording(&self, key: &[u8; 32], path: &Path) -> Result<(), AtRestError> {
         let io_err = |e: io::Error| AtRestError::io("upgrading the recording", &e);
-        let _guard = self.recording_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = self
+            .recording_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         // Another reader may have done it while this one waited.
         if !is_v1_file(path).map_err(io_err)? {
             return Ok(());
@@ -960,8 +998,13 @@ impl AtRest {
         }
         let key = self.recording_key(path)?;
         let file = File::open(path).map_err(io_err)?;
-        SealedReader::open(&key, file, &recording_context(path), LEGACY_RECORDING_CONTEXT)
-            .map(|r| RecordingReader::Sealed(Box::new(r)))
+        SealedReader::open(
+            &key,
+            file,
+            &recording_context(path),
+            LEGACY_RECORDING_CONTEXT,
+        )
+        .map(|r| RecordingReader::Sealed(Box::new(r)))
     }
 
     /// Write a decrypted copy of a recording to `dest`: the one way plaintext
@@ -1152,7 +1195,10 @@ impl AtRest {
     pub fn start_fresh(&self, recordings_dir: Option<&Path>) -> Result<FreshReport, AtRestError> {
         let io_err = |e: io::Error| AtRestError::io("moving unreadable data aside", &e);
         let _store = self.store_lock.lock().unwrap_or_else(|p| p.into_inner());
-        let _recordings = self.recording_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _recordings = self
+            .recording_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         // With a usable key only what that key cannot open is moved; with the
         // key gone, everything sealed is out of reach.
         let usable = match self.key() {
@@ -1400,12 +1446,22 @@ pub(crate) mod tests {
         let mut aad = out.clone();
         aad.extend_from_slice(LEGACY_RECORDING_CONTEXT);
         let c = cipher(key);
-        let pieces: Vec<&[u8]> = if data.is_empty() { vec![&[][..]] } else { data.chunks(chunk).collect() };
+        let pieces: Vec<&[u8]> = if data.is_empty() {
+            vec![&[][..]]
+        } else {
+            data.chunks(chunk).collect()
+        };
         for (i, piece) in pieces.iter().enumerate() {
             let last = i + 1 == pieces.len();
             out.extend(
-                c.encrypt(&nonce(&prefix, i as u32, last), Payload { msg: piece, aad: &aad })
-                    .unwrap(),
+                c.encrypt(
+                    &nonce(&prefix, i as u32, last),
+                    Payload {
+                        msg: piece,
+                        aad: &aad,
+                    },
+                )
+                .unwrap(),
             );
         }
         out
@@ -1984,9 +2040,15 @@ pub(crate) mod tests {
         std::fs::write(&path, bytes).unwrap();
 
         let mut reader = at_rest.open_recording(&path).unwrap();
-        assert_eq!(reader.read_range(10, 100).unwrap(), audio(4 * CHUNK)[10..110]);
         assert_eq!(
-            reader.read_range(2 * CHUNK as u64 + 50, 10).unwrap_err().code,
+            reader.read_range(10, 100).unwrap(),
+            audio(4 * CHUNK)[10..110]
+        );
+        assert_eq!(
+            reader
+                .read_range(2 * CHUNK as u64 + 50, 10)
+                .unwrap_err()
+                .code,
             Code::Corrupt
         );
     }
@@ -2015,9 +2077,15 @@ pub(crate) mod tests {
         std::fs::copy(&a, &b).unwrap();
 
         assert_eq!(at_rest.read_recording(&b).unwrap_err().code, Code::Corrupt);
-        assert_eq!(at_rest.open_recording(&b).err().unwrap().code, Code::Corrupt);
         assert_eq!(
-            at_rest.export_recording(&b, &dir.path().join("out.wav")).unwrap_err().code,
+            at_rest.open_recording(&b).err().unwrap().code,
+            Code::Corrupt
+        );
+        assert_eq!(
+            at_rest
+                .export_recording(&b, &dir.path().join("out.wav"))
+                .unwrap_err()
+                .code,
             Code::Corrupt
         );
         assert_eq!(at_rest.read_recording(&a).unwrap(), wav(300));
@@ -2054,7 +2122,10 @@ pub(crate) mod tests {
         // And now it is bound to its name like any other.
         let other = dir.path().join("other.wav");
         std::fs::copy(&path, &other).unwrap();
-        assert_eq!(at_rest.read_recording(&other).unwrap_err().code, Code::Corrupt);
+        assert_eq!(
+            at_rest.read_recording(&other).unwrap_err().code,
+            Code::Corrupt
+        );
     }
 
     #[test]
@@ -2065,7 +2136,10 @@ pub(crate) mod tests {
         let path = dir.path().join("old.wav");
         std::fs::write(&path, seal_v1(&key, CHUNK, &data)).unwrap();
         let mut reader = at_rest.open_recording(&path).unwrap();
-        assert_eq!(reader.read_range(CHUNK as u64 - 2, 4).unwrap(), data[CHUNK - 2..CHUNK + 2]);
+        assert_eq!(
+            reader.read_range(CHUNK as u64 - 2, 4).unwrap(),
+            data[CHUNK - 2..CHUNK + 2]
+        );
         assert!(!is_v1_file(&path).unwrap());
     }
 
@@ -2113,7 +2187,9 @@ pub(crate) mod tests {
         // A well-formed sealed copy of something other than `a.wav`'s audio.
         let hash = std::fs::File::create(&tmp)
             .map_err(|e| AtRestError::io("t", &e))
-            .and_then(|mut out| encrypt_stream(&key, &context, &mut &b"different audio"[..], &mut out))
+            .and_then(|mut out| {
+                encrypt_stream(&key, &context, &mut &b"different audio"[..], &mut out)
+            })
             .unwrap();
         // The hash of the original audio, which the copy does not match.
         let original: [u8; 32] = Sha256::digest(wav(200)).into();
@@ -2142,7 +2218,9 @@ pub(crate) mod tests {
                     if i % 2 == 0 {
                         at_rest.protect_recording(&rec.join("a.wav")).unwrap();
                     } else {
-                        at_rest.migrate_recordings(&rec, Duration::from_secs(60)).unwrap();
+                        at_rest
+                            .migrate_recordings(&rec, Duration::from_secs(60))
+                            .unwrap();
                     }
                 })
             })
@@ -2170,13 +2248,19 @@ pub(crate) mod tests {
             at_rest.protect_recording(&path).unwrap();
             let out = dir.path().join("out.wav");
             at_rest.export_recording(&path, &out).unwrap();
-            assert_eq!(std::fs::metadata(&out).unwrap().permissions().mode() & 0o077, 0);
+            assert_eq!(
+                std::fs::metadata(&out).unwrap().permissions().mode() & 0o077,
+                0
+            );
             // An unsealed recording, copied out the same way.
             let plain = dir.path().join("plain.wav");
             std::fs::write(&plain, wav(50)).unwrap();
             let out2 = dir.path().join("out2.wav");
             at_rest.export_recording(&plain, &out2).unwrap();
-            assert_eq!(std::fs::metadata(&out2).unwrap().permissions().mode() & 0o077, 0);
+            assert_eq!(
+                std::fs::metadata(&out2).unwrap().permissions().mode() & 0o077,
+                0
+            );
             assert_eq!(std::fs::read(&out2).unwrap(), wav(50));
         }
     }
@@ -2189,14 +2273,23 @@ pub(crate) mod tests {
         at_rest.store_set("contacts", "[1]").unwrap();
         vault.set_down(true);
         let at_rest = relaunch(&dir, &vault);
-        assert_eq!(at_rest.store_get("contacts").unwrap_err().code, Code::KeyUnavailable);
-        assert_eq!(at_rest.store_set("contacts", "[2]").unwrap_err().code, Code::KeyUnavailable);
+        assert_eq!(
+            at_rest.store_get("contacts").unwrap_err().code,
+            Code::KeyUnavailable
+        );
+        assert_eq!(
+            at_rest.store_set("contacts", "[2]").unwrap_err().code,
+            Code::KeyUnavailable
+        );
         assert!(at_rest.problem().is_some());
 
         vault.set_down(false);
 
         // Same instance: the failure was not remembered.
-        assert_eq!(at_rest.store_get("contacts").unwrap().as_deref(), Some("[1]"));
+        assert_eq!(
+            at_rest.store_get("contacts").unwrap().as_deref(),
+            Some("[1]")
+        );
         at_rest.store_set("contacts", "[2]").unwrap();
         assert!(at_rest.problem().is_none());
     }
@@ -2207,7 +2300,10 @@ pub(crate) mod tests {
         at_rest.store_set("contacts", "[1]").unwrap();
         vault.set_down(true);
         let at_rest = relaunch(&dir, &vault);
-        assert_eq!(at_rest.start_fresh(None).unwrap_err().code, Code::KeyUnavailable);
+        assert_eq!(
+            at_rest.start_fresh(None).unwrap_err().code,
+            Code::KeyUnavailable
+        );
         assert!(dir.path().join("secure/contacts.enc").exists());
     }
 
@@ -2228,7 +2324,13 @@ pub(crate) mod tests {
 
         let report = at_rest.start_fresh(Some(&rec)).unwrap();
 
-        assert_eq!(report, FreshReport { store_entries: 1, recordings: 1 });
+        assert_eq!(
+            report,
+            FreshReport {
+                store_entries: 1,
+                recordings: 1
+            }
+        );
         assert!(at_rest.problem().is_none());
         assert!(vault.has_key());
         // Moved, byte for byte, not deleted.
@@ -2245,12 +2347,18 @@ pub(crate) mod tests {
             .filter(|e| e.path().is_dir())
             .collect();
         assert_eq!(aside_dir.len(), 1);
-        assert_eq!(std::fs::read(aside_dir[0].path().join("a.wav")).unwrap(), sealed_recording);
+        assert_eq!(
+            std::fs::read(aside_dir[0].path().join("a.wav")).unwrap(),
+            sealed_recording
+        );
         assert!(rec.join("b.wav").exists());
         // And it carries on: new data is written and read back under the new key.
         assert_eq!(at_rest.store_get("contacts").unwrap(), None);
         at_rest.store_set("contacts", "[2]").unwrap();
-        assert_eq!(at_rest.store_get("contacts").unwrap().as_deref(), Some("[2]"));
+        assert_eq!(
+            at_rest.store_get("contacts").unwrap().as_deref(),
+            Some("[2]")
+        );
         // A later launch sees a healthy store, not a lost key.
         assert!(relaunch(&dir, &vault).problem().is_none());
     }
@@ -2271,8 +2379,17 @@ pub(crate) mod tests {
 
         let report = at_rest.start_fresh(Some(&rec)).unwrap();
 
-        assert_eq!(report, FreshReport { store_entries: 1, recordings: 1 });
-        assert_eq!(at_rest.store_get("call_history").unwrap().as_deref(), Some("[9]"));
+        assert_eq!(
+            report,
+            FreshReport {
+                store_entries: 1,
+                recordings: 1
+            }
+        );
+        assert_eq!(
+            at_rest.store_get("call_history").unwrap().as_deref(),
+            Some("[9]")
+        );
         assert!(at_rest.problem().is_none());
     }
 }

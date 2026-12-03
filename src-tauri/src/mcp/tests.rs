@@ -1028,7 +1028,8 @@ async fn hangup_and_hold_do_not_ask() {
 #[tokio::test]
 async fn a_request_naming_a_foreign_host_or_origin_is_refused() {
     let h = Harness::start().await;
-    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initialize_params() });
+    let body =
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initialize_params() });
     // What a DNS-rebinding page would send: the right port, the wrong name.
     let rebound = h
         .request(body.clone())
@@ -1074,10 +1075,20 @@ async fn an_emergency_call_cannot_be_ended_held_or_transferred() {
     .enumerate()
     {
         let reply = h.call_tool(n as u64 + 1, tool, args).await;
-        assert!(error_message(&reply).contains("emergency"), "{tool}: {reply}");
+        assert!(
+            error_message(&reply).contains("emergency"),
+            "{tool}: {reply}"
+        );
     }
-    assert!(fake.done().is_empty(), "acted on the emergency call: {:?}", fake.done());
-    assert!(requests(&h).is_empty(), "asked the user instead of refusing");
+    assert!(
+        fake.done().is_empty(),
+        "acted on the emergency call: {:?}",
+        fake.done()
+    );
+    assert!(
+        requests(&h).is_empty(),
+        "asked the user instead of refusing"
+    );
 
     dialogs.abort();
     h.stop().await;

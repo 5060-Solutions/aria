@@ -1,6 +1,6 @@
 mod ai;
-mod at_rest;
 mod app_lock;
+mod at_rest;
 mod audio_test;
 mod ble;
 mod calendar_file;
@@ -10,11 +10,11 @@ mod desktop_context;
 mod diagnostics_window;
 mod focus;
 mod headset;
+#[cfg(test)]
+mod macos_packaging;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
-#[cfg(test)]
-mod macos_packaging;
 mod messaging;
 mod pbx_binding;
 mod pbx_me;
@@ -138,7 +138,9 @@ fn init_at_rest(persistent_keychain: bool) {
 /// written.
 fn seal_existing_recordings(dir: std::path::PathBuf) {
     std::thread::spawn(move || {
-        let Some(at_rest) = at_rest::global() else { return };
+        let Some(at_rest) = at_rest::global() else {
+            return;
+        };
         match at_rest.migrate_recordings(&dir, std::time::Duration::from_secs(60)) {
             Ok(r) if r.encrypted + r.failed > 0 => log::info!(
                 "recordings sealed: {} encrypted, {} already, {} failed",
@@ -686,13 +688,18 @@ mod tests {
     fn the_csp_lets_mms_pictures_load_from_blob_urls() {
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let csp = config["app"]["security"]["csp"].as_str().expect("a CSP string");
+        let csp = config["app"]["security"]["csp"]
+            .as_str()
+            .expect("a CSP string");
         let img_src = csp
             .split(';')
             .map(str::trim)
             .find(|d| d.starts_with("img-src "))
             .expect("an img-src directive");
-        assert!(img_src.split_whitespace().any(|s| s == "blob:"), "{img_src}");
+        assert!(
+            img_src.split_whitespace().any(|s| s == "blob:"),
+            "{img_src}"
+        );
     }
 
     /// The hardened runtime is only as strong as its exceptions. Nothing in

@@ -73,10 +73,19 @@ mod tests {
             target("<sip:+15551234567@test.ariaroute.com>"),
             Ok("sip:+15551234567@test.ariaroute.com".to_string())
         );
-        assert_eq!(target("sip:1002@pbx.example.com"), Ok("sip:1002@pbx.example.com".into()));
-        assert_eq!(target("\"Desk\" <sips:1002@pbx.example.com>"), Ok("sips:1002@pbx.example.com".into()));
+        assert_eq!(
+            target("sip:1002@pbx.example.com"),
+            Ok("sip:1002@pbx.example.com".into())
+        );
+        assert_eq!(
+            target("\"Desk\" <sips:1002@pbx.example.com>"),
+            Ok("sips:1002@pbx.example.com".into())
+        );
         assert_eq!(target("<tel:+15551234567>"), Ok("tel:+15551234567".into()));
-        assert_eq!(target("<SIP:1002@pbx>;method=INVITE"), Ok("sip:1002@pbx".into()));
+        assert_eq!(
+            target("<SIP:1002@pbx>;method=INVITE"),
+            Ok("sip:1002@pbx".into())
+        );
     }
 
     #[test]
@@ -89,7 +98,10 @@ mod tests {
 
     #[test]
     fn odd_characters_and_schemes_are_refused() {
-        assert_eq!(target("<sip:1002@pbx\r\nX-Evil: 1>"), Err(BadTarget::InvalidCharacters));
+        assert_eq!(
+            target("<sip:1002@pbx\r\nX-Evil: 1>"),
+            Err(BadTarget::InvalidCharacters)
+        );
         assert_eq!(target("<sip:10 02@pbx>"), Err(BadTarget::InvalidCharacters));
         assert_eq!(target("<sip:a@b\u{0}>"), Err(BadTarget::InvalidCharacters));
         assert_eq!(target("<sip:<a>@b>"), Err(BadTarget::InvalidCharacters));
@@ -105,8 +117,14 @@ mod tests {
     #[test]
     fn a_refer_must_carry_both_tags_of_its_dialog() {
         assert!(in_dialog(Some("theirs"), Some("mine"), "mine", "theirs"));
-        assert!(!in_dialog(Some("mine"), Some("theirs"), "mine", "theirs"), "tags swapped");
-        assert!(!in_dialog(Some("theirs"), None, "mine", "theirs"), "no To tag");
+        assert!(
+            !in_dialog(Some("mine"), Some("theirs"), "mine", "theirs"),
+            "tags swapped"
+        );
+        assert!(
+            !in_dialog(Some("theirs"), None, "mine", "theirs"),
+            "no To tag"
+        );
         assert!(!in_dialog(Some("other"), Some("mine"), "mine", "theirs"));
         assert!(!in_dialog(None, None, "", ""), "no dialog yet");
     }

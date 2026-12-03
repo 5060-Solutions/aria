@@ -204,16 +204,30 @@ mod tests {
         let (kind, prefix) = service_data_pattern();
         assert_eq!(kind, 0x21);
         let section = service_data_section(Token::from_bytes([7; 12]));
-        assert_eq!(&section[..16], &prefix[..], "the filter is the front of the section the publisher builds");
-        assert_eq!(&prefix[..4], &[0xb7, 0xe2, 0xc6, 0x17], "little-endian on the air, as the contract's example");
+        assert_eq!(
+            &section[..16],
+            &prefix[..],
+            "the filter is the front of the section the publisher builds"
+        );
+        assert_eq!(
+            &prefix[..4],
+            &[0xb7, 0xe2, 0xc6, 0x17],
+            "little-endian on the air, as the contract's example"
+        );
     }
 
     #[test]
     fn the_service_uuid_is_the_contracts() {
-        assert_eq!(SERVICE_UUID.to_string(), "a642376b-8d80-4796-94ab-c41817c6e2b7");
+        assert_eq!(
+            SERVICE_UUID.to_string(),
+            "a642376b-8d80-4796-94ab-c41817c6e2b7"
+        );
         assert_eq!(
             uuid_to_le(&SERVICE_UUID),
-            [0xb7, 0xe2, 0xc6, 0x17, 0x18, 0xc4, 0xab, 0x94, 0x96, 0x47, 0x80, 0x8d, 0x6b, 0x37, 0x42, 0xa6]
+            [
+                0xb7, 0xe2, 0xc6, 0x17, 0x18, 0xc4, 0xab, 0x94, 0x96, 0x47, 0x80, 0x8d, 0x6b, 0x37,
+                0x42, 0xa6
+            ]
         );
     }
 
@@ -221,7 +235,10 @@ mod tests {
     fn the_payload_is_the_version_and_the_token() {
         let p = token().payload();
         assert_eq!(p.len(), 13);
-        assert_eq!(p.iter().map(|b| format!("{b:02x}")).collect::<String>(), format!("01{HEX}"));
+        assert_eq!(
+            p.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            format!("01{HEX}")
+        );
     }
 
     #[test]
@@ -229,21 +246,39 @@ mod tests {
         let mut packet = vec![0x1e, 0x21];
         packet.extend(service_data_section(token()));
         let hex: String = packet.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(hex, "1e21b7e2c61718c4ab949647808d6b3742a60100112233445566778899aabb");
+        assert_eq!(
+            hex,
+            "1e21b7e2c61718c4ab949647808d6b3742a60100112233445566778899aabb"
+        );
     }
 
     #[test]
     fn the_token_uuid_is_the_contracts_worked_example() {
-        assert_eq!(token().to_uuid().to_string(), "01001122-3344-5566-7788-99aabb000000");
+        assert_eq!(
+            token().to_uuid().to_string(),
+            "01001122-3344-5566-7788-99aabb000000"
+        );
         assert_eq!(Token::from_uuid(&token().to_uuid()), Some(token()));
     }
 
     #[test]
     fn a_uuid_that_is_not_a_token_uuid_is_not_one() {
         let u = |s: &str| Uuid::parse_str(s).unwrap();
-        assert_eq!(Token::from_uuid(&u("02001122-3344-5566-7788-99aabb000000")), None, "version");
-        assert_eq!(Token::from_uuid(&u("01001122-3344-5566-7788-99aabb000001")), None, "marker");
-        assert_eq!(Token::from_uuid(&u("01001122-3344-5566-7788-99aabb010000")), None, "marker");
+        assert_eq!(
+            Token::from_uuid(&u("02001122-3344-5566-7788-99aabb000000")),
+            None,
+            "version"
+        );
+        assert_eq!(
+            Token::from_uuid(&u("01001122-3344-5566-7788-99aabb000001")),
+            None,
+            "marker"
+        );
+        assert_eq!(
+            Token::from_uuid(&u("01001122-3344-5566-7788-99aabb010000")),
+            None,
+            "marker"
+        );
         assert_eq!(Token::from_uuid(&SERVICE_UUID), None);
     }
 
@@ -271,7 +306,10 @@ mod tests {
     }
 
     fn with_data(data: Vec<u8>) -> Advertisement {
-        Advertisement { service_data: vec![(SERVICE_UUID, data)], ..Default::default() }
+        Advertisement {
+            service_data: vec![(SERVICE_UUID, data)],
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -296,7 +334,10 @@ mod tests {
 
     #[test]
     fn a_token_uuid_without_the_service_uuid_is_not_ours() {
-        let ad = Advertisement { service_uuids: vec![token().to_uuid()], ..Default::default() };
+        let ad = Advertisement {
+            service_uuids: vec![token().to_uuid()],
+            ..Default::default()
+        };
         assert_eq!(ad.token(), None);
     }
 
@@ -328,11 +369,18 @@ mod tests {
         let uuid_list = uuid_to_le(&SERVICE_UUID);
         let sd = service_data_section(token());
         let ad = Advertisement::from_sections(
-            [(0x01u8, &[0x06u8][..]), (0x07, &uuid_list[..]), (0x21, &sd[..])],
+            [
+                (0x01u8, &[0x06u8][..]),
+                (0x07, &uuid_list[..]),
+                (0x21, &sd[..]),
+            ],
             Some(-60),
         );
         assert_eq!(ad.service_uuids, vec![SERVICE_UUID]);
-        assert_eq!(ad.service_data, vec![(SERVICE_UUID, token().payload().to_vec())]);
+        assert_eq!(
+            ad.service_data,
+            vec![(SERVICE_UUID, token().payload().to_vec())]
+        );
         assert_eq!(ad.rssi, Some(-60));
         assert_eq!(ad.token(), Some(token()));
     }
@@ -347,7 +395,12 @@ mod tests {
     #[test]
     fn short_or_odd_sections_do_not_panic() {
         let ad = Advertisement::from_sections(
-            [(0x07u8, &[1u8, 2, 3][..]), (0x21, &[1u8; 15][..]), (0x21, &[][..]), (0xff, &[9u8][..])],
+            [
+                (0x07u8, &[1u8, 2, 3][..]),
+                (0x21, &[1u8; 15][..]),
+                (0x21, &[][..]),
+                (0xff, &[9u8][..]),
+            ],
             None,
         );
         assert_eq!(ad, Advertisement::default());

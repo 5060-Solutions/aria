@@ -28,7 +28,9 @@
 //! exercised on a Linux machine with BlueZ.
 
 use super::token::SERVICE_UUID;
-use super::{Advertisement, Advertiser, BleError, OnAdvertisement, OnProblem, Problem, Scanner, Token};
+use super::{
+    Advertisement, Advertiser, BleError, OnAdvertisement, OnProblem, Problem, Scanner, Token,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,7 +64,10 @@ pub fn problem_of_dbus_error(name: &str, message: &str) -> Problem {
         | "org.bluez.Error.NotReady"
         | "org.bluez.Error.NotAvailable"
         | "org.bluez.Error.NotSupported" => Problem::NoRadio,
-        _ if message.contains("rfkill") || message.contains("blocked") || message.contains("powered") => {
+        _ if message.contains("rfkill")
+            || message.contains("blocked")
+            || message.contains("powered") =>
+        {
             Problem::NoRadio
         }
         _ => Problem::Other,
@@ -73,7 +78,10 @@ fn refused(e: zbus::Error) -> BleError {
     let (problem, why) = match &e {
         zbus::Error::MethodError(name, message, _) => {
             let message = message.as_deref().unwrap_or("");
-            (problem_of_dbus_error(name.as_str(), message), format!("{}: {message}", name.as_str()))
+            (
+                problem_of_dbus_error(name.as_str(), message),
+                format!("{}: {message}", name.as_str()),
+            )
         }
         zbus::Error::InputOutput(_) | zbus::Error::Address(_) => (Problem::NoRadio, e.to_string()),
         _ => (Problem::Other, e.to_string()),
@@ -115,18 +123,30 @@ pub fn adapters_of(objects: &Objects) -> Vec<AdapterInfo> {
 
 /// The adapter to use: the first one that is switched on (and, to advertise,
 /// can). Otherwise the reason there is none.
-pub fn pick_adapter(adapters: &[AdapterInfo], advertising: bool) -> Result<&AdapterInfo, (Problem, String)> {
+pub fn pick_adapter(
+    adapters: &[AdapterInfo],
+    advertising: bool,
+) -> Result<&AdapterInfo, (Problem, String)> {
     if adapters.is_empty() {
-        return Err((Problem::NoRadio, "this computer has no Bluetooth adapter".into()));
+        return Err((
+            Problem::NoRadio,
+            "this computer has no Bluetooth adapter".into(),
+        ));
     }
-    let usable: Vec<&AdapterInfo> = adapters.iter().filter(|a| !advertising || a.can_advertise).collect();
+    let usable: Vec<&AdapterInfo> = adapters
+        .iter()
+        .filter(|a| !advertising || a.can_advertise)
+        .collect();
     if usable.is_empty() {
-        return Err((Problem::Other, "the Bluetooth adapter cannot advertise".into()));
+        return Err((
+            Problem::Other,
+            "the Bluetooth adapter cannot advertise".into(),
+        ));
     }
-    usable
-        .into_iter()
-        .find(|a| a.powered)
-        .ok_or((Problem::NoRadio, "the Bluetooth adapter is switched off".into()))
+    usable.into_iter().find(|a| a.powered).ok_or((
+        Problem::NoRadio,
+        "the Bluetooth adapter is switched off".into(),
+    ))
 }
 
 /// What one `Device1` property change says. A field is `Some` only when the
@@ -149,18 +169,28 @@ impl DeviceUpdate {
 pub fn update_of(props: &Props) -> DeviceUpdate {
     let service_uuids = props.get("UUIDs").and_then(|v| {
         let list = Vec::<String>::try_from(v.try_clone().ok()?).ok()?;
-        Some(list.iter().filter_map(|s| Uuid::parse_str(s).ok()).collect())
+        Some(
+            list.iter()
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect(),
+        )
     });
     let service_data = props.get("ServiceData").and_then(|v| {
         let map = HashMap::<String, OwnedValue>::try_from(v.try_clone().ok()?).ok()?;
         Some(
             map.into_iter()
-                .filter_map(|(k, v)| Some((Uuid::parse_str(&k).ok()?, Vec::<u8>::try_from(v).ok()?)))
+                .filter_map(|(k, v)| {
+                    Some((Uuid::parse_str(&k).ok()?, Vec::<u8>::try_from(v).ok()?))
+                })
                 .collect(),
         )
     });
     let rssi = props.get("RSSI").and_then(|v| i16::try_from(v).ok());
-    DeviceUpdate { service_uuids, service_data, rssi }
+    DeviceUpdate {
+        service_uuids,
+        service_data,
+        rssi,
+    }
 }
 
 /// How many devices the merger remembers. Devices with a rotating address
@@ -253,14 +283,24 @@ fn objects_blocking(conn: &zbus::blocking::Connection) -> Result<Objects, BleErr
     let proxy = zbus::blocking::Proxy::new(conn, BLUEZ, "/", OBJECT_MANAGER).map_err(refused)?;
     let objects: HashMap<zbus::zvariant::OwnedObjectPath, HashMap<String, Props>> =
         proxy.call("GetManagedObjects", &()).map_err(refused)?;
-    Ok(objects.into_iter().map(|(p, i)| (p.to_string(), i)).collect())
+    Ok(objects
+        .into_iter()
+        .map(|(p, i)| (p.to_string(), i))
+        .collect())
 }
 
 async fn objects_async(conn: &zbus::Connection) -> Result<Objects, BleError> {
-    let proxy = zbus::Proxy::new(conn, BLUEZ, "/", OBJECT_MANAGER).await.map_err(refused)?;
-    let objects: HashMap<zbus::zvariant::OwnedObjectPath, HashMap<String, Props>> =
-        proxy.call("GetManagedObjects", &()).await.map_err(refused)?;
-    Ok(objects.into_iter().map(|(p, i)| (p.to_string(), i)).collect())
+    let proxy = zbus::Proxy::new(conn, BLUEZ, "/", OBJECT_MANAGER)
+        .await
+        .map_err(refused)?;
+    let objects: HashMap<zbus::zvariant::OwnedObjectPath, HashMap<String, Props>> = proxy
+        .call("GetManagedObjects", &())
+        .await
+        .map_err(refused)?;
+    Ok(objects
+        .into_iter()
+        .map(|(p, i)| (p.to_string(), i))
+        .collect())
 }
 
 fn unusable((problem, why): (Problem, String)) -> BleError {
@@ -281,13 +321,19 @@ pub struct BluezAdvertiser {
 
 impl BluezAdvertiser {
     pub fn new() -> Self {
-        Self { active: Mutex::new(None), counter: AtomicU32::new(0) }
+        Self {
+            active: Mutex::new(None),
+            counter: AtomicU32::new(0),
+        }
     }
 
     fn take_down(active: ActiveAdvertisement) {
-        if let Ok(proxy) =
-            zbus::blocking::Proxy::new(&active.conn, BLUEZ, active.adapter.as_str(), ADVERTISING_MANAGER)
-        {
+        if let Ok(proxy) = zbus::blocking::Proxy::new(
+            &active.conn,
+            BLUEZ,
+            active.adapter.as_str(),
+            ADVERTISING_MANAGER,
+        ) {
             if let Ok(path) = zbus::zvariant::ObjectPath::try_from(active.path.as_str()) {
                 let _ = proxy.call::<_, _, ()>("UnregisterAdvertisement", &(path,));
             }
@@ -313,22 +359,45 @@ impl Advertiser for BluezAdvertiser {
         }
         let conn = zbus::blocking::Connection::system().map_err(refused)?;
         let adapters = adapters_of(&objects_blocking(&conn)?);
-        let adapter = pick_adapter(&adapters, true).map_err(unusable)?.path.clone();
-        let path = format!("/com/5060solutions/aria/advertisement{}", self.counter.fetch_add(1, Ordering::Relaxed));
+        let adapter = pick_adapter(&adapters, true)
+            .map_err(unusable)?
+            .path
+            .clone();
+        let path = format!(
+            "/com/5060solutions/aria/advertisement{}",
+            self.counter.fetch_add(1, Ordering::Relaxed)
+        );
         let released = Arc::new(AtomicBool::new(false));
         conn.object_server()
-            .at(path.as_str(), LeAdvertisement { token, released: Arc::clone(&released) })
+            .at(
+                path.as_str(),
+                LeAdvertisement {
+                    token,
+                    released: Arc::clone(&released),
+                },
+            )
             .map_err(refused)?;
-        let registered = zbus::blocking::Proxy::new(&conn, BLUEZ, adapter.as_str(), ADVERTISING_MANAGER)
-            .and_then(|proxy| {
-                let object = zbus::zvariant::ObjectPath::try_from(path.as_str())?;
-                proxy.call::<_, _, ()>("RegisterAdvertisement", &(object, HashMap::<&str, Value<'_>>::new()))
-            });
+        let registered =
+            zbus::blocking::Proxy::new(&conn, BLUEZ, adapter.as_str(), ADVERTISING_MANAGER)
+                .and_then(|proxy| {
+                    let object = zbus::zvariant::ObjectPath::try_from(path.as_str())?;
+                    proxy.call::<_, _, ()>(
+                        "RegisterAdvertisement",
+                        &(object, HashMap::<&str, Value<'_>>::new()),
+                    )
+                });
         if let Err(e) = registered {
-            let _ = conn.object_server().remove::<LeAdvertisement, _>(path.as_str());
+            let _ = conn
+                .object_server()
+                .remove::<LeAdvertisement, _>(path.as_str());
             return Err(refused(e));
         }
-        *slot = Some(ActiveAdvertisement { conn, adapter, path, released });
+        *slot = Some(ActiveAdvertisement {
+            conn,
+            adapter,
+            path,
+            released,
+        });
         Ok(())
     }
 
@@ -348,7 +417,11 @@ impl Advertiser for BluezAdvertiser {
         let off = objects_blocking(&active.conn)
             .map(|o| pick_adapter(&adapters_of(&o), true).is_err())
             .unwrap_or(true);
-        Some(if off { Problem::NoRadio } else { Problem::Other })
+        Some(if off {
+            Problem::NoRadio
+        } else {
+            Problem::Other
+        })
     }
 }
 
@@ -363,7 +436,9 @@ pub struct BluezScanner {
 
 impl BluezScanner {
     pub fn new() -> Self {
-        Self { run: Mutex::new(None) }
+        Self {
+            run: Mutex::new(None),
+        }
     }
 }
 
@@ -372,7 +447,11 @@ impl Scanner for BluezScanner {
         true
     }
 
-    fn start(&self, on_advertisement: OnAdvertisement, on_problem: OnProblem) -> Result<(), BleError> {
+    fn start(
+        &self,
+        on_advertisement: OnAdvertisement,
+        on_problem: OnProblem,
+    ) -> Result<(), BleError> {
         let mut slot = self.run.lock().unwrap_or_else(|p| p.into_inner());
         if slot.is_some() {
             return Ok(());
@@ -382,17 +461,24 @@ impl Scanner for BluezScanner {
         let thread = std::thread::Builder::new()
             .name("ble-bluez-scan".into())
             .spawn(move || {
-                match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
                     Ok(rt) => rt.block_on(scan(ready_tx, on_advertisement, on_problem, stop_rx)),
                     Err(e) => {
-                        let _ = ready_tx.send(Err(BleError::Refused(Problem::Other, e.to_string())));
+                        let _ =
+                            ready_tx.send(Err(BleError::Refused(Problem::Other, e.to_string())));
                     }
                 }
             })
             .map_err(|e| BleError::Refused(Problem::Other, e.to_string()))?;
         match ready_rx.recv() {
             Ok(Ok(())) => {
-                *slot = Some(ScanRun { stop: stop_tx, thread });
+                *slot = Some(ScanRun {
+                    stop: stop_tx,
+                    thread,
+                });
                 Ok(())
             }
             Ok(Err(e)) => {
@@ -401,7 +487,10 @@ impl Scanner for BluezScanner {
             }
             Err(_) => {
                 let _ = thread.join();
-                Err(BleError::Refused(Problem::Other, "the Bluetooth scan thread ended".into()))
+                Err(BleError::Refused(
+                    Problem::Other,
+                    "the Bluetooth scan thread ended".into(),
+                ))
             }
         }
     }
@@ -425,11 +514,20 @@ fn filter_options() -> HashMap<&'static str, Value<'static>> {
 /// Tell BlueZ what to look for and start discovery. Another client already
 /// discovering is not a failure: the filter is merged and signals still come.
 async fn start_discovery(conn: &zbus::Connection, adapter: &str) -> Result<(), BleError> {
-    let proxy = zbus::Proxy::new(conn, BLUEZ, adapter, ADAPTER).await.map_err(refused)?;
-    proxy.call::<_, _, ()>("SetDiscoveryFilter", &(filter_options(),)).await.map_err(refused)?;
+    let proxy = zbus::Proxy::new(conn, BLUEZ, adapter, ADAPTER)
+        .await
+        .map_err(refused)?;
+    proxy
+        .call::<_, _, ()>("SetDiscoveryFilter", &(filter_options(),))
+        .await
+        .map_err(refused)?;
     match proxy.call::<_, _, ()>("StartDiscovery", &()).await {
         Ok(()) => Ok(()),
-        Err(zbus::Error::MethodError(name, _, _)) if name.as_str() == "org.bluez.Error.InProgress" => Ok(()),
+        Err(zbus::Error::MethodError(name, _, _))
+            if name.as_str() == "org.bluez.Error.InProgress" =>
+        {
+            Ok(())
+        }
         Err(e) => Err(refused(e)),
     }
 }
@@ -456,8 +554,13 @@ fn rule(
     Ok(builder.build().to_owned())
 }
 
-async fn stream_for(conn: &zbus::Connection, rule: zbus::MatchRule<'static>) -> Result<zbus::MessageStream, BleError> {
-    zbus::MessageStream::for_match_rule(rule, conn, None).await.map_err(refused)
+async fn stream_for(
+    conn: &zbus::Connection,
+    rule: zbus::MatchRule<'static>,
+) -> Result<zbus::MessageStream, BleError> {
+    zbus::MessageStream::for_match_rule(rule, conn, None)
+        .await
+        .map_err(refused)
 }
 
 /// The scan: set up, tell `ready`, then read signals until told to stop.
@@ -473,12 +576,25 @@ async fn scan(
         let conn = zbus::Connection::system().await.map_err(refused)?;
         let objects = objects_async(&conn).await?;
         let adapters = adapters_of(&objects);
-        let adapter = pick_adapter(&adapters, false).map_err(unusable)?.path.clone();
+        let adapter = pick_adapter(&adapters, false)
+            .map_err(unusable)?
+            .path
+            .clone();
         let rules = (|| {
             Ok::<_, zbus::Error>((
-                rule("org.freedesktop.DBus.Properties", Some("PropertiesChanged"), None, Some(DEVICE))?,
+                rule(
+                    "org.freedesktop.DBus.Properties",
+                    Some("PropertiesChanged"),
+                    None,
+                    Some(DEVICE),
+                )?,
                 rule(OBJECT_MANAGER, None, None, None)?,
-                rule("org.freedesktop.DBus.Properties", Some("PropertiesChanged"), Some(&adapter), Some(ADAPTER))?,
+                rule(
+                    "org.freedesktop.DBus.Properties",
+                    Some("PropertiesChanged"),
+                    Some(&adapter),
+                    Some(ADAPTER),
+                )?,
             ))
         })()
         .map_err(refused)?;
@@ -493,15 +609,23 @@ async fn scan(
             }
         }
         start_discovery(&conn, &adapter).await?;
-        Ok::<_, BleError>((conn, adapter, devices, objects_signals, adapter_signals, merger))
+        Ok::<_, BleError>((
+            conn,
+            adapter,
+            devices,
+            objects_signals,
+            adapter_signals,
+            merger,
+        ))
     };
-    let (conn, adapter, mut devices, mut objects_signals, mut adapter_signals, mut merger) = match setup.await {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = ready.send(Err(e));
-            return;
-        }
-    };
+    let (conn, adapter, mut devices, mut objects_signals, mut adapter_signals, mut merger) =
+        match setup.await {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
     let _ = ready.send(Ok(()));
 
     loop {
@@ -578,12 +702,19 @@ mod tests {
     }
 
     fn adapter(path: &str, powered: bool, can_advertise: bool) -> AdapterInfo {
-        AdapterInfo { path: path.into(), powered, can_advertise }
+        AdapterInfo {
+            path: path.into(),
+            powered,
+            can_advertise,
+        }
     }
 
     #[test]
     fn the_first_powered_adapter_is_used() {
-        let list = [adapter("/org/bluez/hci0", false, true), adapter("/org/bluez/hci1", true, true)];
+        let list = [
+            adapter("/org/bluez/hci0", false, true),
+            adapter("/org/bluez/hci1", true, true),
+        ];
         assert_eq!(pick_adapter(&list, false).unwrap().path, "/org/bluez/hci1");
     }
 
@@ -596,7 +727,10 @@ mod tests {
 
     #[test]
     fn advertising_needs_an_adapter_that_can() {
-        let list = [adapter("/org/bluez/hci0", true, false), adapter("/org/bluez/hci1", true, true)];
+        let list = [
+            adapter("/org/bluez/hci0", true, false),
+            adapter("/org/bluez/hci1", true, true),
+        ];
         assert_eq!(pick_adapter(&list, true).unwrap().path, "/org/bluez/hci1");
         assert_eq!(pick_adapter(&list, false).unwrap().path, "/org/bluez/hci0");
         let only = [adapter("/org/bluez/hci0", true, false)];
@@ -606,7 +740,10 @@ mod tests {
     #[test]
     fn adapters_are_read_from_the_managed_objects() {
         let mut hci0: HashMap<String, Props> = HashMap::new();
-        hci0.insert(ADAPTER.into(), HashMap::from([("Powered".to_string(), value(true))]));
+        hci0.insert(
+            ADAPTER.into(),
+            HashMap::from([("Powered".to_string(), value(true))]),
+        );
         hci0.insert(ADVERTISING_MANAGER.into(), HashMap::new());
         let mut device: HashMap<String, Props> = HashMap::new();
         device.insert(DEVICE.into(), HashMap::new());
@@ -614,34 +751,64 @@ mod tests {
             ("/org/bluez/hci0/dev_AA".into(), device),
             ("/org/bluez/hci0".into(), hci0),
         ];
-        assert_eq!(adapters_of(&objects), vec![adapter("/org/bluez/hci0", true, true)]);
+        assert_eq!(
+            adapters_of(&objects),
+            vec![adapter("/org/bluez/hci0", true, true)]
+        );
     }
 
     #[test]
     fn dbus_errors_map_to_what_the_person_can_do() {
         let p = problem_of_dbus_error;
-        assert_eq!(p("org.freedesktop.DBus.Error.AccessDenied", ""), Problem::Permission);
+        assert_eq!(
+            p("org.freedesktop.DBus.Error.AccessDenied", ""),
+            Problem::Permission
+        );
         assert_eq!(p("org.bluez.Error.NotAuthorized", ""), Problem::Permission);
-        assert_eq!(p("org.freedesktop.DBus.Error.ServiceUnknown", ""), Problem::NoRadio);
-        assert_eq!(p("org.bluez.Error.NotReady", "Resource Not Ready"), Problem::NoRadio);
-        assert_eq!(p("org.bluez.Error.Failed", "Blocked through rfkill"), Problem::NoRadio);
-        assert_eq!(p("org.bluez.Error.Failed", "something else"), Problem::Other);
-        assert_eq!(p("org.bluez.Error.InvalidLength", "Advertisement too long"), Problem::Other);
+        assert_eq!(
+            p("org.freedesktop.DBus.Error.ServiceUnknown", ""),
+            Problem::NoRadio
+        );
+        assert_eq!(
+            p("org.bluez.Error.NotReady", "Resource Not Ready"),
+            Problem::NoRadio
+        );
+        assert_eq!(
+            p("org.bluez.Error.Failed", "Blocked through rfkill"),
+            Problem::NoRadio
+        );
+        assert_eq!(
+            p("org.bluez.Error.Failed", "something else"),
+            Problem::Other
+        );
+        assert_eq!(
+            p("org.bluez.Error.InvalidLength", "Advertisement too long"),
+            Problem::Other
+        );
     }
 
     #[test]
     fn a_device_update_reads_uuids_service_data_and_rssi() {
         let token = token();
         let mut props: Props = HashMap::new();
-        props.insert("UUIDs".into(), value(vec![SERVICE_UUID.to_string(), "not a uuid".to_string()]));
+        props.insert(
+            "UUIDs".into(),
+            value(vec![SERVICE_UUID.to_string(), "not a uuid".to_string()]),
+        );
         props.insert(
             "ServiceData".into(),
-            value(HashMap::from([(SERVICE_UUID.to_string(), Value::from(token.payload().to_vec()))])),
+            value(HashMap::from([(
+                SERVICE_UUID.to_string(),
+                Value::from(token.payload().to_vec()),
+            )])),
         );
         props.insert("RSSI".into(), value(-63i16));
         let u = update_of(&props);
         assert_eq!(u.service_uuids, Some(vec![SERVICE_UUID]));
-        assert_eq!(u.service_data, Some(vec![(SERVICE_UUID, token.payload().to_vec())]));
+        assert_eq!(
+            u.service_data,
+            Some(vec![(SERVICE_UUID, token.payload().to_vec())])
+        );
         assert_eq!(u.rssi, Some(-63));
     }
 
@@ -669,7 +836,13 @@ mod tests {
         assert_eq!(first.token(), Some(token()));
         // Only the signal strength changed: the token is still the one heard.
         let again = merger
-            .apply("/dev_A", DeviceUpdate { rssi: Some(-55), ..Default::default() })
+            .apply(
+                "/dev_A",
+                DeviceUpdate {
+                    rssi: Some(-55),
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(again.token(), Some(token()));
         assert_eq!(again.rssi, Some(-55));
@@ -680,10 +853,21 @@ mod tests {
         let mut merger = Merger::default();
         merger.prime(
             "/dev_A",
-            DeviceUpdate { service_data: Some(vec![(SERVICE_UUID, token().payload().to_vec())]), ..Default::default() },
+            DeviceUpdate {
+                service_data: Some(vec![(SERVICE_UUID, token().payload().to_vec())]),
+                ..Default::default()
+            },
         );
         assert_eq!(merger.apply("/dev_A", DeviceUpdate::default()), None);
-        let heard = merger.apply("/dev_A", DeviceUpdate { rssi: Some(-60), ..Default::default() }).unwrap();
+        let heard = merger
+            .apply(
+                "/dev_A",
+                DeviceUpdate {
+                    rssi: Some(-60),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(heard.token(), Some(token()));
     }
 
@@ -691,13 +875,33 @@ mod tests {
     fn a_rotated_token_replaces_the_old_one_and_a_removed_device_is_forgotten() {
         let mut merger = Merger::default();
         let other = Token::from_hex("ffffffffffffffffffffffff").unwrap();
-        merger.apply("/dev_A", DeviceUpdate { service_data: Some(vec![(SERVICE_UUID, token().payload().to_vec())]), ..Default::default() });
+        merger.apply(
+            "/dev_A",
+            DeviceUpdate {
+                service_data: Some(vec![(SERVICE_UUID, token().payload().to_vec())]),
+                ..Default::default()
+            },
+        );
         let ad = merger
-            .apply("/dev_A", DeviceUpdate { service_data: Some(vec![(SERVICE_UUID, other.payload().to_vec())]), ..Default::default() })
+            .apply(
+                "/dev_A",
+                DeviceUpdate {
+                    service_data: Some(vec![(SERVICE_UUID, other.payload().to_vec())]),
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(ad.token(), Some(other));
         merger.forget("/dev_A");
-        let after = merger.apply("/dev_A", DeviceUpdate { rssi: Some(-50), ..Default::default() }).unwrap();
+        let after = merger
+            .apply(
+                "/dev_A",
+                DeviceUpdate {
+                    rssi: Some(-50),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(after.token(), None);
     }
 
@@ -705,7 +909,13 @@ mod tests {
     fn the_merger_is_bounded() {
         let mut merger = Merger::default();
         for i in 0..(MAX_DEVICES + 10) {
-            merger.apply(&format!("/dev_{i}"), DeviceUpdate { rssi: Some(-1), ..Default::default() });
+            merger.apply(
+                &format!("/dev_{i}"),
+                DeviceUpdate {
+                    rssi: Some(-1),
+                    ..Default::default()
+                },
+            );
         }
         assert!(merger.devices.len() <= MAX_DEVICES);
     }
@@ -724,6 +934,10 @@ mod tests {
     fn the_discovery_filter_names_the_service_and_keeps_duplicates() {
         let f = filter_options();
         assert_eq!(f.len(), 3);
-        assert!(f.contains_key("UUIDs") && f.contains_key("Transport") && f.contains_key("DuplicateData"));
+        assert!(
+            f.contains_key("UUIDs")
+                && f.contains_key("Transport")
+                && f.contains_key("DuplicateData")
+        );
     }
 }

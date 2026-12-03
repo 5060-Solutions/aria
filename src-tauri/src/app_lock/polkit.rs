@@ -143,7 +143,11 @@ pub struct PolkitAuthenticator {
 
 impl PolkitAuthenticator {
     pub fn new(authority: Arc<dyn Authority>, wait: Duration) -> Self {
-        Self { authority, wait, availability_wait: AVAILABILITY_WAIT }
+        Self {
+            authority,
+            wait,
+            availability_wait: AVAILABILITY_WAIT,
+        }
     }
 
     /// Runs a check on its own thread and waits at most `wait` for it. On
@@ -190,7 +194,9 @@ impl UserAuthenticator for PolkitAuthenticator {
         match self.check_within(false, "", self.availability_wait) {
             Some(check) => availability_of(check),
             None => Availability::Unavailable {
-                reason: "polkit did not answer in time. Check that polkit is running and try again.".into(),
+                reason:
+                    "polkit did not answer in time. Check that polkit is running and try again."
+                        .into(),
             },
         }
     }
@@ -230,7 +236,10 @@ pub struct BusAuthority {
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 impl BusAuthority {
     pub fn new(connect: Connect) -> Self {
-        Self { connect, wire: std::sync::Mutex::new(None) }
+        Self {
+            connect,
+            wire: std::sync::Mutex::new(None),
+        }
     }
 
     fn wire(&self) -> Result<Arc<dyn Wire>, AuthorityError> {
@@ -263,7 +272,9 @@ impl Authority for BusAuthority {
 
 #[cfg(target_os = "linux")]
 pub fn system_authority() -> BusAuthority {
-    BusAuthority::new(Box::new(|| bus::ZbusWire::open().map(|w| Arc::new(w) as Arc<dyn Wire>)))
+    BusAuthority::new(Box::new(|| {
+        bus::ZbusWire::open().map(|w| Arc::new(w) as Arc<dyn Wire>)
+    }))
 }
 
 #[cfg(target_os = "linux")]
@@ -326,18 +337,30 @@ mod bus {
         ) -> Result<CheckReply, AuthorityError> {
             // The subject is this connection, so the answer is about this
             // process and cannot be borrowed by another.
-            let subject: (&str, HashMap<&str, Value<'_>>) =
-                ("system-bus-name", HashMap::from([("name", Value::from(self.me.clone()))]));
+            let subject: (&str, HashMap<&str, Value<'_>>) = (
+                "system-bus-name",
+                HashMap::from([("name", Value::from(self.me.clone()))]),
+            );
             let mut details: HashMap<&str, &str> = HashMap::new();
             if !message.is_empty() {
                 details.insert("polkit.message", message);
             }
-            let flags = if interaction { ALLOW_USER_INTERACTION } else { 0 };
+            let flags = if interaction {
+                ALLOW_USER_INTERACTION
+            } else {
+                0
+            };
             let reply: (bool, bool, HashMap<String, String>) = self
                 .proxy()?
-                .call("CheckAuthorization", &(subject, ACTION_ID, details, flags, cancellation_id))
+                .call(
+                    "CheckAuthorization",
+                    &(subject, ACTION_ID, details, flags, cancellation_id),
+                )
                 .map_err(error_of)?;
-            Ok(CheckReply { authorized: reply.0, challenge: reply.1 })
+            Ok(CheckReply {
+                authorized: reply.0,
+                challenge: reply.1,
+            })
         }
 
         fn cancel(&self, cancellation_id: &str) {
@@ -354,7 +377,10 @@ mod tests {
     use std::sync::Mutex;
 
     fn reply(authorized: bool, challenge: bool) -> CheckReply {
-        CheckReply { authorized, challenge }
+        CheckReply {
+            authorized,
+            challenge,
+        }
     }
 
     #[derive(Default)]
@@ -367,13 +393,24 @@ mod tests {
 
     impl Fake {
         fn answering(a: Result<CheckReply, AuthorityError>) -> Arc<Self> {
-            Arc::new(Self { answers: Mutex::new(vec![a]), ..Default::default() })
+            Arc::new(Self {
+                answers: Mutex::new(vec![a]),
+                ..Default::default()
+            })
         }
     }
 
     impl Authority for Fake {
-        fn check(&self, interaction: bool, message: &str, _id: &str) -> Result<CheckReply, AuthorityError> {
-            self.asked.lock().unwrap().push((interaction, message.to_string()));
+        fn check(
+            &self,
+            interaction: bool,
+            message: &str,
+            _id: &str,
+        ) -> Result<CheckReply, AuthorityError> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((interaction, message.to_string()));
             if self.hang {
                 std::thread::sleep(Duration::from_millis(400));
             }
@@ -393,7 +430,9 @@ mod tests {
         let fake = Fake::answering(Ok(reply(false, true)));
         assert_eq!(
             auth(&fake).availability(),
-            Availability::Available { method: "Account password".into() }
+            Availability::Available {
+                method: "Account password".into()
+            }
         );
         // Availability never opens a dialog.
         assert!(!fake.asked.lock().unwrap()[0].0);
@@ -402,13 +441,19 @@ mod tests {
     #[test]
     fn a_policy_that_lets_anyone_through_is_not_a_lock() {
         let fake = Fake::answering(Ok(reply(true, false)));
-        assert!(matches!(auth(&fake).availability(), Availability::Unavailable { .. }));
+        assert!(matches!(
+            auth(&fake).availability(),
+            Availability::Unavailable { .. }
+        ));
     }
 
     #[test]
     fn a_policy_that_never_asks_is_unavailable() {
         let fake = Fake::answering(Ok(reply(false, false)));
-        assert!(matches!(auth(&fake).availability(), Availability::Unavailable { .. }));
+        assert!(matches!(
+            auth(&fake).availability(),
+            Availability::Unavailable { .. }
+        ));
     }
 
     #[test]
@@ -432,7 +477,10 @@ mod tests {
     fn a_pass_unlocks_and_the_reason_reaches_the_dialog() {
         let fake = Fake::answering(Ok(reply(true, false)));
         assert_eq!(auth(&fake).authenticate("Unlock Aria"), Ok(true));
-        assert_eq!(fake.asked.lock().unwrap()[0], (true, "Unlock Aria".to_string()));
+        assert_eq!(
+            fake.asked.lock().unwrap()[0],
+            (true, "Unlock Aria".to_string())
+        );
     }
 
     #[test]
@@ -499,7 +547,11 @@ mod tests {
     impl Wire for FakeWire {
         fn check(&self, _i: bool, _m: &str, id: &str) -> Result<CheckReply, AuthorityError> {
             let key = format!("{}/{id}", self.name);
-            self.bus.started.lock().unwrap().push((self.name.clone(), id.to_string()));
+            self.bus
+                .started
+                .lock()
+                .unwrap()
+                .push((self.name.clone(), id.to_string()));
             let mut gate = self.bus.gate.lock().unwrap();
             while !gate.contains(&key) {
                 gate = self.bus.changed.wait(gate).unwrap();
@@ -507,8 +559,16 @@ mod tests {
             Ok(reply(false, true))
         }
         fn cancel(&self, id: &str) {
-            self.bus.canceled_by.lock().unwrap().push((self.name.clone(), id.to_string()));
-            self.bus.gate.lock().unwrap().push(format!("{}/{id}", self.name));
+            self.bus
+                .canceled_by
+                .lock()
+                .unwrap()
+                .push((self.name.clone(), id.to_string()));
+            self.bus
+                .gate
+                .lock()
+                .unwrap()
+                .push(format!("{}/{id}", self.name));
             self.bus.changed.notify_all();
         }
     }
@@ -525,7 +585,10 @@ mod tests {
         let authority = BusAuthority::new(Box::new(move || {
             let mut n = b.connections.lock().unwrap();
             *n += 1;
-            Ok(Arc::new(FakeWire { bus: Arc::clone(&b), name: format!(":1.{n}") }) as Arc<dyn Wire>)
+            Ok(Arc::new(FakeWire {
+                bus: Arc::clone(&b),
+                name: format!(":1.{n}"),
+            }) as Arc<dyn Wire>)
         }));
         (bus, authority)
     }
@@ -538,7 +601,11 @@ mod tests {
         // it; the authenticator fails with a timeout either way.
         assert!(a.authenticate("x").unwrap_err().contains("timed out"));
         std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(*bus.connections.lock().unwrap(), 1, "one connection for check and cancel");
+        assert_eq!(
+            *bus.connections.lock().unwrap(),
+            1,
+            "one connection for check and cancel"
+        );
         let started = bus.started.lock().unwrap().clone();
         let canceled = bus.canceled_by.lock().unwrap().clone();
         assert_eq!(started, canceled, "same caller name and cancellation id");
@@ -551,7 +618,10 @@ mod tests {
         let fake = Fake::answering(Err(AuthorityError::Other("boom".into())));
         assert!(auth(&fake).authenticate("x").is_err());
         let fake = Fake::answering(Err(AuthorityError::NoAction("x".into())));
-        assert!(auth(&fake).authenticate("x").unwrap_err().contains(POLICY_PATH));
+        assert!(auth(&fake)
+            .authenticate("x")
+            .unwrap_err()
+            .contains(POLICY_PATH));
     }
 
     #[test]

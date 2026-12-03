@@ -386,12 +386,20 @@ mod tests {
         let dir = TempDir::new();
         let at_rest = AtRest::new(Box::new(FakeVault::default()), dir.path());
         let path = dir.path().join("call.wav");
-        std::fs::write(&path, wav(2, 16_000, &stereo(&speech(1_600), &speech(1_600)))).unwrap();
+        std::fs::write(
+            &path,
+            wav(2, 16_000, &stereo(&speech(1_600), &speech(1_600))),
+        )
+        .unwrap();
         let plain = read_legs_with(&path, |p| std::fs::read(p).map_err(|e| e.to_string())).unwrap();
 
         at_rest.protect_recording(&path).unwrap();
-        assert!(parse_legs(&std::fs::read(&path).unwrap()).is_err(), "sealed on disk");
-        let sealed = read_legs_with(&path, |p| at_rest.read_recording(p).map_err(String::from)).unwrap();
+        assert!(
+            parse_legs(&std::fs::read(&path).unwrap()).is_err(),
+            "sealed on disk"
+        );
+        let sealed =
+            read_legs_with(&path, |p| at_rest.read_recording(p).map_err(String::from)).unwrap();
 
         assert_eq!(sealed.duration_secs(), plain.duration_secs());
         assert_eq!(sealed.rate(), plain.rate());
