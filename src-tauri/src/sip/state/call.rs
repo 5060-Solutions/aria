@@ -297,6 +297,9 @@ pub struct CallFSM {
     /// The last SDP this side sent, without its `o=` line, so an unchanged
     /// one keeps its version (RFC 3264 §8).
     last_local_sdp: Option<String>,
+    /// Set on an incoming call the PBX is having this device place: the
+    /// REFER that follows is judged against it (`sip::originate`).
+    pub originate: Option<crate::sip::originate::Originate>,
     /// Current state
     state: CallState,
 }
@@ -365,6 +368,7 @@ impl CallFSM {
             // Our INVITE's offer went out as version 1.
             sdp_version: 1,
             last_local_sdp: None,
+            originate: None,
             state: CallState::Dialing {
                 invite_branch,
                 auth_attempted: false,
@@ -405,6 +409,7 @@ impl CallFSM {
             sdp_session_id,
             sdp_version: 0,
             last_local_sdp: None,
+            originate: None,
             state: CallState::Incoming {
                 raw_invite: params.raw_invite,
             },

@@ -7,7 +7,7 @@ import {
 } from "../../utils/callerTrust";
 
 /**
- * How far the caller's STIR/SHAKEN evidence goes: verified, partly verified or
+ * How far the PBX vouches for the caller: verified, partly verified or
  * unverified, with the attestation letter when the carrier gave one.
  */
 export function CallerTrustBadge({

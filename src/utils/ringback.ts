@@ -9,8 +9,11 @@ import type { ActiveCall } from "../types/sip";
  * local tone generation must be suppressed to avoid playing a double ringback tone.
  */
 export function shouldPlayRingback(
-  call: Pick<ActiveCall, "state" | "hasEarlyMedia"> | null | undefined,
+  call: Pick<ActiveCall, "state" | "hasEarlyMedia" | "originateId"> | null | undefined,
 ): boolean {
   if (!call) return false;
+  // The leg the PBX has this device answer for a call placed from another
+  // device (`X-Aria-Originate`) is not ringing anything.
+  if (call.originateId) return false;
   return (call.state === "ringing" || call.state === "dialing") && !call.hasEarlyMedia;
 }

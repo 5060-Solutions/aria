@@ -254,6 +254,9 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
   // not do it. Failures used to be ignored, so the screen could say "Held"
   // while the far end still heard everything.
   const handleMute = async () => {
+    // The leg the PBX had this device place stays muted: nothing from the
+    // room goes out on it.
+    if (activeCall.originateId) return;
     const { id, muted } = activeCall;
     toggleMute();
     try {

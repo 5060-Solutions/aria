@@ -22,6 +22,8 @@ export interface Device {
   online: boolean;
   /** This computer, as the PBX knows it (`current`). */
   current?: boolean;
+  /** The PBX can ring this device to place a call from it (`can_place_calls`). */
+  canPlaceCalls?: boolean;
 }
 
 /** A pending move expires after this long without its INVITE. */
@@ -63,7 +65,7 @@ export function parseDevices(raw: unknown): Device[] {
   return raw
     .map((d) => {
       const o = rec(d);
-      return { registrationId: str(o.registration_id), label: str(o.label) || str(o.user_agent), online: o.online !== false, current: o.current === true };
+      return { registrationId: str(o.registration_id), label: str(o.label) || str(o.user_agent), online: o.online !== false, current: o.current === true, canPlaceCalls: o.can_place_calls === true };
     })
     .filter((d) => d.registrationId);
 }

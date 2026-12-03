@@ -13,6 +13,7 @@ import { useRingtone } from "./useRingtone";
 import { useRingback } from "./useRingback";
 import { shouldPlayRingback } from "../utils/ringback";
 import { shownCallerTrust } from "../utils/callerTrust";
+import { filedInHistory, originateCallFields, originateOf, ringInstead, shownState } from "../utils/originateCall";
 import { log } from "../utils/log";
 import { playRecordingAudio } from "../utils/recordingPlayer";
 import type { ConnectionReport } from "../types/connection";
@@ -68,9 +69,12 @@ interface CallPayload {
   moveAutoAnswer?: boolean;
   /** On "ended": why the call ended, when the user should be told. */
   reason?: string;
-  /** On "incoming": the caller's STIR/SHAKEN trust, and its attestation letter. */
-  callerTrust?: string;
-  attestation?: string;
+  /** On "incoming": what the PBX said about the caller (passed, failed or none), and the attestation letter of a pass. */
+  callerResult?: string;
+  callerAttest?: string;
+  /** On "incoming": the PBX is having this device place a call (`X-Aria-Originate`): its id and the number. */
+  originateId?: string;
+  originateTo?: string;
 }
 
 interface VoicemailPayload {
@@ -333,7 +337,9 @@ function finishCall(
   if (!call || call.state === "ended") return;
 
   const endTime = Date.now();
-  store.addCallHistory({
+  // The leg the PBX had this device answer to place a call is plumbing: the
+  // call it referred this device to is the one that is filed.
+  if (filedInHistory(call)) store.addCallHistory({
     id: call.id,
     accountId: call.accountId,
     remoteUri: details.remoteUri || call.remoteUri,
@@ -372,6 +378,52 @@ function finishCall(
 /** Whether any call is still in progress. */
 function hasLiveCall(): boolean {
   return useAppStore.getState().activeCalls.some((c) => c.state !== "ended");
+}
+
+/**
+ * An incoming call while another is live. An ordinary one is declined (486)
+ * and filed as missed; a call the PBX has this device place (originate) is
+ * declined too, but it is plumbing for a call the person asked for from
+ * another device, not a missed call, so it is not filed: they are told why it
+ * did not happen instead. Returns whether the call was declined.
+ */
+export function declineIfBusy(p: CallPayload): boolean {
+  if (!hasLiveCall()) return false;
+  log.info("[useSipEvents] Second incoming call while busy; declining", p.callId);
+  if (originateOf(p)) {
+    notifyError(i18n.t("callFromDevice.busyHere"));
+  } else {
+    useAppStore.getState().addCallHistory({
+      id: p.callId,
+      accountId: p.accountId,
+      remoteUri: p.remoteUri,
+      remoteName: p.remoteName ?? undefined,
+      direction: "inbound",
+      startTime: Date.now(),
+      duration: 0,
+      missed: true,
+      sipCallId: p.sipCallId,
+    });
+  }
+  void sipHangup(p.callId).catch(() => {});
+  return true;
+}
+
+/**
+ * Answer the leg the PBX had this device place. Its microphone is muted
+ * before it is answered and stays muted (see `sipMute`): the leg is only the
+ * way to the PBX, the call the person asked for is the REFERred one, and
+ * nothing from the room may go out on this one. If it cannot be answered it
+ * is unmuted again, so it rings as an ordinary call.
+ */
+export async function answerOriginateLeg(callId: string): Promise<void> {
+  await invoke("sip_mute", { callId, mute: true });
+  try {
+    await sipAnswer(callId);
+  } catch (e) {
+    await invoke("sip_mute", { callId, mute: false }).catch(() => {});
+    throw e;
+  }
 }
 
 /**
@@ -489,23 +541,11 @@ export function useSipEvents() {
         // 486 and the caller stops ringing, and file the missed call — a
         // second incoming call used to be dropped silently, so the caller
         // rang into nothing and no history row was written.
-        if (hasLiveCall()) {
-          log.info("[useSipEvents] Second incoming call while busy; declining", p.callId);
-          store.addCallHistory({
-            id: p.callId,
-            accountId: p.accountId,
-            remoteUri: p.remoteUri,
-            remoteName: p.remoteName ?? undefined,
-            direction: "inbound",
-            startTime: Date.now(),
-            duration: 0,
-            missed: true,
-            sipCallId: p.sipCallId,
-          });
-          void sipHangup(p.callId).catch(() => {});
-          return;
-        }
+        if (declineIfBusy(p)) return;
         const move = incomingMove(p);
+        // The PBX has this device place a call for another of the user's
+        // devices: answered at once, shown as outgoing.
+        const originate = originateOf(p);
         store.setActiveCall({
           id: p.callId,
           accountId: p.accountId,
@@ -523,15 +563,26 @@ export function useSipEvents() {
           sipCallId: p.sipCallId,
           hasEarlyMedia: false,
           callerTrust: shownCallerTrust(
-            p.callerTrust,
+            p.callerResult,
+            p.callerAttest,
             store.accounts.find((a) => a.id === p.accountId)?.showCallerVerification === true,
           ),
-          attestation: p.attestation,
+          attestation: p.callerAttest,
           moveId: move.moveId,
           moveAuto: move.auto,
           moveFrom: move.from,
+          ...(originate
+            ? originateCallFields(originate, store.accounts.find((a) => a.id === p.accountId)?.domain)
+            : {}),
         });
         store.setCurrentView("dialer");
+        if (originate) {
+          void answerOriginateLeg(p.callId).catch((e) => {
+            log.error("[originate] could not answer:", e);
+            store.updateCall(p.callId, ringInstead(p.remoteUri, p.remoteName ?? undefined));
+          });
+          return;
+        }
         if (move.auto) {
           // A move this app asked for: pick it up now, with no ring. If that
           // fails, the call rings like any other so the person can still
@@ -576,9 +627,11 @@ export function useSipEvents() {
         return;
       }
       store.updateCall(p.callId, {
-        state: p.state as CallState,
+        state: shownState(call, p.state),
         connectTime:
-          p.state === "connected" && !call.connectTime ? (call.moveStartTime ?? Date.now()) : call.connectTime,
+          p.state === "connected" && !call.connectTime && !call.originateId
+            ? (call.moveStartTime ?? Date.now())
+            : call.connectTime,
         sipCallId: p.sipCallId ?? call.sipCallId,
         srtpActive: p.srtpActive ?? call.srtpActive,
         signalingTls: p.signalingTls ?? call.signalingTls,
@@ -788,6 +841,8 @@ export async function sipHold(callId: string, hold: boolean): Promise<void> {
 }
 
 export async function sipMute(callId: string, mute: boolean): Promise<void> {
+  // The originate leg is never unmuted, whoever asks (button, headset).
+  if (!mute && useAppStore.getState().activeCalls.some((c) => c.id === callId && c.originateId)) return;
   return invoke("sip_mute", { callId, mute });
 }
 

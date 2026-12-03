@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
 import { placeCall } from "../../hooks/useSip";
+import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
 import { dialUri } from "../../utils/sipUri";
 import { contactForNumber, dialerMatches, formatNumber, uriUser } from "../../utils/callerDisplay";
 import type { Contact } from "../../types/sip";
@@ -648,7 +649,15 @@ export function Dialer() {
           width: 260,
         }}
       >
-        <Box />
+        {/* Call from another of the user's devices (needs a PBX session) */}
+        <Box>
+          {!typingName && activeAccount && dialInput.trim() && (
+            <CallFromDeviceMenu
+              target={dialUri(dialInput, activeAccount, defaultCountry)}
+              size="medium"
+            />
+          )}
+        </Box>
 
         {/* Call FAB */}
         <motion.div whileTap={{ scale: 0.88 }} whileHover={{ scale: 1.04 }}>

@@ -36,6 +36,7 @@ import type { CountryCode } from "libphonenumber-js";
 import type { Contact, PresenceState } from "../../types/sip";
 import { usePresenceReported } from "../../hooks/usePresence";
 import { dialUri } from "../../utils/sipUri";
+import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
 
 const inputSx = {
   "& .MuiOutlinedInput-root": {
@@ -290,6 +291,9 @@ function ContactItem({
   // phone's own domain, since then it is the only thing that tells two
   // "1002"s apart.
   const secondary = contactLine(contact, ownDomain, defaultCountry);
+  // What "Call from <device>" dials: the same number a call from here would.
+  const callAccount = useAppStore((s) => s.accounts.find((a) => a.id === s.activeAccountId));
+  const callTarget = callAccount ? dialUri(contact.uri, callAccount, defaultCountry) : "";
 
   return (
     <ListItemButton
@@ -367,6 +371,7 @@ function ContactItem({
         >
           <CallIcon sx={{ fontSize: 18 }} />
         </IconButton>
+        <CallFromDeviceMenu target={callTarget} />
       </Box>
     </ListItemButton>
   );

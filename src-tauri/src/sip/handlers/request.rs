@@ -208,6 +208,42 @@ pub async fn handle_incoming_request(
                 call.remote_contact =
                     extract_header(text, "Contact").map(|c| builder::contact_uri(&c));
 
+                // What the PBX says about the call is believed only from the
+                // registrar over TLS: `X-Aria-Caller-Verification` for the
+                // badge, `X-Aria-Originate` for answering without a ring.
+                let trusted = {
+                    let s = state.read().await;
+                    // Every address the account resolves for its registrar and
+                    // SRV targets, so a cluster's other nodes count too.
+                    let (tls, registrar_addrs) = s
+                        .get_account(account_id)
+                        .map(|a| {
+                            let mut addrs: Vec<std::net::SocketAddr> =
+                                a.failover.targets().iter().map(|t| t.addr).collect();
+                            addrs.extend(a.server_addr);
+                            (
+                                matches!(
+                                    a.transport,
+                                    Some(crate::sip::transport::SipTransport::Tls(_))
+                                ),
+                                addrs,
+                            )
+                        })
+                        .unwrap_or((false, Vec::new()));
+                    #[cfg(test)]
+                    let tls = tls || s.trust_plain_transport;
+                    crate::sip::caller_verification::trusted_source(tls, remote, &registrar_addrs)
+                };
+                let caller_verification = crate::sip::caller_verification::assessed(
+                    extract_header(text, crate::sip::caller_verification::HEADER).as_deref(),
+                    trusted,
+                );
+                let originate_mark = crate::sip::originate::invite_mark(
+                    extract_header(text, crate::sip::originate::HEADER).as_deref(),
+                    trusted,
+                );
+                call.originate = originate_mark.clone();
+
                 let call_id_for_event = call.id.clone();
                 let remote_uri_for_event = call.remote_uri.clone();
 
@@ -240,43 +276,13 @@ pub async fn handle_incoming_request(
                     "inbound",
                 )
                 .with_sip_call_id(&sip_call_id);
-                // The evidence is believed only from the registrar over TLS;
-                // see `sip::attestation`.
-                let event = {
-                    let s = state.read().await;
-                    // Every address the account resolves for its registrar and
-                    // SRV targets, so a cluster's other nodes count too.
-                    let (tls, registrar_addrs) = s
-                        .get_account(account_id)
-                        .map(|a| {
-                            let mut addrs: Vec<std::net::SocketAddr> =
-                                a.failover.targets().iter().map(|t| t.addr).collect();
-                            addrs.extend(a.server_addr);
-                            (
-                                matches!(
-                                    a.transport,
-                                    Some(crate::sip::transport::SipTransport::Tls(_))
-                                ),
-                                addrs,
-                            )
-                        })
-                        .unwrap_or((false, Vec::new()));
-                    let trusted =
-                        crate::sip::attestation::trusted_source(tls, remote, &registrar_addrs);
-                    let identity = extract_header(text, "Identity");
-                    let indicator = extract_header(text, "P-Attestation-Indicator");
-                    let asserted = extract_header(text, "P-Asserted-Identity");
-                    let from_value = extract_header(text, "From");
-                    let evidence = crate::sip::attestation::Evidence {
-                        identity: identity.as_deref(),
-                        p_attestation_indicator: indicator.as_deref(),
-                        asserted_identity: asserted.as_deref(),
-                        from: from_value.as_deref(),
-                    };
-                    match crate::sip::attestation::assessed(&evidence, trusted) {
-                        Some(trust) => event.with_caller_trust(trust),
-                        None => event,
-                    }
+                let event = match caller_verification {
+                    Some(v) => event.with_caller_verification(v),
+                    None => event,
+                };
+                let event = match originate_mark.as_ref() {
+                    Some(o) => event.with_originate(o),
+                    None => event,
                 };
                 let move_header = extract_header(text, crate::sip::call_move::HEADER);
                 if move_header.is_none() {

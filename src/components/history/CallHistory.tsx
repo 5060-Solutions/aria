@@ -37,6 +37,7 @@ import { errorText, notifyError } from "../../stores/toastStore";
 import { dialUri } from "../../utils/sipUri";
 import { CallTranscript } from "./CallTranscript";
 import { CallerTrustBadge } from "../call/CallerTrustBadge";
+import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
 import { callerDisplay } from "../../utils/callerDisplay";
 import type { CallHistoryEntry } from "../../types/sip";
 import { parsePhoneNumber, type CountryCode } from "libphonenumber-js";
@@ -484,7 +485,13 @@ export function CallHistory() {
                 )}
               </Box>
             </DialogContent>
-            <DialogActions sx={{ px: 3, pb: 3 }}>
+            <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+              {activeAccount && (
+                <CallFromDeviceMenu
+                  target={dialUri(selectedEntry.remoteUri, activeAccount, defaultCountry)}
+                  size="medium"
+                />
+              )}
               <Button
                 fullWidth
                 variant="contained"

@@ -86,6 +86,35 @@ pub async fn handle_incoming_refer(
         }
     };
 
+    // A call the PBX had this device place (`X-Aria-Originate`) follows one
+    // REFER: the one to the number it named. Anything else on it is refused.
+    {
+        let mut s = state.write().await;
+        let verdict = s.get_account_mut(account_id).and_then(|a| {
+            // Only the account's own domain or registrar is a host the PBX
+            // dials through.
+            let hosts: Vec<String> = [
+                Some(a.config.domain.as_str()),
+                a.config.registrar.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(super::originate::host_only)
+            .collect();
+            a.calls
+                .iter_mut()
+                .find(|c| c.id == call_internal_id)
+                .and_then(|c| c.originate.as_mut())
+                .map(|o| o.judge_refer(&refer_to, &hosts))
+        });
+        drop(s);
+        if verdict == Some(super::originate::ReferVerdict::Refuse) {
+            log::warn!("REFER refused: not the destination (or host) the originate named");
+            refuse(403, "Forbidden").await;
+            return;
+        }
+    }
+
     let to_tag = {
         let s = state.read().await;
         let account = match s.get_account(account_id) {
