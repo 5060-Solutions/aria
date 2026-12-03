@@ -33,8 +33,6 @@ pub struct CheckReply {
     /// Authorization could be had by authenticating (the policy asks for a
     /// password and the caller is not authorized yet).
     pub challenge: bool,
-    /// The person closed the dialog (`polkit.dismissed` in the details).
-    pub dismissed: bool,
 }
 
 /// Why a check could not be made.
@@ -42,6 +40,9 @@ pub struct CheckReply {
 pub enum AuthorityError {
     /// There is no system bus, or nothing owns `org.freedesktop.PolicyKit1`.
     NoAuthority(String),
+    /// polkit answered that no authentication agent is running in this
+    /// session (nothing could show the dialog).
+    NoAgent(String),
     /// polkit does not know [`ACTION_ID`]: the policy file is not installed.
     NoAction(String),
     Other(String),
@@ -72,6 +73,9 @@ pub fn classify_error(name: &str, message: &str) -> AuthorityError {
         | "org.freedesktop.DBus.Error.FileNotFound" => {
             AuthorityError::NoAuthority(message.to_string())
         }
+        _ if message.to_lowercase().contains("authentication agent") => {
+            AuthorityError::NoAgent(message.to_string())
+        }
         _ if message.contains("not registered") => AuthorityError::NoAction(message.to_string()),
         _ => AuthorityError::Other(format!("{name}: {message}")),
     }
@@ -96,6 +100,9 @@ pub fn availability_of(check: Result<CheckReply, AuthorityError>) -> Availabilit
         Err(AuthorityError::NoAuthority(why)) => unavailable(format!(
             "polkit is not running on this computer ({why}). Install polkit and sign in to a desktop session with an authentication agent."
         )),
+        Err(AuthorityError::NoAgent(_)) => unavailable(
+            "No polkit authentication agent is running in this session. Sign in to a desktop session that runs one (GNOME, KDE, XFCE and MATE do).".into(),
+        ),
         Err(AuthorityError::NoAction(_)) => unavailable(format!(
             "The Aria polkit policy is not installed. Install Aria from its .deb or .rpm package, or copy com.5060solutions.aria.policy to {POLICY_PATH}."
         )),
@@ -103,15 +110,16 @@ pub fn availability_of(check: Result<CheckReply, AuthorityError>) -> Availabilit
     }
 }
 
-/// What the answer to an interactive check means for the lock. A dismissed
-/// dialog is "not unlocked"; a refusal nobody was asked about means there was
-/// no authentication agent to ask (the agent keeps asking after a wrong
-/// password, so a refusal without a dismissal is not a wrong password).
+/// What the answer to an interactive check means for the lock. Any answer
+/// that is not an authorization (the person closed the dialog, gave up, or
+/// failed to authenticate) is "not unlocked", not an error: polkit reports a
+/// dismissal as a plain refusal, and `polkit.dismissed` is not always set. A
+/// missing authentication agent is different: polkit answers that with an
+/// error, because nobody could be asked.
 pub fn outcome_of(check: Result<CheckReply, AuthorityError>) -> Result<bool, String> {
     match check {
-        Ok(r) if r.authorized => Ok(true),
-        Ok(r) if r.dismissed => Ok(false),
-        Ok(_) => Err(
+        Ok(r) => Ok(r.authorized),
+        Err(AuthorityError::NoAgent(_)) => Err(
             "No polkit authentication agent answered. Sign in to a desktop session that runs one (GNOME, KDE, XFCE and MATE do)."
                 .into(),
         ),
@@ -123,15 +131,46 @@ pub fn outcome_of(check: Result<CheckReply, AuthorityError>) -> Result<bool, Str
     }
 }
 
+/// How long the availability check waits for polkit before giving up.
+const AVAILABILITY_WAIT: Duration = Duration::from_secs(10);
+
 /// [`UserAuthenticator`] over any [`Authority`].
 pub struct PolkitAuthenticator {
     authority: Arc<dyn Authority>,
     wait: Duration,
+    availability_wait: Duration,
 }
 
 impl PolkitAuthenticator {
     pub fn new(authority: Arc<dyn Authority>, wait: Duration) -> Self {
-        Self { authority, wait }
+        Self { authority, wait, availability_wait: AVAILABILITY_WAIT }
+    }
+
+    /// Runs a check on its own thread and waits at most `wait` for it. On
+    /// timeout the check is canceled, so a dialog cannot hold the gate.
+    fn check_within(
+        &self,
+        interaction: bool,
+        message: &str,
+        wait: Duration,
+    ) -> Option<Result<CheckReply, AuthorityError>> {
+        let id = next_cancellation_id();
+        let (tx, rx) = mpsc::channel();
+        {
+            let authority = Arc::clone(&self.authority);
+            let id = id.clone();
+            let message = message.to_string();
+            std::thread::spawn(move || {
+                let _ = tx.send(authority.check(interaction, &message, &id));
+            });
+        }
+        match rx.recv_timeout(wait) {
+            Ok(check) => Some(check),
+            Err(_) => {
+                self.authority.cancel(&id);
+                None
+            }
+        }
     }
 }
 
@@ -148,38 +187,88 @@ fn next_cancellation_id() -> String {
 
 impl UserAuthenticator for PolkitAuthenticator {
     fn availability(&self) -> Availability {
-        availability_of(self.authority.check(false, "", &next_cancellation_id()))
+        match self.check_within(false, "", self.availability_wait) {
+            Some(check) => availability_of(check),
+            None => Availability::Unavailable {
+                reason: "polkit did not answer in time. Check that polkit is running and try again.".into(),
+            },
+        }
     }
 
     fn authenticate(&self, reason: &str) -> Result<bool, String> {
-        let id = next_cancellation_id();
-        let (tx, rx) = mpsc::channel();
-        {
-            let authority = Arc::clone(&self.authority);
-            let id = id.clone();
-            let message = reason.to_string();
-            std::thread::spawn(move || {
-                let _ = tx.send(authority.check(true, &message, &id));
-            });
+        match self.check_within(true, reason, self.wait) {
+            Some(check) => outcome_of(check),
+            None => Err("The polkit prompt timed out".into()),
         }
-        match rx.recv_timeout(self.wait) {
-            Ok(check) => outcome_of(check),
-            Err(_) => {
-                // Nobody answered: close the dialog so it cannot hold the
-                // one-prompt gate forever.
-                self.authority.cancel(&id);
-                Err("The polkit prompt timed out".into())
-            }
+    }
+}
+
+/// One connection to the system bus. Everything that must be tied together
+/// goes through the same wire: polkit identifies the caller by its bus name
+/// and ties a cancellation to the caller that started the check, so a cancel
+/// sent from another connection would be ignored.
+pub trait Wire: Send + Sync {
+    fn check(
+        &self,
+        interaction: bool,
+        message: &str,
+        cancellation_id: &str,
+    ) -> Result<CheckReply, AuthorityError>;
+    fn cancel(&self, cancellation_id: &str);
+}
+
+type Connect = Box<dyn Fn() -> Result<Arc<dyn Wire>, AuthorityError> + Send + Sync>;
+
+/// An [`Authority`] that opens one [`Wire`] on first use and sends every check
+/// and every cancel over it.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub struct BusAuthority {
+    connect: Connect,
+    wire: std::sync::Mutex<Option<Arc<dyn Wire>>>,
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+impl BusAuthority {
+    pub fn new(connect: Connect) -> Self {
+        Self { connect, wire: std::sync::Mutex::new(None) }
+    }
+
+    fn wire(&self) -> Result<Arc<dyn Wire>, AuthorityError> {
+        let mut slot = self.wire.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(w) = slot.as_ref() {
+            return Ok(Arc::clone(w));
+        }
+        let w = (self.connect)()?;
+        *slot = Some(Arc::clone(&w));
+        Ok(w)
+    }
+}
+
+impl Authority for BusAuthority {
+    fn check(
+        &self,
+        interaction: bool,
+        message: &str,
+        cancellation_id: &str,
+    ) -> Result<CheckReply, AuthorityError> {
+        self.wire()?.check(interaction, message, cancellation_id)
+    }
+
+    fn cancel(&self, cancellation_id: &str) {
+        if let Ok(w) = self.wire() {
+            w.cancel(cancellation_id);
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-pub use bus::ZbusAuthority;
+pub fn system_authority() -> BusAuthority {
+    BusAuthority::new(Box::new(|| bus::ZbusWire::open().map(|w| Arc::new(w) as Arc<dyn Wire>)))
+}
 
 #[cfg(target_os = "linux")]
 mod bus {
-    use super::{classify_error, Authority, AuthorityError, CheckReply, ACTION_ID};
+    use super::{classify_error, AuthorityError, CheckReply, Wire, ACTION_ID};
     use std::collections::HashMap;
     use zbus::blocking::{Connection, Proxy};
     use zbus::zvariant::Value;
@@ -188,8 +277,11 @@ mod bus {
     /// `CheckAuthorizationFlags.AllowUserInteraction`.
     const ALLOW_USER_INTERACTION: u32 = 1;
 
-    /// polkit on the system bus.
-    pub struct ZbusAuthority;
+    /// A connection to the system bus.
+    pub struct ZbusWire {
+        conn: Connection,
+        me: String,
+    }
 
     fn error_of(e: zbus::Error) -> AuthorityError {
         match &e {
@@ -204,52 +296,53 @@ mod bus {
         }
     }
 
-    fn proxy(conn: &Connection) -> Result<Proxy<'_>, AuthorityError> {
-        Proxy::new(
-            conn,
-            AUTHORITY,
-            "/org/freedesktop/PolicyKit1/Authority",
-            "org.freedesktop.PolicyKit1.Authority",
-        )
-        .map_err(error_of)
+    impl ZbusWire {
+        pub fn open() -> Result<Self, AuthorityError> {
+            let conn = Connection::system().map_err(error_of)?;
+            let me = conn
+                .unique_name()
+                .map(|n| n.to_string())
+                .ok_or_else(|| AuthorityError::Other("the bus gave no connection name".into()))?;
+            Ok(Self { conn, me })
+        }
+
+        fn proxy(&self) -> Result<Proxy<'_>, AuthorityError> {
+            Proxy::new(
+                &self.conn,
+                AUTHORITY,
+                "/org/freedesktop/PolicyKit1/Authority",
+                "org.freedesktop.PolicyKit1.Authority",
+            )
+            .map_err(error_of)
+        }
     }
 
-    impl Authority for ZbusAuthority {
+    impl Wire for ZbusWire {
         fn check(
             &self,
             interaction: bool,
             message: &str,
             cancellation_id: &str,
         ) -> Result<CheckReply, AuthorityError> {
-            let conn = Connection::system().map_err(error_of)?;
-            let me = conn
-                .unique_name()
-                .map(|n| n.to_string())
-                .ok_or_else(|| AuthorityError::Other("the bus gave no connection name".into()))?;
             // The subject is this connection, so the answer is about this
             // process and cannot be borrowed by another.
             let subject: (&str, HashMap<&str, Value<'_>>) =
-                ("system-bus-name", HashMap::from([("name", Value::from(me))]));
+                ("system-bus-name", HashMap::from([("name", Value::from(self.me.clone()))]));
             let mut details: HashMap<&str, &str> = HashMap::new();
             if !message.is_empty() {
                 details.insert("polkit.message", message);
             }
             let flags = if interaction { ALLOW_USER_INTERACTION } else { 0 };
-            let reply: (bool, bool, HashMap<String, String>) = proxy(&conn)?
+            let reply: (bool, bool, HashMap<String, String>) = self
+                .proxy()?
                 .call("CheckAuthorization", &(subject, ACTION_ID, details, flags, cancellation_id))
                 .map_err(error_of)?;
-            Ok(CheckReply {
-                authorized: reply.0,
-                challenge: reply.1,
-                dismissed: reply.2.get("polkit.dismissed").is_some_and(|v| v == "true"),
-            })
+            Ok(CheckReply { authorized: reply.0, challenge: reply.1 })
         }
 
         fn cancel(&self, cancellation_id: &str) {
-            if let Ok(conn) = Connection::system() {
-                if let Ok(p) = proxy(&conn) {
-                    let _ = p.call::<_, _, ()>("CancelCheckAuthorization", &(cancellation_id,));
-                }
+            if let Ok(p) = self.proxy() {
+                let _ = p.call::<_, _, ()>("CancelCheckAuthorization", &(cancellation_id,));
             }
         }
     }
@@ -260,8 +353,8 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    fn reply(authorized: bool, challenge: bool, dismissed: bool) -> CheckReply {
-        CheckReply { authorized, challenge, dismissed }
+    fn reply(authorized: bool, challenge: bool) -> CheckReply {
+        CheckReply { authorized, challenge }
     }
 
     #[derive(Default)]
@@ -297,7 +390,7 @@ mod tests {
 
     #[test]
     fn a_policy_that_asks_for_a_password_is_available() {
-        let fake = Fake::answering(Ok(reply(false, true, false)));
+        let fake = Fake::answering(Ok(reply(false, true)));
         assert_eq!(
             auth(&fake).availability(),
             Availability::Available { method: "Account password".into() }
@@ -308,13 +401,13 @@ mod tests {
 
     #[test]
     fn a_policy_that_lets_anyone_through_is_not_a_lock() {
-        let fake = Fake::answering(Ok(reply(true, false, false)));
+        let fake = Fake::answering(Ok(reply(true, false)));
         assert!(matches!(auth(&fake).availability(), Availability::Unavailable { .. }));
     }
 
     #[test]
     fn a_policy_that_never_asks_is_unavailable() {
-        let fake = Fake::answering(Ok(reply(false, false, false)));
+        let fake = Fake::answering(Ok(reply(false, false)));
         assert!(matches!(auth(&fake).availability(), Availability::Unavailable { .. }));
     }
 
@@ -337,22 +430,120 @@ mod tests {
 
     #[test]
     fn a_pass_unlocks_and_the_reason_reaches_the_dialog() {
-        let fake = Fake::answering(Ok(reply(true, false, false)));
+        let fake = Fake::answering(Ok(reply(true, false)));
         assert_eq!(auth(&fake).authenticate("Unlock Aria"), Ok(true));
         assert_eq!(fake.asked.lock().unwrap()[0], (true, "Unlock Aria".to_string()));
     }
 
     #[test]
     fn a_dismissed_dialog_is_not_unlocked_and_not_an_error() {
-        let fake = Fake::answering(Ok(reply(false, true, true)));
+        let fake = Fake::answering(Ok(reply(false, true)));
         assert_eq!(auth(&fake).authenticate("x"), Ok(false));
     }
 
     #[test]
-    fn a_refusal_nobody_was_asked_about_means_no_agent() {
-        let fake = Fake::answering(Ok(reply(false, true, false)));
+    fn a_refusal_is_not_unlocked_whether_or_not_the_details_say_dismissed() {
+        // No `polkit.dismissed` detail reaches the lock any more: every
+        // non-authorized answer is a plain "not unlocked".
+        for challenge in [true, false] {
+            let fake = Fake::answering(Ok(reply(false, challenge)));
+            assert_eq!(auth(&fake).authenticate("x"), Ok(false));
+        }
+    }
+
+    #[test]
+    fn a_missing_agent_is_an_error_not_a_dismissal() {
+        let fake = Fake::answering(Err(classify_error(
+            "org.freedesktop.PolicyKit1.Error.Failed",
+            "No authentication agent found",
+        )));
         let err = auth(&fake).authenticate("x").unwrap_err();
         assert!(err.contains("authentication agent"));
+        let Availability::Unavailable { reason } = auth(&fake).availability() else {
+            panic!("expected unavailable")
+        };
+        assert!(reason.contains("authentication agent"));
+    }
+
+    #[test]
+    fn availability_gives_up_on_a_polkit_that_never_answers() {
+        let fake = Arc::new(Fake {
+            answers: Mutex::new(vec![Ok(reply(false, true))]),
+            hang: true,
+            ..Default::default()
+        });
+        let mut a = PolkitAuthenticator::new(fake.clone(), Duration::from_secs(5));
+        a.availability_wait = Duration::from_millis(50);
+        let Availability::Unavailable { reason } = a.availability() else {
+            panic!("expected unavailable")
+        };
+        assert!(reason.contains("did not answer"));
+        assert_eq!(fake.canceled.lock().unwrap().len(), 1);
+    }
+
+    /// A bus where polkit keys a cancellation by the caller's bus name: a
+    /// check blocks until a cancel arrives from the same name.
+    struct FakeBus {
+        connections: Mutex<u32>,
+        canceled_by: Mutex<Vec<(String, String)>>,
+        started: Mutex<Vec<(String, String)>>,
+        gate: Mutex<Vec<String>>,
+        changed: std::sync::Condvar,
+    }
+
+    struct FakeWire {
+        bus: Arc<FakeBus>,
+        name: String,
+    }
+
+    impl Wire for FakeWire {
+        fn check(&self, _i: bool, _m: &str, id: &str) -> Result<CheckReply, AuthorityError> {
+            let key = format!("{}/{id}", self.name);
+            self.bus.started.lock().unwrap().push((self.name.clone(), id.to_string()));
+            let mut gate = self.bus.gate.lock().unwrap();
+            while !gate.contains(&key) {
+                gate = self.bus.changed.wait(gate).unwrap();
+            }
+            Ok(reply(false, true))
+        }
+        fn cancel(&self, id: &str) {
+            self.bus.canceled_by.lock().unwrap().push((self.name.clone(), id.to_string()));
+            self.bus.gate.lock().unwrap().push(format!("{}/{id}", self.name));
+            self.bus.changed.notify_all();
+        }
+    }
+
+    fn fake_bus() -> (Arc<FakeBus>, BusAuthority) {
+        let bus = Arc::new(FakeBus {
+            connections: Mutex::new(0),
+            canceled_by: Mutex::default(),
+            started: Mutex::default(),
+            gate: Mutex::default(),
+            changed: std::sync::Condvar::new(),
+        });
+        let b = Arc::clone(&bus);
+        let authority = BusAuthority::new(Box::new(move || {
+            let mut n = b.connections.lock().unwrap();
+            *n += 1;
+            Ok(Arc::new(FakeWire { bus: Arc::clone(&b), name: format!(":1.{n}") }) as Arc<dyn Wire>)
+        }));
+        (bus, authority)
+    }
+
+    #[test]
+    fn a_timed_out_prompt_is_canceled_from_the_connection_that_asked() {
+        let (bus, authority) = fake_bus();
+        let a = PolkitAuthenticator::new(Arc::new(authority), Duration::from_millis(100));
+        // The check hangs until the cancel from the same bus name releases
+        // it; the authenticator fails with a timeout either way.
+        assert!(a.authenticate("x").unwrap_err().contains("timed out"));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*bus.connections.lock().unwrap(), 1, "one connection for check and cancel");
+        let started = bus.started.lock().unwrap().clone();
+        let canceled = bus.canceled_by.lock().unwrap().clone();
+        assert_eq!(started, canceled, "same caller name and cancellation id");
+        // The released check leaves the gate empty of waiters.
+        assert_eq!(bus.gate.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -366,7 +557,7 @@ mod tests {
     #[test]
     fn an_unanswered_prompt_is_canceled_and_fails() {
         let fake = Arc::new(Fake {
-            answers: Mutex::new(vec![Ok(reply(true, false, false))]),
+            answers: Mutex::new(vec![Ok(reply(true, false))]),
             hang: true,
             ..Default::default()
         });

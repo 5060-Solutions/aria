@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useCallMoveStore } from "../../stores/callMoveStore";
 import { useErgonomicsStore } from "../../stores/ergonomicsStore";
 import { useMoveMailbox } from "../../hooks/useCallMove";
+import { updatePlatform } from "../../stores/updateStore";
 import { bleHintFor, type HandoffSettings } from "../../utils/callMove";
 
 interface RowProps {
@@ -112,7 +113,8 @@ export function CallHandoff() {
               advertise: said here, not only logged. */}
           {bleAvailable && handoff.bleOptIn && bleLocal && bleProblem && (
             <Typography id="handoff-ble-problem" role="status" variant="caption" sx={{ color: "error.main", display: "block" }}>
-              {bleProblem === "permission" && t("callMove.bleProblemPermission")}
+              {bleProblem === "permission" &&
+                t(updatePlatform === "linux" ? "callMove.bleProblemPermissionLinux" : "callMove.bleProblemPermission")}
               {bleProblem === "restricted" && t("callMove.bleProblemRestricted")}
               {bleProblem === "noRadio" && t("callMove.bleProblemNoRadio")}
               {bleProblem === "other" && t("callMove.bleProblemOther")}

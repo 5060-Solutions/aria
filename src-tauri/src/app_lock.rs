@@ -6,7 +6,7 @@
 //!
 //! The check sits behind [`UserAuthenticator`], so the unlock rules and the
 //! mapping of each OS's answers are tested with fakes and plain codes; only
-//! the thin `apple`, `hello` and `polkit::ZbusAuthority` parts touch the OS.
+//! the thin `apple`, `hello` and `polkit::system_authority` parts touch the OS.
 //! Where there is no prompt the lock reports itself unavailable.
 
 #[cfg(any(target_os = "linux", test))]
@@ -352,7 +352,7 @@ pub fn platform_authenticator(window: Option<isize>) -> Box<dyn UserAuthenticato
     #[cfg(target_os = "linux")]
     {
         Box::new(polkit::PolkitAuthenticator::new(
-            std::sync::Arc::new(polkit::ZbusAuthority),
+            std::sync::Arc::new(polkit::system_authority()),
             PROMPT_WAIT,
         ))
     }
