@@ -78,6 +78,21 @@ describe("callFromDeviceStore", () => {
     expect(toast()).toMatchObject({ message: "callFromDevice.notAnswered:iPhone", severity: "error" });
   });
 
+  it("shows the PBX's detail when the call failed, and the plain line when there is none", async () => {
+    pbx({
+      "POST /me/calls": { call_id: CALL },
+      [statusRoute]: { id: CALL, status: "failed", detail: "busy here" },
+    });
+    await store().start(mailbox, device, "1002");
+    await vi.advanceTimersByTimeAsync(ORIGINATE_POLL_MS);
+    expect(toast()).toMatchObject({ message: "callFromDevice.failedDetail:iPhone", severity: "error" });
+    useToastStore.setState({ current: null, queue: [] });
+    pbx({ "POST /me/calls": { call_id: CALL }, [statusRoute]: { status: "failed", detail: null } });
+    await store().start(mailbox, device, "1002");
+    await vi.advanceTimersByTimeAsync(ORIGINATE_POLL_MS);
+    expect(toast()).toMatchObject({ message: "callFromDevice.failed:iPhone", severity: "error" });
+  });
+
   it("gives up after the limit when the PBX never says", async () => {
     pbx({ "POST /me/calls": { call_id: CALL }, [statusRoute]: { status: "pending" } });
     await store().start(mailbox, device, "1002");

@@ -692,6 +692,7 @@
     "noDevices": "Aucun de vos autres appareils ne peut passer d'appels pour le moment.",
     "devicesUnavailable": "Vos appareils n'ont pas pu être chargés.",
     "failed": "L'appel depuis {{device}} n'a pas abouti.",
+    "failedDetail": "L'appel depuis {{device}} n'a pas abouti : {{detail}}",
     "notAnswered": "{{device}} n'a pas décroché, l'appel n'a donc pas été passé.",
     "errMalformed": "Ce numéro ne peut pas être composé depuis un autre appareil.",
     "errNoExtension": "Votre compte n'a pas de poste pouvant passer des appels.",

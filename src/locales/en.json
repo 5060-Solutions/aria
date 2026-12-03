@@ -692,6 +692,7 @@
     "noDevices": "None of your other devices can place calls right now.",
     "devicesUnavailable": "Your devices could not be loaded.",
     "failed": "The call from {{device}} did not go through.",
+    "failedDetail": "The call from {{device}} did not go through: {{detail}}",
     "notAnswered": "{{device}} did not pick up, so the call was not placed.",
     "errMalformed": "That number cannot be dialed from another device.",
     "errNoExtension": "Your account has no extension that can place calls.",

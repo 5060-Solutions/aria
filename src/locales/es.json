@@ -692,6 +692,7 @@
     "noDevices": "Ninguno de tus otros dispositivos puede hacer llamadas ahora mismo.",
     "devicesUnavailable": "No se pudieron cargar tus dispositivos.",
     "failed": "La llamada desde {{device}} no se completó.",
+    "failedDetail": "La llamada desde {{device}} no se completó: {{detail}}",
     "notAnswered": "{{device}} no contestó, así que la llamada no se realizó.",
     "errMalformed": "Ese número no se puede marcar desde otro dispositivo.",
     "errNoExtension": "Tu cuenta no tiene una extensión que pueda hacer llamadas.",

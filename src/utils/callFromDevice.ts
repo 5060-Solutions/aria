@@ -48,14 +48,20 @@ export type OriginateStatus = "pending" | "ringing" | "connected" | "failed" | "
 
 /**
  * `GET /tenants/{tid}/calls/{call_id}`: its status, `unknown` when it is not
- * one this app knows or is missing. The one place the field is read: the
- * response shape awaits the PBX contract (a top-level `status` for now).
+ * one this app knows or is missing. The one place the field is read: the PBX
+ * answers a ClickCall with a top-level `status`.
  */
 export function parseOriginateStatus(raw: unknown): OriginateStatus | "unknown" {
   const s = raw && typeof raw === "object" ? (raw as { status?: unknown }).status : undefined;
   return s === "pending" || s === "ringing" || s === "connected" || s === "failed" || s === "expired"
     ? s
     : "unknown";
+}
+
+/** The ClickCall's `detail` (nullable): why it failed, when the PBX says. */
+export function parseOriginateDetail(raw: unknown): string | null {
+  const d = raw && typeof raw === "object" ? (raw as { detail?: unknown }).detail : undefined;
+  return typeof d === "string" && d.trim() ? d.trim() : null;
 }
 
 /**

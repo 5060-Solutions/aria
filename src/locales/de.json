@@ -692,6 +692,7 @@
     "noDevices": "Keines Ihrer anderen Geräte kann derzeit Anrufe tätigen.",
     "devicesUnavailable": "Ihre Geräte konnten nicht geladen werden.",
     "failed": "Der Anruf von {{device}} ist nicht zustande gekommen.",
+    "failedDetail": "Der Anruf von {{device}} ist nicht zustande gekommen: {{detail}}",
     "notAnswered": "{{device}} hat nicht abgenommen, der Anruf wurde nicht getätigt.",
     "errMalformed": "Diese Nummer kann nicht von einem anderen Gerät gewählt werden.",
     "errNoExtension": "Ihr Konto hat keine Nebenstelle, die Anrufe tätigen kann.",

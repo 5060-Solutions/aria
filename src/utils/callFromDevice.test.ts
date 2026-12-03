@@ -7,6 +7,7 @@ import {
   originateOutcome,
   statusReadDeniedKey,
   parseOriginated,
+  parseOriginateDetail,
   parseOriginateStatus,
   placeableDevices,
 } from "./callFromDevice";
@@ -92,5 +93,15 @@ describe("offerable", () => {
 
   it("is offered for any other number, including one that only contains an emergency number", () => {
     for (const n of ["1002", "9111", "+13035550100", "*67", "9999"]) expect(offerable(n)).toBe(true);
+  });
+});
+
+describe("parseOriginateDetail", () => {
+  it("reads a non-empty detail string and nothing else", () => {
+    expect(parseOriginateDetail({ status: "failed", detail: " busy " })).toBe("busy");
+    expect(parseOriginateDetail({ detail: null })).toBeNull();
+    expect(parseOriginateDetail({ detail: "  " })).toBeNull();
+    expect(parseOriginateDetail({ detail: 4 })).toBeNull();
+    expect(parseOriginateDetail(null)).toBeNull();
   });
 });

@@ -11,6 +11,7 @@ import {
   originateFailedKey,
   originateOutcome,
   parseOriginated,
+  parseOriginateDetail,
   parseOriginateStatus,
   STATUS_UNKNOWN_KEY,
   statusReadDeniedKey,
@@ -100,9 +101,12 @@ export const useCallFromDeviceStore = create<CallFromDeviceState>((set, get) => 
     const p = get().progress;
     if (!p) return;
     try {
-      const status = parseOriginateStatus(
-        await meRequest<unknown>(mailbox, "GET", `/tenants/current/calls/${encodeURIComponent(p.callId)}`),
+      const raw = await meRequest<unknown>(
+        mailbox,
+        "GET",
+        `/tenants/current/calls/${encodeURIComponent(p.callId)}`,
       );
+      const status = parseOriginateStatus(raw);
       // An answer for a call that is no longer the one watched says nothing.
       if (get().progress?.callId !== p.callId) return;
       const outcome = originateOutcome(status);
@@ -116,7 +120,12 @@ export const useCallFromDeviceStore = create<CallFromDeviceState>((set, get) => 
       } else if (outcome === "done") {
         useToastStore.getState().show(i18n.t("callFromDevice.connected", { device: p.device }), "success");
       } else if (status === "failed" || status === "expired") {
-        notifyError(i18n.t(originateFailedKey(status), { device: p.device }));
+        const detail = status === "failed" ? parseOriginateDetail(raw) : null;
+        notifyError(
+          detail
+            ? i18n.t("callFromDevice.failedDetail", { device: p.device, detail })
+            : i18n.t(originateFailedKey(status), { device: p.device }),
+        );
       }
     } catch (e) {
       log.warn("[callFromDevice] status not read:", e);
