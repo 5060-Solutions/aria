@@ -236,11 +236,17 @@ impl Rotator {
             }
         }
         let change = self.issued.as_ref().and_then(|i| i.change_after(now));
-        let change = [change.map(|c| c - now), settling, self.aborted.filter(|_| self.on_air.is_none() && want.is_none()).map(|(_, at)| at - now)]
-            .into_iter()
-            .flatten()
-            .min()
-            .map(|d| now + d);
+        let change = [
+            change.map(|c| c - now),
+            settling,
+            self.aborted
+                .filter(|_| self.on_air.is_none() && want.is_none())
+                .map(|(_, at)| at - now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|d| now + d);
         let needs_fetch = match &self.issued {
             None => true,
             Some(i) => now >= i.rotates_at,
@@ -287,7 +293,11 @@ impl Rotator {
         }
     }
 
-    fn put_on_air(&mut self, want: Option<Token>, advertiser: &dyn Advertiser) -> Result<(), super::BleError> {
+    fn put_on_air(
+        &mut self,
+        want: Option<Token>,
+        advertiser: &dyn Advertiser,
+    ) -> Result<(), super::BleError> {
         if want == self.on_air {
             return Ok(());
         }
@@ -339,7 +349,11 @@ pub async fn run(
             }
             Step::Wait(d) => tokio::time::sleep(d).await,
             Step::Done => {
-                return if rotator.opted_out() { RunEnd::OptedOut } else { RunEnd::Stopped };
+                return if rotator.opted_out() {
+                    RunEnd::OptedOut
+                } else {
+                    RunEnd::Stopped
+                };
             }
         }
     }
@@ -356,7 +370,11 @@ mod tests {
     }
 
     fn issued(current: u8, rotates_at: i64, next: Option<u8>) -> Issued {
-        Issued { current: t(current), rotates_at, next: next.map(t) }
+        Issued {
+            current: t(current),
+            rotates_at,
+            next: next.map(t),
+        }
     }
 
     #[derive(Default)]
@@ -381,7 +399,10 @@ mod tests {
             if self.fail_start {
                 return Err(BleError::Refused(Problem::Permission, "no".into()));
             }
-            self.log.lock().unwrap().push(format!("start {}", &token.to_hex()[..2]));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("start {}", &token.to_hex()[..2]));
             Ok(())
         }
         fn stop(&self) {
@@ -401,7 +422,10 @@ mod tests {
         let radio = Radio::default();
         let mut r = Rotator::default();
         assert_eq!(r.step(T0, &radio), Step::Fetch);
-        assert!(radio.log().is_empty(), "nothing is advertised before a token is issued");
+        assert!(
+            radio.log().is_empty(),
+            "nothing is advertised before a token is issued"
+        );
     }
 
     #[test]
@@ -410,8 +434,14 @@ mod tests {
         let mut r = Rotator::default();
         r.fetched(T0, FetchResult::Issued(issued(1, T0 + 600, Some(2))));
         // Just started: it looks again soon, in case the stack gives up on it.
-        assert_eq!(r.step(T0 + 1, &radio), Step::Wait(Duration::from_secs(SETTLE_LOOK as u64)));
-        assert_eq!(r.step(T0 + 20, &radio), Step::Wait(Duration::from_secs(MAX_WAIT as u64)));
+        assert_eq!(
+            r.step(T0 + 1, &radio),
+            Step::Wait(Duration::from_secs(SETTLE_LOOK as u64))
+        );
+        assert_eq!(
+            r.step(T0 + 20, &radio),
+            Step::Wait(Duration::from_secs(MAX_WAIT as u64))
+        );
         assert_eq!(radio.log(), vec!["start 01"]);
         // Stepping again changes nothing on the air.
         r.step(T0 + 2, &radio);
@@ -448,7 +478,11 @@ mod tests {
         r.step(T0 + 100, &radio);
         r.fetched(T0 + 101, FetchResult::Issued(issued(2, T0 + 1000, Some(3))));
         assert!(matches!(r.step(T0 + 102, &radio), Step::Wait(_)));
-        assert_eq!(radio.log(), vec!["start 01", "stop", "start 02"], "the same token is not restarted");
+        assert_eq!(
+            radio.log(),
+            vec!["start 01", "stop", "start 02"],
+            "the same token is not restarted"
+        );
     }
 
     #[test]
@@ -523,7 +557,10 @@ mod tests {
         r.fetched(T0, FetchResult::Issued(issued(1, T0 + 600, Some(2))));
         r.step(T0 + 1, &radio);
         r.fetched(T0 + 2, FetchResult::Gone);
-        assert_eq!(r.step(T0 + 3, &radio), Step::Wait(Duration::from_secs(MAX_WAIT as u64)));
+        assert_eq!(
+            r.step(T0 + 3, &radio),
+            Step::Wait(Duration::from_secs(MAX_WAIT as u64))
+        );
         assert_eq!(radio.log(), vec!["start 01", "stop"]);
         assert_eq!(r.step(T0 + 2 + GONE_RETRY, &radio), Step::Fetch);
     }
@@ -562,12 +599,19 @@ mod tests {
         assert_eq!(gaps, vec![10, 20, 40, 60, 60, 60]);
         r.fetched(now, FetchResult::Issued(issued(1, now + 600, None)));
         r.fetched(now + 1000, FetchResult::Failed);
-        assert_eq!(r.retry_at - (now + 1000), 10, "a success resets the backoff");
+        assert_eq!(
+            r.retry_at - (now + 1000),
+            10,
+            "a success resets the backoff"
+        );
     }
 
     #[test]
     fn a_radio_that_cannot_start_ends_the_run() {
-        let radio = Radio { fail_start: true, ..Default::default() };
+        let radio = Radio {
+            fail_start: true,
+            ..Default::default()
+        };
         let mut r = Rotator::default();
         r.fetched(T0, FetchResult::Issued(issued(1, T0 + 600, None)));
         assert_eq!(r.step(T0 + 1, &radio), Step::Done);
@@ -600,7 +644,10 @@ mod tests {
             "payload": "0100112233445566778899aabb",
             "rotates_at": "2026-12-01T12:15:00Z",
         });
-        assert!(parse_issued(&ok).is_some(), "next, uuids and the service uuid are optional");
+        assert!(
+            parse_issued(&ok).is_some(),
+            "next, uuids and the service uuid are optional"
+        );
         let bad = |k: &str, v: serde_json::Value| {
             let mut o = ok.clone();
             o[k] = v;
@@ -609,9 +656,15 @@ mod tests {
         assert!(bad("token", "0011".into()).is_none());
         assert!(bad("payload", "0200112233445566778899aabb".into()).is_none());
         assert!(bad("token_uuid", "01001122-3344-5566-7788-99aabb000001".into()).is_none());
-        assert!(bad("service_uuid", "00000000-0000-0000-0000-000000000000".into()).is_none());
+        assert!(bad(
+            "service_uuid",
+            "00000000-0000-0000-0000-000000000000".into()
+        )
+        .is_none());
         assert!(bad("rotates_at", "soon".into()).is_none());
-        assert!(parse_issued(&serde_json::json!({ "token": "00112233445566778899aabb" })).is_none());
+        assert!(
+            parse_issued(&serde_json::json!({ "token": "00112233445566778899aabb" })).is_none()
+        );
         // A `next` that is wrong is dropped; the current token stands.
         let got = bad("next", serde_json::json!({ "token": "nope" })).unwrap();
         assert!(got.next.is_none());
@@ -627,7 +680,11 @@ mod tests {
         *radio.aborted.lock().unwrap() = Some(Problem::Other);
         r.step(T0 + 3, &radio);
         assert_eq!(r.problem(), Some(Problem::Other));
-        assert_eq!(radio.log(), vec!["start 01", "stop"], "it is not left on the air");
+        assert_eq!(
+            radio.log(),
+            vec!["start 01", "stop"],
+            "it is not left on the air"
+        );
     }
 
     #[test]
@@ -686,7 +743,10 @@ mod tests {
 
     #[test]
     fn a_start_the_os_refuses_is_reported_with_its_reason() {
-        let radio = Radio { fail_start: true, ..Default::default() };
+        let radio = Radio {
+            fail_start: true,
+            ..Default::default()
+        };
         let mut r = Rotator::default();
         r.fetched(T0, FetchResult::Issued(issued(1, T0 + 600, None)));
         assert_eq!(r.step(T0 + 1, &radio), Step::Done);
@@ -697,12 +757,22 @@ mod tests {
     async fn the_loop_tells_the_caller_when_the_problem_changes() {
         let radio = Arc::new(Radio::default());
         let now = unix_now();
-        let source = Arc::new(Source(Mutex::new(vec![FetchResult::Issued(issued(7, now + 900, None))])));
+        let source = Arc::new(Source(Mutex::new(vec![FetchResult::Issued(issued(
+            7,
+            now + 900,
+            None,
+        ))])));
         let told = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&told);
-        let task = tokio::spawn(run(Rotator::default(), source, radio.clone(), unix_now, move |p| {
-            log.lock().unwrap().push(p);
-        }));
+        let task = tokio::spawn(run(
+            Rotator::default(),
+            source,
+            radio.clone(),
+            unix_now,
+            move |p| {
+                log.lock().unwrap().push(p);
+            },
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         *radio.aborted.lock().unwrap() = Some(Problem::Other);
         tokio::time::sleep(Duration::from_secs(6)).await;
@@ -732,8 +802,18 @@ mod tests {
     async fn the_loop_advertises_what_it_was_issued() {
         let radio = Arc::new(Radio::default());
         let now = unix_now();
-        let source = Arc::new(Source(Mutex::new(vec![FetchResult::Issued(issued(7, now + 900, None))])));
-        let task = tokio::spawn(run(Rotator::default(), source, radio.clone(), unix_now, |_| {}));
+        let source = Arc::new(Source(Mutex::new(vec![FetchResult::Issued(issued(
+            7,
+            now + 900,
+            None,
+        ))])));
+        let task = tokio::spawn(run(
+            Rotator::default(),
+            source,
+            radio.clone(),
+            unix_now,
+            |_| {},
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         task.abort();
         assert_eq!(radio.log(), vec!["start 07"]);

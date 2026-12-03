@@ -132,7 +132,10 @@ mod tests {
 
     impl Fake {
         fn new(outcomes: Vec<ReportOutcome>) -> Self {
-            Self { outcomes: Mutex::new(outcomes), sent: Mutex::new(Vec::new()) }
+            Self {
+                outcomes: Mutex::new(outcomes),
+                sent: Mutex::new(Vec::new()),
+            }
         }
         fn sent(&self) -> Vec<usize> {
             self.sent.lock().unwrap().clone()
@@ -140,7 +143,10 @@ mod tests {
     }
 
     impl Reporter for Fake {
-        fn report(&self, seen: Vec<Seen>) -> Pin<Box<dyn Future<Output = ReportOutcome> + Send + '_>> {
+        fn report(
+            &self,
+            seen: Vec<Seen>,
+        ) -> Pin<Box<dyn Future<Output = ReportOutcome> + Send + '_>> {
             self.sent.lock().unwrap().push(seen.len());
             let mut o = self.outcomes.lock().unwrap();
             let r = if o.len() > 1 { o.remove(0) } else { o[0] };
@@ -154,7 +160,10 @@ mod tests {
 
     fn hearing() -> (Arc<BleState>, Arc<Listen>) {
         let listen = Arc::new(Listen(Mutex::new(None)));
-        let state = Arc::new(BleState::new(Box::new(Arc::clone(&listen)), Box::new(NoAdvertiser)));
+        let state = Arc::new(BleState::new(
+            Box::new(Arc::clone(&listen)),
+            Box::new(NoAdvertiser),
+        ));
         state.set_scanning(true).unwrap();
         (state, listen)
     }
@@ -176,8 +185,15 @@ mod tests {
         let mut plan = Planner::default();
         let t0 = Instant::now();
         assert_eq!(plan.tick(t0, &state, &reporter).await, Tick::Sent);
-        assert_eq!(plan.tick(t0 + secs(5), &state, &reporter).await, Tick::Idle, "inside the PBX's gap");
-        assert_eq!(plan.tick(t0 + REPORT_TICK, &state, &reporter).await, Tick::Sent);
+        assert_eq!(
+            plan.tick(t0 + secs(5), &state, &reporter).await,
+            Tick::Idle,
+            "inside the PBX's gap"
+        );
+        assert_eq!(
+            plan.tick(t0 + REPORT_TICK, &state, &reporter).await,
+            Tick::Sent
+        );
         assert_eq!(reporter.sent(), vec![1, 1]);
     }
 
@@ -200,11 +216,28 @@ mod tests {
         let reporter = Fake::new(vec![ReportOutcome::Sent]);
         let mut plan = Planner::default();
         let t0 = Instant::now();
-        assert_eq!(plan.tick(t0, &state, &reporter).await, Tick::Sent, "the first report goes at once");
-        assert_eq!(plan.tick(t0 + REPORT_TICK, &state, &reporter).await, Tick::Idle);
-        assert_eq!(plan.tick(t0 + secs(59), &state, &reporter).await, Tick::Idle);
-        assert_eq!(plan.tick(t0 + secs(60), &state, &reporter).await, Tick::Sent);
-        assert_eq!(reporter.sent(), vec![0, 0], "no tokens, so the report is the network part alone");
+        assert_eq!(
+            plan.tick(t0, &state, &reporter).await,
+            Tick::Sent,
+            "the first report goes at once"
+        );
+        assert_eq!(
+            plan.tick(t0 + REPORT_TICK, &state, &reporter).await,
+            Tick::Idle
+        );
+        assert_eq!(
+            plan.tick(t0 + secs(59), &state, &reporter).await,
+            Tick::Idle
+        );
+        assert_eq!(
+            plan.tick(t0 + secs(60), &state, &reporter).await,
+            Tick::Sent
+        );
+        assert_eq!(
+            reporter.sent(),
+            vec![0, 0],
+            "no tokens, so the report is the network part alone"
+        );
     }
 
     #[tokio::test]
@@ -214,7 +247,10 @@ mod tests {
         let mut plan = Planner::default();
         let t0 = Instant::now();
         assert_eq!(plan.tick(t0, &state, &reporter).await, Tick::Failed);
-        assert_eq!(plan.tick(t0 + REPORT_TICK, &state, &reporter).await, Tick::Sent);
+        assert_eq!(
+            plan.tick(t0 + REPORT_TICK, &state, &reporter).await,
+            Tick::Sent
+        );
     }
 
     #[tokio::test]
@@ -222,7 +258,10 @@ mod tests {
         let (state, _listen) = hearing();
         let reporter = Fake::new(vec![ReportOutcome::OptedOut]);
         let mut plan = Planner::default();
-        assert_eq!(plan.tick(Instant::now(), &state, &reporter).await, Tick::OptedOut);
+        assert_eq!(
+            plan.tick(Instant::now(), &state, &reporter).await,
+            Tick::OptedOut
+        );
     }
 
     #[tokio::test]

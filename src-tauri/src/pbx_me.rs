@@ -170,9 +170,7 @@ pub async fn request(
         let mut segments = vec!["api", "v1"];
         segments.extend(route_.segments.iter().map(|seg| {
             // `tenants/current/...` is the session's own tenant.
-            if route_.segments.first().map(String::as_str) == Some("tenants")
-                && seg == OWN_TENANT
-            {
+            if route_.segments.first().map(String::as_str) == Some("tenants") && seg == OWN_TENANT {
                 s.tenant_id.as_str()
             } else {
                 seg.as_str()

@@ -1,11 +1,16 @@
 //! The optional app lock: the operating system's own user check (Touch ID or
 //! the account password on macOS, Windows Hello on Windows) before the
-//! recordings, transcripts and message threads are shown again.
+//! recordings, transcripts and message threads are shown again. On Linux the
+//! check is polkit's, which has the desktop's authentication agent ask for the
+//! account password (`polkit.rs`).
 //!
 //! The check sits behind [`UserAuthenticator`], so the unlock rules and the
 //! mapping of each OS's answers are tested with fakes and plain codes; only
-//! the thin `apple` and `hello` modules touch the OS. Linux has no
-//! comparable system prompt and reports the lock as unavailable.
+//! the thin `apple`, `hello` and `polkit::system_authority` parts touch the OS.
+//! Where there is no prompt the lock reports itself unavailable.
+
+#[cfg(any(target_os = "linux", test))]
+mod polkit;
 
 use serde::Serialize;
 
@@ -15,7 +20,10 @@ use serde::Serialize;
 pub enum Availability {
     /// The device can prompt. `method` names what it will ask for (for
     /// example "Touch ID or password").
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows", test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux", test)),
+        allow(dead_code)
+    )]
     Available { method: String },
     /// The device cannot prompt. `reason` is shown where the lock would be set.
     Unavailable { reason: String },
@@ -32,7 +40,10 @@ pub trait UserAuthenticator: Send + Sync {
 
 /// The authenticator for a platform with no system prompt: it reports why,
 /// and never prompts.
-#[cfg_attr(any(target_os = "macos", target_os = "windows"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "macos", target_os = "windows", target_os = "linux"),
+    allow(dead_code)
+)]
 pub struct UnavailableAuthenticator {
     reason: &'static str,
 }
@@ -139,7 +150,7 @@ pub fn hello_outcome(code: i32) -> Result<bool, String> {
 }
 
 /// How long to wait for the person to answer a prompt before giving up.
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// The longest prompt text passed to the OS, in characters.
@@ -262,7 +273,6 @@ mod hello {
     };
     use std::time::Duration;
     use windows::core::HSTRING;
-    use windows_future::{AsyncStatus, IAsyncOperation};
     use windows::Security::Credentials::UI::{
         UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
     };
@@ -270,6 +280,7 @@ mod hello {
     use windows::Win32::System::WinRT::{
         IUserConsentVerifierInterop, RoInitialize, RO_INIT_MULTITHREADED,
     };
+    use windows_future::{AsyncStatus, IAsyncOperation};
 
     pub struct WindowsHello {
         /// The main window's `HWND` as an integer, or `None` when not known.
@@ -298,11 +309,10 @@ mod hello {
             let message = HSTRING::from(reason);
             let operation: IAsyncOperation<UserConsentVerificationResult> = match self.window {
                 Some(handle) => {
-                    let interop = windows::core::factory::<
-                        UserConsentVerifier,
-                        IUserConsentVerifierInterop,
-                    >()
-                    .map_err(|e| e.to_string())?;
+                    let interop =
+                        windows::core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>(
+                        )
+                        .map_err(|e| e.to_string())?;
                     // SAFETY: the handle came from Tauri's live main window.
                     unsafe {
                         interop.RequestVerificationForWindowAsync(
@@ -344,7 +354,14 @@ pub fn platform_authenticator(window: Option<isize>) -> Box<dyn UserAuthenticato
     {
         Box::new(hello::WindowsHello { window })
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(polkit::PolkitAuthenticator::new(
+            std::sync::Arc::new(polkit::system_authority()),
+            PROMPT_WAIT,
+        ))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         Box::new(UnavailableAuthenticator {
             reason: "App lock is not available on this platform",
@@ -427,7 +444,11 @@ pub async fn app_lock_unlock(window: tauri::Window, reason: String) -> Result<bo
     let handle = window_handle(&window);
     bring_to_front(&window);
     tokio::task::spawn_blocking(move || {
-        unlock_for_webview(&UNLOCK_GATE, platform_authenticator(handle).as_ref(), &reason)
+        unlock_for_webview(
+            &UNLOCK_GATE,
+            platform_authenticator(handle).as_ref(),
+            &reason,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -471,7 +492,12 @@ pub fn unlock_for_webview(
     let unavailable = matches!(auth.availability(), Availability::Unavailable { .. });
     unlock_once(gate, auth, reason).map_err(|detail| {
         log::warn!("app lock unlock failed: {detail}");
-        if unavailable { UNLOCK_UNAVAILABLE } else { UNLOCK_FAILED }.to_string()
+        if unavailable {
+            UNLOCK_UNAVAILABLE
+        } else {
+            UNLOCK_FAILED
+        }
+        .to_string()
     })
 }
 
@@ -702,7 +728,9 @@ mod tests {
     #[test]
     fn a_prompt_that_never_answers_is_given_up_on_at_the_deadline() {
         use std::time::Duration;
-        let finished = poll_until(Duration::from_millis(60), Duration::from_millis(5), || false);
+        let finished = poll_until(Duration::from_millis(60), Duration::from_millis(5), || {
+            false
+        });
         assert!(!finished);
     }
 
@@ -734,7 +762,9 @@ mod tests {
         }
         fn authenticate(&self, _reason: &str) -> Result<bool, String> {
             use std::time::Duration;
-            if !poll_until(Duration::from_millis(30), Duration::from_millis(5), || false) {
+            if !poll_until(Duration::from_millis(30), Duration::from_millis(5), || {
+                false
+            }) {
                 self.canceled.store(true, Ordering::SeqCst);
                 return Ok(false);
             }
@@ -769,7 +799,10 @@ mod tests {
                 Err("detail".into())
             }
         }
-        assert_eq!(unlock_for_webview(&gate, &Broken, "x"), Err(UNLOCK_FAILED.into()));
+        assert_eq!(
+            unlock_for_webview(&gate, &Broken, "x"),
+            Err(UNLOCK_FAILED.into())
+        );
     }
 
     #[test]

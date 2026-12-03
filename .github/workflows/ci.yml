@@ -23,6 +23,8 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Install Node.js
         uses: actions/setup-node@v7
@@ -76,6 +78,12 @@ jobs:
 
       - name: Test frontend
         run: pnpm test
+
+      # Formatting is platform independent, so one runner is enough.
+      - name: Check Rust formatting
+        if: matrix.platform == 'ubuntu-24.04'
+        working-directory: src-tauri
+        run: cargo fmt --check
 
       # `--features ai-summaries` is what the release ships (on-device
       # transcription and summaries: whisper.cpp and llama.cpp built from

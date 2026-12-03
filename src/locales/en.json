@@ -225,7 +225,7 @@
     "appLock": {
       "title": "App lock",
       "hint": "Locks Aria after a period without use. Confirms with Touch ID, Windows Hello or your password.",
-      "unavailable": "Needs Touch ID or a Mac login password, or Windows Hello. Not available on Linux or on this device.",
+      "unavailable": "Needs Touch ID or a Mac login password, Windows Hello, or on Linux polkit with an authentication agent and Aria's policy file (installed by the .deb and .rpm packages, not by the AppImage). Not available on this device.",
       "checking": "Checking…",
       "idleLabel": "Lock after",
       "idle": "{{minutes}} min",
@@ -674,6 +674,7 @@
     "bleHint": "Lets this computer and your other devices notice each other over Bluetooth, so a call can move to the device you are near. Turning it on asks this computer for Bluetooth permission, and it applies to all your devices. Off by default.",
     "bleLimits": "Aria sends a code that changes every 15 minutes, but this computer's Bluetooth hardware decides when its radio address changes, so someone nearby could still tell it is the same device for a while. An iPhone that is locked or in the background may not notice this computer.",
     "bleProblemPermission": "Bluetooth is turned off for Aria. Allow it in your computer's Bluetooth privacy settings.",
+    "bleProblemPermissionLinux": "Bluetooth is not available to Aria. Check that your account is in the bluetooth group (or has an active seat) and that BlueZ allows it.",
     "bleProblemRestricted": "Bluetooth is restricted on this computer, so Aria cannot use it.",
     "bleProblemNoRadio": "This computer has no Bluetooth, or it is turned off.",
     "bleProblemOther": "Bluetooth could not be started on this computer.",

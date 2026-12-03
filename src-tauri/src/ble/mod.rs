@@ -16,6 +16,8 @@ mod report;
 mod rotation;
 mod token;
 
+#[cfg(target_os = "linux")]
+mod bluez;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -74,12 +76,22 @@ impl SightingBuffer {
     /// held, or held but already too old to have been offered. A token heard
     /// again keeps the strongest signal it was heard at.
     pub fn record(&mut self, token: Token, rssi: Option<i16>, now: Instant) -> bool {
-        let previous = self.held.iter().position(|s| s.token == token).and_then(|i| self.held.remove(i));
+        let previous = self
+            .held
+            .iter()
+            .position(|s| s.token == token)
+            .and_then(|i| self.held.remove(i));
         let (new, rssi) = match previous {
-            Some(p) if now.saturating_duration_since(p.at) <= SIGHTING_TTL => (false, p.rssi.max(rssi)),
+            Some(p) if now.saturating_duration_since(p.at) <= SIGHTING_TTL => {
+                (false, p.rssi.max(rssi))
+            }
             _ => (true, rssi),
         };
-        self.held.push_back(Sighting { token, at: now, rssi });
+        self.held.push_back(Sighting {
+            token,
+            at: now,
+            rssi,
+        });
         while self.held.len() > MAX_HELD {
             self.held.pop_front();
         }
@@ -95,7 +107,8 @@ impl SightingBuffer {
     /// most [`MAX_PER_REPORT`], with whole seconds since each was heard. Older
     /// ones are dropped.
     pub fn current(&mut self, now: Instant) -> Vec<Seen> {
-        self.held.retain(|s| now.saturating_duration_since(s.at) <= SIGHTING_TTL);
+        self.held
+            .retain(|s| now.saturating_duration_since(s.at) <= SIGHTING_TTL);
         self.held
             .iter()
             .rev()
@@ -114,11 +127,16 @@ impl SightingBuffer {
 /// logged).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", windows, target_os = "linux")),
+    allow(dead_code)
+)]
 pub enum Problem {
     /// The person has not allowed Bluetooth for Aria.
     Permission,
-    /// A policy (parental controls, device management) forbids it.
+    /// A policy (parental controls, device management) forbids it. Linux has
+    /// no such state: BlueZ's access denials are a permission problem there.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Restricted,
     /// There is no Bluetooth adapter, or it is switched off.
     NoRadio,
@@ -147,10 +165,16 @@ pub fn problem_of_bluetooth_error(code: i32) -> Option<Problem> {
 pub enum BleError {
     /// This build or this machine has no Bluetooth for the role. Only the
     /// stand-ins of platforms without a backend say so.
-    #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+    #[cfg_attr(
+        any(target_os = "macos", windows, target_os = "linux"),
+        allow(dead_code)
+    )]
     Unavailable,
     /// The OS refused: permission not given, no radio, a policy.
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "macos", windows, target_os = "linux")),
+        allow(dead_code)
+    )]
     Refused(Problem, String),
 }
 
@@ -201,7 +225,12 @@ impl StatusHub {
             }
             *s
         };
-        if let Some(n) = self.notifier.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        if let Some(n) = self
+            .notifier
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+        {
             n(now);
         }
     }
@@ -237,7 +266,11 @@ impl Activity for NoActivity {
 /// and never before.
 pub trait Scanner: Send + Sync {
     fn available(&self) -> bool;
-    fn start(&self, on_advertisement: OnAdvertisement, on_problem: OnProblem) -> Result<(), BleError>;
+    fn start(
+        &self,
+        on_advertisement: OnAdvertisement,
+        on_problem: OnProblem,
+    ) -> Result<(), BleError>;
     fn stop(&self);
 }
 
@@ -258,25 +291,29 @@ pub trait Advertiser: Send + Sync {
 }
 
 /// The scanner of a build that has none.
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(any(not(any(target_os = "macos", windows, target_os = "linux")), test))]
 pub struct NoScanner;
 
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(any(not(any(target_os = "macos", windows, target_os = "linux")), test))]
 impl Scanner for NoScanner {
     fn available(&self) -> bool {
         false
     }
-    fn start(&self, _on_advertisement: OnAdvertisement, _on_problem: OnProblem) -> Result<(), BleError> {
+    fn start(
+        &self,
+        _on_advertisement: OnAdvertisement,
+        _on_problem: OnProblem,
+    ) -> Result<(), BleError> {
         Err(BleError::Unavailable)
     }
     fn stop(&self) {}
 }
 
 /// The advertiser of a build that has none.
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(any(not(any(target_os = "macos", windows, target_os = "linux")), test))]
 pub struct NoAdvertiser;
 
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(any(not(any(target_os = "macos", windows, target_os = "linux")), test))]
 impl Advertiser for NoAdvertiser {
     fn available(&self) -> bool {
         false
@@ -303,13 +340,26 @@ pub fn platform_activity() -> Box<dyn Activity> {
 pub fn platform() -> (Box<dyn Scanner>, Box<dyn Advertiser>) {
     #[cfg(target_os = "macos")]
     {
-        (Box::new(macos::MacScanner::new()), Box::new(macos::MacAdvertiser::new()))
+        (
+            Box::new(macos::MacScanner::new()),
+            Box::new(macos::MacAdvertiser::new()),
+        )
     }
     #[cfg(windows)]
     {
-        (Box::new(winrt::WinScanner::new()), Box::new(winrt::WinAdvertiser::new()))
+        (
+            Box::new(winrt::WinScanner::new()),
+            Box::new(winrt::WinAdvertiser::new()),
+        )
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        (
+            Box::new(bluez::BluezScanner::new()),
+            Box::new(bluez::BluezAdvertiser::new()),
+        )
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         (Box::new(NoScanner), Box::new(NoAdvertiser))
     }
@@ -497,9 +547,15 @@ impl BleState {
         let me = Arc::clone(self);
         *task = Some(tokio::spawn(async move {
             let hub = Arc::clone(&me.hub);
-            let end = rotation::run(Rotator::default(), source, advertiser, rotation::unix_now, move |p| {
-                hub.update(|s| s.advertising_problem = p);
-            })
+            let end = rotation::run(
+                Rotator::default(),
+                source,
+                advertiser,
+                rotation::unix_now,
+                move |p| {
+                    hub.update(|s| s.advertising_problem = p);
+                },
+            )
             .await;
             if end == rotation::RunEnd::OptedOut {
                 me.opted_out(Caller::Rotation).await;
@@ -524,12 +580,18 @@ impl BleState {
         let Some(reporter) = reporter else { return };
         self.hold_activity();
         let me = Arc::clone(self);
-        *task = Some(tokio::spawn(report::run(me, reporter, Instant::now, report::REPORT_TICK)));
+        *task = Some(tokio::spawn(report::run(
+            me,
+            reporter,
+            Instant::now,
+            report::REPORT_TICK,
+        )));
     }
 
     fn hold_activity(&self) {
         if !self.activity_held.swap(true, Ordering::SeqCst) {
-            self.activity.begin("Bluetooth proximity reports to the PBX");
+            self.activity
+                .begin("Bluetooth proximity reports to the PBX");
         }
     }
 
@@ -594,7 +656,11 @@ mod tests {
         assert!(buf.record(token(0xab), Some(-62), t0));
         assert_eq!(
             buf.current(t0 + secs(7)),
-            vec![Seen { token: hex(0xab), age_secs: 7, rssi: Some(-62) }]
+            vec![Seen {
+                token: hex(0xab),
+                age_secs: 7,
+                rssi: Some(-62)
+            }]
         );
     }
 
@@ -612,11 +678,17 @@ mod tests {
         let t0 = Instant::now();
         assert!(buf.record(token(1), None, t0));
         assert!(buf.record(token(2), None, t0));
-        assert!(!buf.record(token(1), None, t0 + secs(5)), "heard again is not new");
+        assert!(
+            !buf.record(token(1), None, t0 + secs(5)),
+            "heard again is not new"
+        );
         let got = buf.current(t0 + secs(5));
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].token, hex(1), "the most recent sighting comes first");
-        assert_eq!(got[0].age_secs, 0, "its age counts from the last time it was heard");
+        assert_eq!(
+            got[0].age_secs, 0,
+            "its age counts from the last time it was heard"
+        );
     }
 
     #[test]
@@ -687,7 +759,11 @@ mod tests {
 
     #[test]
     fn a_seen_entry_serializes_as_the_wire_has_it() {
-        let seen = Seen { token: hex(1), age_secs: 7, rssi: Some(-62) };
+        let seen = Seen {
+            token: hex(1),
+            age_secs: 7,
+            rssi: Some(-62),
+        };
         assert_eq!(
             serde_json::to_value(&seen).unwrap(),
             serde_json::json!({ "token": hex(1), "age_secs": 7, "rssi": -62 })
@@ -704,7 +780,11 @@ mod tests {
 
     impl FakeScanner {
         fn new() -> Self {
-            Self { starts: Mutex::new(0), stops: Mutex::new(0), callback: Mutex::new(None) }
+            Self {
+                starts: Mutex::new(0),
+                stops: Mutex::new(0),
+                callback: Mutex::new(None),
+            }
         }
     }
 
@@ -712,7 +792,11 @@ mod tests {
         fn available(&self) -> bool {
             true
         }
-        fn start(&self, on_advertisement: OnAdvertisement, _on_problem: OnProblem) -> Result<(), BleError> {
+        fn start(
+            &self,
+            on_advertisement: OnAdvertisement,
+            _on_problem: OnProblem,
+        ) -> Result<(), BleError> {
             *self.starts.lock().unwrap() += 1;
             *self.callback.lock().unwrap() = Some(on_advertisement);
             Ok(())
@@ -733,7 +817,10 @@ mod tests {
             true
         }
         fn start(&self, token: Token) -> Result<(), BleError> {
-            self.log.lock().unwrap().push(format!("start {}", &token.to_hex()[..2]));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("start {}", &token.to_hex()[..2]));
             Ok(())
         }
         fn stop(&self) {
@@ -760,7 +847,11 @@ mod tests {
         assert!(!state.available());
         assert_eq!(state.set_scanning(true), Err(BleError::Unavailable));
         assert!(state.sightings().is_empty());
-        assert_eq!(state.set_scanning(false), Ok(()), "stopping what never ran is fine");
+        assert_eq!(
+            state.set_scanning(false),
+            Ok(()),
+            "stopping what never ran is fine"
+        );
     }
 
     #[test]
@@ -770,10 +861,22 @@ mod tests {
         state.set_scanning(true).unwrap();
         feed(&fake, ad(7, -60));
         // Another service, and a payload of an unknown version, are not ours.
-        feed(&fake, Advertisement { service_uuids: vec![uuid::Uuid::from_u128(1)], ..Default::default() });
+        feed(
+            &fake,
+            Advertisement {
+                service_uuids: vec![uuid::Uuid::from_u128(1)],
+                ..Default::default()
+            },
+        );
         let mut v2 = token(8).payload();
         v2[0] = 2;
-        feed(&fake, Advertisement { service_data: vec![(SERVICE_UUID, v2.to_vec())], ..Default::default() });
+        feed(
+            &fake,
+            Advertisement {
+                service_data: vec![(SERVICE_UUID, v2.to_vec())],
+                ..Default::default()
+            },
+        );
         let got = state.sightings();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].token, hex(7));
@@ -788,7 +891,11 @@ mod tests {
         feed(&fake, ad(7, -60));
         feed(
             &fake,
-            Advertisement { service_uuids: vec![SERVICE_UUID, token(7).to_uuid()], rssi: Some(-50), ..Default::default() },
+            Advertisement {
+                service_uuids: vec![SERVICE_UUID, token(7).to_uuid()],
+                rssi: Some(-50),
+                ..Default::default()
+            },
         );
         let got = state.sightings();
         assert_eq!(got.len(), 1, "one token, however it was carried");
@@ -816,7 +923,10 @@ mod tests {
         feed(&fake, ad(7, -60));
         assert_eq!(state.sightings().len(), 1);
         state.set_scanning(false).unwrap();
-        assert!(state.sightings().is_empty(), "a report after opting out carries no token");
+        assert!(
+            state.sightings().is_empty(),
+            "a report after opting out carries no token"
+        );
     }
 
     #[test]
@@ -826,9 +936,15 @@ mod tests {
         state.set_scanning(true).unwrap();
         feed(&fake, ad(7, -60));
         state.set_scanning(false).unwrap();
-        assert!(state.sightings.lock().unwrap().held.is_empty(), "the buffer is emptied on stop");
+        assert!(
+            state.sightings.lock().unwrap().held.is_empty(),
+            "the buffer is emptied on stop"
+        );
         state.set_scanning(true).unwrap();
-        assert!(state.sightings().is_empty(), "a token heard before the stop is not offered after a restart");
+        assert!(
+            state.sightings().is_empty(),
+            "a token heard before the stop is not offered after a restart"
+        );
     }
 
     #[test]
@@ -837,10 +953,18 @@ mod tests {
         let state = state(&fake);
         state.set_scanning(true).unwrap();
         // The scanner's callback outlives the stop, as a delayed OS delivery would.
-        let held = fake.callback.lock().unwrap().take().expect("a callback was registered");
+        let held = fake
+            .callback
+            .lock()
+            .unwrap()
+            .take()
+            .expect("a callback was registered");
         state.set_scanning(false).unwrap();
         held(ad(9, -60));
-        assert!(state.sightings.lock().unwrap().held.is_empty(), "a scanner that reports after stop is ignored");
+        assert!(
+            state.sightings.lock().unwrap().held.is_empty(),
+            "a scanner that reports after stop is ignored"
+        );
         assert!(state.sightings().is_empty());
     }
 
@@ -853,8 +977,13 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(state.sightings_at(t0).len(), 1);
         state.mark_reported_at(t0);
-        assert!(state.sightings_at(t0 + secs(3)).is_empty(), "too soon: the report goes without tokens");
-        assert!(state.sightings_at(t0 + Duration::from_millis(9_999)).is_empty());
+        assert!(
+            state.sightings_at(t0 + secs(3)).is_empty(),
+            "too soon: the report goes without tokens"
+        );
+        assert!(state
+            .sightings_at(t0 + Duration::from_millis(9_999))
+            .is_empty());
         assert_eq!(state.sightings_at(t0 + secs(10)).len(), 1);
     }
 
@@ -878,7 +1007,11 @@ mod tests {
         let t0 = Instant::now();
         assert!(state.sightings_at(t0).is_empty());
         feed(&fake, ad(7, -60));
-        assert_eq!(state.sightings_at(t0 + secs(1)).len(), 1, "a token heard first is reported at once");
+        assert_eq!(
+            state.sightings_at(t0 + secs(1)).len(),
+            1,
+            "a token heard first is reported at once"
+        );
     }
 
     #[test]
@@ -930,7 +1063,10 @@ mod tests {
         for problem in [Problem::Permission, Problem::NoRadio, Problem::Restricted] {
             let state = BleState::new(Box::new(Refusing(problem)), Box::new(NoAdvertiser));
             let log = told(&state);
-            assert_eq!(state.set_scanning(true), Err(BleError::Refused(problem, "no".into())));
+            assert_eq!(
+                state.set_scanning(true),
+                Err(BleError::Refused(problem, "no".into()))
+            );
             assert_eq!(state.status().scan_problem, Some(problem));
             assert_eq!(log.lock().unwrap().len(), 1, "the settings screen is told");
         }
@@ -938,7 +1074,10 @@ mod tests {
 
     #[test]
     fn a_refusal_is_cleared_when_scanning_is_turned_off_or_works() {
-        let state = BleState::new(Box::new(Refusing(Problem::Permission)), Box::new(NoAdvertiser));
+        let state = BleState::new(
+            Box::new(Refusing(Problem::Permission)),
+            Box::new(NoAdvertiser),
+        );
         let _ = state.set_scanning(true);
         assert_eq!(state.status().scan_problem, Some(Problem::Permission));
         // Turned off, there is nothing to complain of.
@@ -949,7 +1088,11 @@ mod tests {
         let ok = self::state(&fake);
         ok.hub.update(|s| s.scan_problem = Some(Problem::NoRadio));
         ok.set_scanning(true).unwrap();
-        assert_eq!(ok.status().scan_problem, None, "started, so the old refusal is over");
+        assert_eq!(
+            ok.status().scan_problem,
+            None,
+            "started, so the old refusal is over"
+        );
     }
 
     #[test]
@@ -977,7 +1120,11 @@ mod tests {
 
     #[test]
     fn the_status_serializes_as_the_settings_screen_reads_it() {
-        let status = BleStatus { scan_problem: Some(Problem::NoRadio), advertising_problem: None, opted_out: true };
+        let status = BleStatus {
+            scan_problem: Some(Problem::NoRadio),
+            advertising_problem: None,
+            opted_out: true,
+        };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
             serde_json::json!({ "scanProblem": "noRadio", "advertisingProblem": null, "optedOut": true })
@@ -998,7 +1145,10 @@ mod tests {
 
     impl Activity for Arc<FakeActivity> {
         fn begin(&self, reason: &str) {
-            self.0.lock().unwrap().push(format!("begin {}", !reason.is_empty()));
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("begin {}", !reason.is_empty()));
         }
         fn end(&self) {
             self.0.lock().unwrap().push("end".into());
@@ -1008,7 +1158,11 @@ mod tests {
     struct Nothing;
 
     impl Reporter for Nothing {
-        fn report(&self, _: Vec<Seen>) -> std::pin::Pin<Box<dyn std::future::Future<Output = ReportOutcome> + Send + '_>> {
+        fn report(
+            &self,
+            _: Vec<Seen>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ReportOutcome> + Send + '_>>
+        {
             Box::pin(async { ReportOutcome::Sent })
         }
     }
@@ -1017,22 +1171,35 @@ mod tests {
     async fn the_os_is_kept_from_napping_the_process_only_while_reports_run() {
         let hold = Arc::new(FakeActivity::default());
         let state = Arc::new(
-            BleState::new(Box::new(NoScanner), Box::new(NoAdvertiser)).with_activity(Box::new(Arc::clone(&hold))),
+            BleState::new(Box::new(NoScanner), Box::new(NoAdvertiser))
+                .with_activity(Box::new(Arc::clone(&hold))),
         );
         state.set_reporting(true, Some(Arc::new(Nothing))).await;
         state.set_reporting(true, Some(Arc::new(Nothing))).await;
-        assert_eq!(*hold.0.lock().unwrap(), vec!["begin true", "end", "begin true"], "a replaced run is one hold");
+        assert_eq!(
+            *hold.0.lock().unwrap(),
+            vec!["begin true", "end", "begin true"],
+            "a replaced run is one hold"
+        );
         state.set_reporting(false, None).await;
         state.set_reporting(false, None).await;
-        assert_eq!(hold.0.lock().unwrap().last().map(String::as_str), Some("end"));
-        assert_eq!(hold.0.lock().unwrap().len(), 4, "turning it off again is quiet");
+        assert_eq!(
+            hold.0.lock().unwrap().last().map(String::as_str),
+            Some("end")
+        );
+        assert_eq!(
+            hold.0.lock().unwrap().len(),
+            4,
+            "turning it off again is quiet"
+        );
     }
 
     #[tokio::test]
     async fn reporting_without_a_reporter_holds_nothing() {
         let hold = Arc::new(FakeActivity::default());
         let state = Arc::new(
-            BleState::new(Box::new(NoScanner), Box::new(NoAdvertiser)).with_activity(Box::new(Arc::clone(&hold))),
+            BleState::new(Box::new(NoScanner), Box::new(NoAdvertiser))
+                .with_activity(Box::new(Arc::clone(&hold))),
         );
         state.set_reporting(true, None).await;
         assert!(hold.0.lock().unwrap().is_empty());
@@ -1049,7 +1216,8 @@ mod tests {
         );
         state.set_scanning(true).unwrap();
         state.set_reporting(true, Some(Arc::new(Nothing))).await;
-        let opted_out: Arc<dyn TokenSource> = Arc::new(Issuer(Mutex::new(vec![FetchResult::OptedOut])));
+        let opted_out: Arc<dyn TokenSource> =
+            Arc::new(Issuer(Mutex::new(vec![FetchResult::OptedOut])));
         state.set_advertising(true, Some(opted_out)).await;
         tokio::time::timeout(secs(5), async {
             while !state.status().opted_out {
@@ -1060,7 +1228,11 @@ mod tests {
         .expect("the 403 is acted on at once");
         assert_eq!(*fake.stops.lock().unwrap(), 1, "scanning stopped");
         assert!(!*state.scanning.lock().unwrap());
-        assert_eq!(hold.0.lock().unwrap().last().map(String::as_str), Some("end"), "reports stopped");
+        assert_eq!(
+            hold.0.lock().unwrap().last().map(String::as_str),
+            Some("end"),
+            "reports stopped"
+        );
         assert!(state.sightings().is_empty());
     }
 
@@ -1068,7 +1240,10 @@ mod tests {
     async fn an_advertisement_the_stack_aborts_reaches_the_status() {
         let radio = Arc::new(FakeAdvertiser::default());
         *radio.abort.lock().unwrap() = None;
-        let state = Arc::new(BleState::new(Box::new(NoScanner), Box::new(Arc::clone(&radio))));
+        let state = Arc::new(BleState::new(
+            Box::new(NoScanner),
+            Box::new(Arc::clone(&radio)),
+        ));
         let log = told(&state);
         state.set_advertising(true, Some(issuer(600))).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1083,13 +1258,19 @@ mod tests {
         assert_eq!(state.status().advertising_problem, Some(Problem::Other));
         assert!(!log.lock().unwrap().is_empty());
         state.set_advertising(false, None).await;
-        assert_eq!(state.status().advertising_problem, None, "off, so nothing to complain of");
+        assert_eq!(
+            state.status().advertising_problem,
+            None,
+            "off, so nothing to complain of"
+        );
     }
 
     struct Issuer(Mutex<Vec<FetchResult>>);
 
     impl TokenSource for Issuer {
-        fn fetch(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = FetchResult> + Send + '_>> {
+        fn fetch(
+            &self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = FetchResult> + Send + '_>> {
             let r = self.0.lock().unwrap().pop().unwrap_or(FetchResult::Failed);
             Box::pin(async move { r })
         }
@@ -1107,7 +1288,10 @@ mod tests {
     #[tokio::test]
     async fn advertising_puts_the_token_on_the_air_and_stopping_takes_it_off() {
         let radio = Arc::new(FakeAdvertiser::default());
-        let state = Arc::new(BleState::new(Box::new(NoScanner), Box::new(Arc::clone(&radio))));
+        let state = Arc::new(BleState::new(
+            Box::new(NoScanner),
+            Box::new(Arc::clone(&radio)),
+        ));
         state.set_advertising(true, Some(issuer(600))).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(*radio.log.lock().unwrap(), vec!["start 05"]);
@@ -1121,7 +1305,10 @@ mod tests {
     #[tokio::test]
     async fn advertising_without_a_token_source_stays_off() {
         let radio = Arc::new(FakeAdvertiser::default());
-        let state = Arc::new(BleState::new(Box::new(NoScanner), Box::new(Arc::clone(&radio))));
+        let state = Arc::new(BleState::new(
+            Box::new(NoScanner),
+            Box::new(Arc::clone(&radio)),
+        ));
         state.set_advertising(true, None).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(radio.log.lock().unwrap().is_empty());
@@ -1130,13 +1317,19 @@ mod tests {
     #[tokio::test]
     async fn starting_again_replaces_the_run() {
         let radio = Arc::new(FakeAdvertiser::default());
-        let state = Arc::new(BleState::new(Box::new(NoScanner), Box::new(Arc::clone(&radio))));
+        let state = Arc::new(BleState::new(
+            Box::new(NoScanner),
+            Box::new(Arc::clone(&radio)),
+        ));
         state.set_advertising(true, Some(issuer(600))).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         state.set_advertising(true, Some(issuer(600))).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         // Off the air between the two, never two at once.
-        assert_eq!(*radio.log.lock().unwrap(), vec!["start 05", "stop", "start 05"]);
+        assert_eq!(
+            *radio.log.lock().unwrap(),
+            vec!["start 05", "stop", "start 05"]
+        );
         state.set_advertising(false, None).await;
     }
 }

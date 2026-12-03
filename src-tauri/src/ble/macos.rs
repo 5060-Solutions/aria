@@ -19,7 +19,10 @@
 //! Callbacks run on a private serial queue, never the main thread.
 
 use super::token::SERVICE_UUID;
-use super::{Activity, Advertisement, Advertiser, BleError, OnAdvertisement, OnProblem, Problem, Scanner, Token};
+use super::{
+    Activity, Advertisement, Advertiser, BleError, OnAdvertisement, OnProblem, Problem, Scanner,
+    Token,
+};
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -31,7 +34,8 @@ use objc2_core_bluetooth::{
     CBManagerState, CBPeripheral, CBPeripheralManager, CBPeripheralManagerDelegate, CBUUID,
 };
 use objc2_foundation::{
-    NSActivityOptions, NSArray, NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSProcessInfo, NSString,
+    NSActivityOptions, NSArray, NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSProcessInfo,
+    NSString,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -49,10 +53,14 @@ fn refused(auth: CBManagerAuthorization) -> Option<BleError> {
     if auth == CBManagerAuthorization::Denied {
         Some(BleError::Refused(
             Problem::Permission,
-            "Bluetooth is turned off for Aria in System Settings > Privacy & Security > Bluetooth.".into(),
+            "Bluetooth is turned off for Aria in System Settings > Privacy & Security > Bluetooth."
+                .into(),
         ))
     } else if auth == CBManagerAuthorization::Restricted {
-        Some(BleError::Refused(Problem::Restricted, "Bluetooth is restricted on this Mac.".into()))
+        Some(BleError::Refused(
+            Problem::Restricted,
+            "Bluetooth is restricted on this Mac.".into(),
+        ))
     } else {
         None
     }
@@ -68,8 +76,12 @@ fn cb_uuid(u: &Uuid) -> Retained<CBUUID> {
 }
 
 fn uuids_under(data: &NSDictionary<NSString, AnyObject>, key: &NSString) -> Vec<Uuid> {
-    let Some(obj) = data.objectForKey(key) else { return Vec::new() };
-    let Some(list) = obj.downcast_ref::<NSArray>() else { return Vec::new() };
+    let Some(obj) = data.objectForKey(key) else {
+        return Vec::new();
+    };
+    let Some(list) = obj.downcast_ref::<NSArray>() else {
+        return Vec::new();
+    };
     list.iter()
         .filter_map(|o| o.downcast_ref::<CBUUID>().and_then(uuid_of))
         .collect()
@@ -90,34 +102,50 @@ fn problem_of(state: CBManagerState) -> Option<Problem> {
 /// Whether `list` (an NSArray of CBUUID) holds a 128-bit UUID. A CBUUID's data
 /// is 2, 4 or 16 bytes; nothing is copied.
 fn has_128_bit(list: &AnyObject) -> bool {
-    let Some(list) = list.downcast_ref::<NSArray>() else { return false };
-    list.iter()
-        .any(|o| o.downcast_ref::<CBUUID>().is_some_and(|cb| unsafe { cb.data() }.len() == 16))
+    let Some(list) = list.downcast_ref::<NSArray>() else {
+        return false;
+    };
+    list.iter().any(|o| {
+        o.downcast_ref::<CBUUID>()
+            .is_some_and(|cb| unsafe { cb.data() }.len() == 16)
+    })
 }
 
 /// Whether an advertisement could carry our token at all: it has service data,
 /// or a 128-bit service UUID (the fixed one, the token UUID). Everything else
 /// is dropped before [`advertisement`] builds anything from it.
 fn may_carry_token(data: &NSDictionary<NSString, AnyObject>) -> bool {
-    if data.objectForKey(unsafe { CBAdvertisementDataServiceDataKey }).is_some() {
+    if data
+        .objectForKey(unsafe { CBAdvertisementDataServiceDataKey })
+        .is_some()
+    {
         return true;
     }
-    [unsafe { CBAdvertisementDataServiceUUIDsKey }, unsafe { CBAdvertisementDataOverflowServiceUUIDsKey }]
-        .into_iter()
-        .any(|key| data.objectForKey(key).is_some_and(|list| has_128_bit(&list)))
+    [unsafe { CBAdvertisementDataServiceUUIDsKey }, unsafe {
+        CBAdvertisementDataOverflowServiceUUIDsKey
+    }]
+    .into_iter()
+    .any(|key| {
+        data.objectForKey(key)
+            .is_some_and(|list| has_128_bit(&list))
+    })
 }
 
 /// What CoreBluetooth handed over for one discovery, in the neutral form.
 fn advertisement(data: &NSDictionary<NSString, AnyObject>, rssi: &NSNumber) -> Advertisement {
     let mut service_uuids = uuids_under(data, unsafe { CBAdvertisementDataServiceUUIDsKey });
-    service_uuids.extend(uuids_under(data, unsafe { CBAdvertisementDataOverflowServiceUUIDsKey }));
+    service_uuids.extend(uuids_under(data, unsafe {
+        CBAdvertisementDataOverflowServiceUUIDsKey
+    }));
     let mut service_data = Vec::new();
     if let Some(obj) = data.objectForKey(unsafe { CBAdvertisementDataServiceDataKey }) {
         if let Some(dict) = obj.downcast_ref::<NSDictionary>() {
             let (keys, values) = dict.to_vecs();
             for (k, v) in keys.iter().zip(values.iter()) {
                 let uuid = k.downcast_ref::<CBUUID>().and_then(uuid_of);
-                let bytes = v.downcast_ref::<objc2_foundation::NSData>().map(|d| d.to_vec());
+                let bytes = v
+                    .downcast_ref::<objc2_foundation::NSData>()
+                    .map(|d| d.to_vec());
                 if let (Some(u), Some(b)) = (uuid, bytes) {
                     service_data.push((u, b));
                 }
@@ -126,7 +154,11 @@ fn advertisement(data: &NSDictionary<NSString, AnyObject>, rssi: &NSNumber) -> A
     }
     // 127 is CoreBluetooth's "not available".
     let rssi = i16::try_from(rssi.as_i32()).ok().filter(|r| *r != 127);
-    Advertisement { service_uuids, service_data, rssi }
+    Advertisement {
+        service_uuids,
+        service_data,
+        rssi,
+    }
 }
 
 struct CentralIvars {
@@ -195,7 +227,9 @@ unsafe impl Sync for MacScanner {}
 
 impl MacScanner {
     pub fn new() -> Self {
-        Self { active: Mutex::new(None) }
+        Self {
+            active: Mutex::new(None),
+        }
     }
 }
 
@@ -204,7 +238,11 @@ impl Scanner for MacScanner {
         true
     }
 
-    fn start(&self, on_advertisement: OnAdvertisement, on_problem: OnProblem) -> Result<(), BleError> {
+    fn start(
+        &self,
+        on_advertisement: OnAdvertisement,
+        on_problem: OnProblem,
+    ) -> Result<(), BleError> {
         let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
         if active.is_some() {
             return Ok(());
@@ -227,7 +265,11 @@ impl Scanner for MacScanner {
                 Some(&queue),
             )
         };
-        *active = Some(Scanning { manager, delegate, _queue: queue });
+        *active = Some(Scanning {
+            manager,
+            delegate,
+            _queue: queue,
+        });
         Ok(())
     }
 
@@ -263,7 +305,11 @@ define_class!(
                 return;
             }
             let state = unsafe { peripheral.state() };
-            *self.ivars().problem.lock().unwrap_or_else(|p| p.into_inner()) = problem_of(state);
+            *self
+                .ivars()
+                .problem
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = problem_of(state);
             if state != CBManagerState::PoweredOn {
                 log::info!("[ble] advertising waiting: Bluetooth is not powered on or not allowed");
                 return;
@@ -298,7 +344,9 @@ unsafe impl Sync for MacAdvertiser {}
 
 impl MacAdvertiser {
     pub fn new() -> Self {
-        Self { active: Mutex::new(None) }
+        Self {
+            active: Mutex::new(None),
+        }
     }
 
     fn tear_down(a: Advertising) {
@@ -343,7 +391,12 @@ impl Advertiser for MacAdvertiser {
                 Some(&queue),
             )
         };
-        *active = Some(Advertising { problem, manager, delegate, queue });
+        *active = Some(Advertising {
+            problem,
+            manager,
+            delegate,
+            queue,
+        });
         Ok(())
     }
 
@@ -357,7 +410,11 @@ impl Advertiser for MacAdvertiser {
     /// started the advertisement.
     fn failure(&self) -> Option<Problem> {
         let active = self.active.lock().unwrap_or_else(|p| p.into_inner());
-        let problem = active.as_ref()?.problem.lock().unwrap_or_else(|p| p.into_inner());
+        let problem = active
+            .as_ref()?
+            .problem
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         *problem
     }
 }
@@ -375,7 +432,9 @@ type ActivityToken = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 
 impl AppNapHold {
     pub fn new() -> Self {
-        Self { token: Mutex::new(None) }
+        Self {
+            token: Mutex::new(None),
+        }
     }
 }
 
@@ -391,7 +450,8 @@ impl Activity for AppNapHold {
             return;
         }
         let info = NSProcessInfo::processInfo();
-        let activity = info.beginActivityWithOptions_reason(ACTIVITY_OPTIONS, &NSString::from_str(reason));
+        let activity =
+            info.beginActivityWithOptions_reason(ACTIVITY_OPTIONS, &NSString::from_str(reason));
         *held = Some(SendPtr(activity));
     }
 
@@ -431,7 +491,8 @@ mod tests {
             active: AtomicBool::new(false),
             problem: Arc::default(),
         });
-        let peripheral: Retained<PeripheralDelegate> = unsafe { msg_send![super(peripheral), init] };
+        let peripheral: Retained<PeripheralDelegate> =
+            unsafe { msg_send![super(peripheral), init] };
         let _ = ProtocolObject::<dyn CBPeripheralManagerDelegate>::from_ref(&*peripheral);
     }
 
@@ -441,7 +502,10 @@ mod tests {
         let data = NSData::with_bytes(&token().payload());
         let by_uuid: Retained<NSDictionary<CBUUID, NSData>> =
             NSDictionary::from_slices(&[&*service], &[&*data]);
-        let ad = dict(&[(unsafe { CBAdvertisementDataServiceDataKey }, by_uuid.as_ref() as &AnyObject)]);
+        let ad = dict(&[(
+            unsafe { CBAdvertisementDataServiceDataKey },
+            by_uuid.as_ref() as &AnyObject,
+        )]);
         let got = advertisement(&ad, &NSNumber::new_i32(-61));
         assert_eq!(got.rssi, Some(-61));
         assert_eq!(got.token(), Some(token()));
@@ -449,8 +513,12 @@ mod tests {
 
     #[test]
     fn the_token_uuid_beside_the_service_uuid_is_read() {
-        let uuids = NSArray::from_retained_slice(&[cb_uuid(&SERVICE_UUID), cb_uuid(&token().to_uuid())]);
-        let ad = dict(&[(unsafe { CBAdvertisementDataServiceUUIDsKey }, uuids.as_ref() as &AnyObject)]);
+        let uuids =
+            NSArray::from_retained_slice(&[cb_uuid(&SERVICE_UUID), cb_uuid(&token().to_uuid())]);
+        let ad = dict(&[(
+            unsafe { CBAdvertisementDataServiceUUIDsKey },
+            uuids.as_ref() as &AnyObject,
+        )]);
         let got = advertisement(&ad, &NSNumber::new_i32(127));
         assert_eq!(got.rssi, None, "127 is CoreBluetooth's no reading");
         assert_eq!(got.token(), Some(token()));
@@ -458,27 +526,54 @@ mod tests {
 
     #[test]
     fn advertisements_with_no_service_data_or_128_bit_uuid_are_rejected_early() {
-        let short = NSArray::from_retained_slice(&[unsafe { CBUUID::UUIDWithString(&NSString::from_str("180F")) }]);
-        let only_short = dict(&[(unsafe { CBAdvertisementDataServiceUUIDsKey }, short.as_ref() as &AnyObject)]);
-        assert!(!may_carry_token(&only_short), "a heart-rate monitor's 16-bit UUID");
+        let short = NSArray::from_retained_slice(&[unsafe {
+            CBUUID::UUIDWithString(&NSString::from_str("180F"))
+        }]);
+        let only_short = dict(&[(
+            unsafe { CBAdvertisementDataServiceUUIDsKey },
+            short.as_ref() as &AnyObject,
+        )]);
+        assert!(
+            !may_carry_token(&only_short),
+            "a heart-rate monitor's 16-bit UUID"
+        );
         assert!(!may_carry_token(&dict(&[])), "a bare advertisement");
         let name = NSString::from_str("AirPods");
-        let named = dict(&[(unsafe { objc2_core_bluetooth::CBAdvertisementDataLocalNameKey }, name.as_ref() as &AnyObject)]);
+        let named = dict(&[(
+            unsafe { objc2_core_bluetooth::CBAdvertisementDataLocalNameKey },
+            name.as_ref() as &AnyObject,
+        )]);
         assert!(!may_carry_token(&named));
     }
 
     #[test]
     fn advertisements_that_may_carry_the_token_are_kept() {
         let wide = NSArray::from_retained_slice(&[cb_uuid(&SERVICE_UUID)]);
-        let ad = dict(&[(unsafe { CBAdvertisementDataServiceUUIDsKey }, wide.as_ref() as &AnyObject)]);
+        let ad = dict(&[(
+            unsafe { CBAdvertisementDataServiceUUIDsKey },
+            wide.as_ref() as &AnyObject,
+        )]);
         assert!(may_carry_token(&ad), "the fixed UUID");
-        let overflow = dict(&[(unsafe { CBAdvertisementDataOverflowServiceUUIDsKey }, wide.as_ref() as &AnyObject)]);
-        assert!(may_carry_token(&overflow), "the overflow area, where the token UUID can land");
+        let overflow = dict(&[(
+            unsafe { CBAdvertisementDataOverflowServiceUUIDsKey },
+            wide.as_ref() as &AnyObject,
+        )]);
+        assert!(
+            may_carry_token(&overflow),
+            "the overflow area, where the token UUID can land"
+        );
         let service = cb_uuid(&SERVICE_UUID);
         let data = NSData::with_bytes(&token().payload());
-        let by_uuid: Retained<NSDictionary<CBUUID, NSData>> = NSDictionary::from_slices(&[&*service], &[&*data]);
-        let with_data = dict(&[(unsafe { CBAdvertisementDataServiceDataKey }, by_uuid.as_ref() as &AnyObject)]);
-        assert!(may_carry_token(&with_data), "a Windows desktop's service data");
+        let by_uuid: Retained<NSDictionary<CBUUID, NSData>> =
+            NSDictionary::from_slices(&[&*service], &[&*data]);
+        let with_data = dict(&[(
+            unsafe { CBAdvertisementDataServiceDataKey },
+            by_uuid.as_ref() as &AnyObject,
+        )]);
+        assert!(
+            may_carry_token(&with_data),
+            "a Windows desktop's service data"
+        );
     }
 
     #[test]
@@ -494,17 +589,35 @@ mod tests {
 
     #[test]
     fn the_radio_states_the_person_must_act_on_are_problems() {
-        assert_eq!(problem_of(CBManagerState::Unauthorized), Some(Problem::Permission));
-        assert_eq!(problem_of(CBManagerState::PoweredOff), Some(Problem::NoRadio));
-        assert_eq!(problem_of(CBManagerState::Unsupported), Some(Problem::NoRadio));
+        assert_eq!(
+            problem_of(CBManagerState::Unauthorized),
+            Some(Problem::Permission)
+        );
+        assert_eq!(
+            problem_of(CBManagerState::PoweredOff),
+            Some(Problem::NoRadio)
+        );
+        assert_eq!(
+            problem_of(CBManagerState::Unsupported),
+            Some(Problem::NoRadio)
+        );
         assert_eq!(problem_of(CBManagerState::PoweredOn), None);
-        assert_eq!(problem_of(CBManagerState::Resetting), None, "a moment, not a problem");
+        assert_eq!(
+            problem_of(CBManagerState::Resetting),
+            None,
+            "a moment, not a problem"
+        );
     }
 
     #[test]
     fn short_uuids_and_other_advertisements_are_not_ours() {
-        let short = NSArray::from_retained_slice(&[unsafe { CBUUID::UUIDWithString(&NSString::from_str("180F")) }]);
-        let ad = dict(&[(unsafe { CBAdvertisementDataServiceUUIDsKey }, short.as_ref() as &AnyObject)]);
+        let short = NSArray::from_retained_slice(&[unsafe {
+            CBUUID::UUIDWithString(&NSString::from_str("180F"))
+        }]);
+        let ad = dict(&[(
+            unsafe { CBAdvertisementDataServiceUUIDsKey },
+            short.as_ref() as &AnyObject,
+        )]);
         assert_eq!(advertisement(&ad, &NSNumber::new_i32(-50)).token(), None);
         let empty = dict(&[]);
         assert_eq!(advertisement(&empty, &NSNumber::new_i32(-50)).token(), None);

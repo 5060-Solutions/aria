@@ -1309,10 +1309,19 @@ async fn a_replacing_invite_is_answered_encrypted_on_an_srtp_account() {
         .find(|r| r.starts_with("SIP/2.0 200") && r.contains("harness-replacing@pbx"))
         .cloned()
         .expect("the replacing INVITE was answered");
-    assert!(answer.contains("RTP/SAVP"), "answered without SRTP:\n{answer}");
-    assert!(answer.contains("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:"), "no key:\n{answer}");
+    assert!(
+        answer.contains("RTP/SAVP"),
+        "answered without SRTP:\n{answer}"
+    );
+    assert!(
+        answer.contains("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:"),
+        "no key:\n{answer}"
+    );
     let methods = seen.lock().unwrap().methods.clone();
-    assert!(methods.iter().any(|m| m == "BYE"), "the replaced call was not ended: {methods:?}");
+    assert!(
+        methods.iter().any(|m| m == "BYE"),
+        "the replaced call was not ended: {methods:?}"
+    );
 }
 
 /// Declining a ringing call is a final response to its INVITE, not a BYE: no

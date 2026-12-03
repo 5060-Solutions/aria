@@ -23,16 +23,17 @@
 
 use super::token::{service_data_pattern, service_data_section, SERVICE_UUID};
 use super::{
-    problem_of_bluetooth_error, Advertisement, Advertiser, BleError, OnAdvertisement, OnProblem, Problem, Scanner,
-    Token,
+    problem_of_bluetooth_error, Advertisement, Advertiser, BleError, OnAdvertisement, OnProblem,
+    Problem, Scanner, Token,
 };
 use std::sync::{Arc, Mutex};
 use windows::Devices::Bluetooth::Advertisement::{
-    BluetoothLEAdvertisementBytePattern, BluetoothLEAdvertisementDataSection, BluetoothLEAdvertisementFilter,
-    BluetoothLEAdvertisementPublisher, BluetoothLEAdvertisementWatcherStoppedEventArgs,
-    BluetoothLEAdvertisementPublisherStatus, BluetoothLEAdvertisementPublisherStatusChangedEventArgs,
+    BluetoothLEAdvertisementBytePattern, BluetoothLEAdvertisementDataSection,
+    BluetoothLEAdvertisementFilter, BluetoothLEAdvertisementPublisher,
+    BluetoothLEAdvertisementPublisherStatus,
+    BluetoothLEAdvertisementPublisherStatusChangedEventArgs,
     BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher,
-    BluetoothLEScanningMode,
+    BluetoothLEAdvertisementWatcherStoppedEventArgs, BluetoothLEScanningMode,
 };
 use windows::Foundation::TypedEventHandler;
 use windows::Storage::Streams::{DataReader, DataWriter, IBuffer};
@@ -52,7 +53,11 @@ fn init_winrt() {
 const E_ACCESSDENIED: i32 = 0x8007_0005_u32 as i32;
 
 fn refused(e: &windows::core::Error) -> BleError {
-    let problem = if e.code().0 == E_ACCESSDENIED { Problem::Permission } else { Problem::Other };
+    let problem = if e.code().0 == E_ACCESSDENIED {
+        Problem::Permission
+    } else {
+        Problem::Other
+    };
     BleError::Refused(problem, e.message())
 }
 
@@ -91,7 +96,9 @@ fn bytes_of(buffer: &IBuffer) -> windows::core::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn advertisement(args: &BluetoothLEAdvertisementReceivedEventArgs) -> windows::core::Result<Advertisement> {
+fn advertisement(
+    args: &BluetoothLEAdvertisementReceivedEventArgs,
+) -> windows::core::Result<Advertisement> {
     let sections = args.Advertisement()?.DataSections()?;
     let mut raw = Vec::new();
     for section in sections {
@@ -111,7 +118,9 @@ pub struct WinScanner {
 
 impl WinScanner {
     pub fn new() -> Self {
-        Self { watchers: Mutex::new(Vec::new()) }
+        Self {
+            watchers: Mutex::new(Vec::new()),
+        }
     }
 
     /// One filtered watcher. Passive hears one-packet advertisers (Windows);
@@ -168,7 +177,11 @@ impl Scanner for WinScanner {
         true
     }
 
-    fn start(&self, on_advertisement: OnAdvertisement, on_problem: OnProblem) -> Result<(), BleError> {
+    fn start(
+        &self,
+        on_advertisement: OnAdvertisement,
+        on_problem: OnProblem,
+    ) -> Result<(), BleError> {
         let mut slot = self.watchers.lock().unwrap_or_else(|p| p.into_inner());
         if !slot.is_empty() {
             return Ok(());
@@ -200,7 +213,12 @@ impl Scanner for WinScanner {
     }
 
     fn stop(&self) {
-        for (watcher, received, stopped) in self.watchers.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
+        for (watcher, received, stopped) in self
+            .watchers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain(..)
+        {
             let _ = watcher.Stop();
             let _ = watcher.RemoveReceived(received);
             let _ = watcher.RemoveStopped(stopped);
@@ -219,15 +237,23 @@ pub struct WinAdvertiser {
 
 impl WinAdvertiser {
     pub fn new() -> Self {
-        Self { publisher: Mutex::new(None) }
+        Self {
+            publisher: Mutex::new(None),
+        }
     }
 
-    fn build(token: Token, aborted: &Arc<Mutex<Option<Problem>>>) -> windows::core::Result<BluetoothLEAdvertisementPublisher> {
+    fn build(
+        token: Token,
+        aborted: &Arc<Mutex<Option<Problem>>>,
+    ) -> windows::core::Result<BluetoothLEAdvertisementPublisher> {
         let publisher = BluetoothLEAdvertisementPublisher::new()?;
         let section = BluetoothLEAdvertisementDataSection::new()?;
         section.SetDataType(SERVICE_DATA_128)?;
         section.SetData(&buffer_of(&service_data_section(token))?)?;
-        publisher.Advertisement()?.DataSections()?.Append(&section)?;
+        publisher
+            .Advertisement()?
+            .DataSections()?
+            .Append(&section)?;
         // A beacon: not connectable, no name, no manufacturer data. If the
         // stack refuses the packet the status changes to Aborted some time
         // after Start returned; keep why, for the rotation to take the
@@ -235,11 +261,15 @@ impl WinAdvertiser {
         let aborted = Arc::clone(aborted);
         let on_status = TypedEventHandler::new(
             move |_: windows::core::Ref<BluetoothLEAdvertisementPublisher>,
-                  args: windows::core::Ref<BluetoothLEAdvertisementPublisherStatusChangedEventArgs>| {
+                  args: windows::core::Ref<
+                BluetoothLEAdvertisementPublisherStatusChangedEventArgs,
+            >| {
                 if let Ok(args) = args.ok() {
                     if args.Status()? == BluetoothLEAdvertisementPublisherStatus::Aborted {
                         let code = args.Error().map_or(4, |e| e.0);
-                        log::warn!("[ble] advertising was aborted by Windows (Bluetooth error {code})");
+                        log::warn!(
+                            "[ble] advertising was aborted by Windows (Bluetooth error {code})"
+                        );
                         *aborted.lock().unwrap_or_else(|p| p.into_inner()) =
                             Some(problem_of_bluetooth_error(code).unwrap_or(Problem::Other));
                     }
@@ -273,14 +303,23 @@ impl Advertiser for WinAdvertiser {
     }
 
     fn stop(&self) {
-        if let Some(active) = self.publisher.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        if let Some(active) = self
+            .publisher
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
             let _ = active.publisher.Stop();
         }
     }
 
     fn failure(&self) -> Option<Problem> {
         let slot = self.publisher.lock().unwrap_or_else(|p| p.into_inner());
-        let aborted = slot.as_ref()?.aborted.lock().unwrap_or_else(|p| p.into_inner());
+        let aborted = slot
+            .as_ref()?
+            .aborted
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         *aborted
     }
 }
