@@ -595,9 +595,16 @@ pub(crate) fn describe_tls_error(e: &std::io::Error) -> String {
     }
 }
 
+/// The crypto provider for every rustls client config in the app. aws-lc-rs
+/// offers the hybrid post-quantum group X25519MLKEM768 first in TLS 1.3; a
+/// server that does not know it negotiates X25519, and TLS 1.2 is untouched.
+/// Explicit, because rustls 0.23 would otherwise need a process default.
+pub(crate) fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 fn build_tls_config(insecure: bool) -> Result<rustls::ClientConfig, rustls::Error> {
-    // Use ring as the crypto provider (must be explicit in rustls 0.23+)
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = tls_provider();
 
     if insecure {
         log::error!(
@@ -701,5 +708,102 @@ mod framing_tests {
         let (out, n) = frames(b"\r\n\r\n");
         assert!(out.is_empty());
         assert_eq!(n, 4);
+    }
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+    use rustls::crypto::aws_lc_rs;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+    use rustls::{ClientConnection, NamedGroup, ServerConfig, ServerConnection, StreamOwned};
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    /// A loopback TLS server that will only agree to `groups`; it completes
+    /// one handshake and answers a single line.
+    fn serve_once(
+        groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+    ) -> std::net::SocketAddr {
+        let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let chain = vec![CertificateDer::from(made.cert.der().to_vec())];
+        let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
+        let provider = rustls::crypto::CryptoProvider {
+            kx_groups: groups,
+            ..aws_lc_rs::default_provider()
+        };
+        let config = Arc::new(
+            ServerConfig::builder_with_provider(Arc::new(provider))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(chain, key)
+                .unwrap(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let mut tls = StreamOwned::new(ServerConnection::new(config).unwrap(), tcp);
+            let mut buf = [0u8; 64];
+            if tls.read(&mut buf).is_ok() {
+                let _ = tls.write_all(b"ok\n");
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
+            }
+        });
+        addr
+    }
+
+    /// Handshake the app's real SIP/TLS client config against `groups`.
+    /// `tls_insecure` is the one path whose certificate check a throwaway
+    /// certificate can pass; the provider and key exchange are the same as the
+    /// verified path (see `both_paths_use_the_same_provider`).
+    fn negotiate(groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>) -> NamedGroup {
+        let addr = serve_once(groups);
+        let config = build_tls_config(true).unwrap();
+        let conn =
+            ClientConnection::new(Arc::new(config), ServerName::try_from("localhost").unwrap())
+                .unwrap();
+        let mut tls = StreamOwned::new(conn, TcpStream::connect(addr).unwrap());
+        tls.write_all(b"hi\n")
+            .expect("handshake completes against the restricted server");
+        let mut reply = Vec::new();
+        let _ = tls.read_to_end(&mut reply);
+        assert_eq!(reply, b"ok\n");
+        assert_eq!(
+            tls.conn.protocol_version(),
+            Some(rustls::ProtocolVersion::TLSv1_3)
+        );
+        tls.conn.negotiated_key_exchange_group().unwrap().name()
+    }
+
+    #[test]
+    fn sip_tls_handshakes_with_a_server_that_only_speaks_x25519mlkem768() {
+        assert_eq!(
+            negotiate(vec![aws_lc_rs::kx_group::X25519MLKEM768]),
+            NamedGroup::X25519MLKEM768
+        );
+    }
+
+    #[test]
+    fn sip_tls_still_reaches_a_classical_only_server() {
+        assert_eq!(
+            negotiate(vec![aws_lc_rs::kx_group::X25519]),
+            NamedGroup::X25519
+        );
+    }
+
+    #[test]
+    fn both_paths_use_the_same_provider() {
+        for insecure in [true, false] {
+            let config = build_tls_config(insecure).unwrap();
+            let first = config.crypto_provider().kx_groups.first().map(|g| g.name());
+            assert_eq!(
+                first,
+                Some(NamedGroup::X25519MLKEM768),
+                "insecure={insecure}"
+            );
+        }
     }
 }

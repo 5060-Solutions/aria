@@ -55,7 +55,13 @@ socket2 = "0.6"
 tokio-util = "0.7.18"
 bytes = "1.11.1"
 tokio-rustls = "0.26"
-rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std"] }
+# aws-lc-rs, not ring: it is the provider with the hybrid post-quantum key
+# exchange X25519MLKEM768. `prefer-post-quantum` puts it first, so the hybrid
+# key share goes in the first flight (as of rustls 0.23.48 that is the default
+# and the feature a no-op; on the 0.23.46 in Cargo.lock it is what does it).
+# Builds C (CMake; the crate's prebuilt NASM objects cover Windows without a
+# NASM install). reqwest and the updater were already on aws-lc-rs.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "prefer-post-quantum", "std"] }
 rustls-pki-types = "1"
 
 # RTP media engine
@@ -150,5 +156,7 @@ llama-cpp-sys-2 = { git = "https://github.com/5060-Solutions/aria-vendor.git", p
 webrtc-audio-processing-sys = { git = "https://github.com/5060-Solutions/webrtc-audio-processing.git", branch = "msvc-support" }
 
 [dev-dependencies]
+# A throwaway certificate for the loopback TLS handshake test (sip/transport.rs).
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 md-5 = "0.11"
 hex = "0.4"
