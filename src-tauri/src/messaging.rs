@@ -340,7 +340,7 @@ impl MessagingLive {
 }
 
 fn tls_connector() -> Result<tokio_tungstenite::Connector, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crate::sip::transport::tls_provider();
     let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
         .map_err(|e| format!("platform verifier: {e}"))?;
     let config = rustls::ClientConfig::builder_with_provider(provider)
