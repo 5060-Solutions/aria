@@ -27,6 +27,26 @@
 
 ---
 
+## Install
+
+**Phone**
+
+<p>
+  <a href="https://apps.apple.com/app/id6840804628"><img src="https://tools.applemediaservices.com/api/badges/download-on-the-app-store/black/en-us?size=250x83" alt="Download on the App Store" height="48" /></a>
+  <a href="https://play.google.com/store/apps/details?id=com.solutions5060.aria"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="72" /></a>
+</p>
+
+**Desktop**
+
+| Platform | How |
+| :------- | :-- |
+| macOS | `brew install --cask 5060-solutions/tap/aria` |
+| Windows | `winget install 5060Solutions.Aria` (pending Microsoft review of the package) |
+| Arch Linux | `aria-softphone-bin` from the AUR (pending) |
+| Any | [Download from aria-softphone.com](https://aria-softphone.com) or the [latest release](https://github.com/5060-Solutions/aria/releases/latest): a universal `.dmg`, an `.msi` and a setup `.exe`, a `.deb`, an `.rpm` and an `.AppImage` |
+
+---
+
 Aria connects to any standard SIP PBX or provider. It's built on Tauri and a
 Rust SIP and media stack, not Electron and WebRTC, so it starts instantly and
 stays light.
