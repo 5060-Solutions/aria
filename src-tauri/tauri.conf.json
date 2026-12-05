@@ -34,7 +34,7 @@
     "publisher": "5060 Solutions",
     "copyright": "\u00a9 2024-2026 5060 Solutions. All rights reserved.",
     "category": "SocialNetworking",
-    "shortDescription": "Modern open-source VoIP softphone",
+    "shortDescription": "SIP softphone, free for personal use",
     "longDescription": "Aria is a beautiful, modern softphone built from the ground up with Rust and React. Crystal-clear HD audio, secure TLS encryption, multi-account support, and built-in call recording. Free for personal use.",
     "icon": [
       "icons/32x32.png",
