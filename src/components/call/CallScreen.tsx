@@ -310,7 +310,8 @@ export function CallScreen() {
           />
         )}
 
-        {activeCall.state === "incoming" && activeCall.callerTrust && (
+        {/* Ringing and in the call alike: who is on the line still matters once answered. */}
+        {activeCall.callerTrust && (
           <Box sx={{ mt: 0.5, flexShrink: 0 }}>
             <CallerTrustBadge
               trust={activeCall.callerTrust}

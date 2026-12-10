@@ -129,22 +129,77 @@ async fn caller_verification_from_an_untrusted_source_is_ignored() {
 }
 
 #[tokio::test]
-async fn the_old_attestation_headers_are_no_longer_read() {
+async fn an_identity_passport_is_not_read() {
+    // A PASSporT cannot be verified here; the server checks it and reports.
     let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
     let (mgr, mut rx, client) = registered_client(pbx, &seen).await;
     trust_plain_transport(&mgr).await;
 
     let h = "P-Attestation-Indicator: A\r\nIdentity: a.b.c;info=<x>\r\n";
-    let invite = invite_with(pbx, client, "cv-3@pbx", h).replace(
+    sock.send_to(invite_with(pbx, client, "cv-3@pbx", h).as_bytes(), client)
+        .await
+        .unwrap();
+    let e = next_event(&mut rx, "incoming").await;
+    assert_eq!(e.caller_result, None);
+}
+
+#[tokio::test]
+async fn the_registrars_verstat_is_reported() {
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (mgr, mut rx, client) = registered_client(pbx, &seen).await;
+    trust_plain_transport(&mgr).await;
+
+    let h = "P-Asserted-Identity: <sip:+13035550100@harness.lan;user=phone;verstat=TN-Validation-Passed>\r\n";
+    sock.send_to(invite_with(pbx, client, "cv-5@pbx", h).as_bytes(), client)
+        .await
+        .unwrap();
+    let e = next_event(&mut rx, "incoming").await;
+    assert_eq!(e.caller_result.as_deref(), Some("passed"));
+    assert_eq!(e.caller_attest, None);
+}
+
+#[tokio::test]
+async fn verstat_on_from_is_reported_when_there_is_no_asserted_identity() {
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (mgr, mut rx, client) = registered_client(pbx, &seen).await;
+    trust_plain_transport(&mgr).await;
+
+    let invite = invite_with(pbx, client, "cv-6@pbx", "").replace(
         "From: <sip:200@harness.lan>;tag=caller1",
-        "From: <sip:200@harness.lan>;tag=caller1;verstat=TN-Validation-Passed",
+        "From: <sip:200@harness.lan;verstat=No-TN-Validation>;tag=caller1",
     );
     sock.send_to(invite.as_bytes(), client).await.unwrap();
     let e = next_event(&mut rx, "incoming").await;
-    assert_eq!(
-        e.caller_result, None,
-        "only X-Aria-Caller-Verification counts"
-    );
+    assert_eq!(e.caller_result.as_deref(), Some("none"));
+}
+
+#[tokio::test]
+async fn verstat_from_an_untrusted_source_is_ignored() {
+    // No TLS from the registrar: the parameter is only what whoever sent it says.
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (_mgr, mut rx, client) = registered_client(pbx, &seen).await;
+
+    let h = "P-Asserted-Identity: <tel:+13035550100;verstat=TN-Validation-Passed>\r\n";
+    sock.send_to(invite_with(pbx, client, "cv-7@pbx", h).as_bytes(), client)
+        .await
+        .unwrap();
+    let e = next_event(&mut rx, "incoming").await;
+    assert_eq!(e.caller_result, None);
+}
+
+#[tokio::test]
+async fn the_aria_header_wins_over_verstat() {
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (mgr, mut rx, client) = registered_client(pbx, &seen).await;
+    trust_plain_transport(&mgr).await;
+
+    let h = "X-Aria-Caller-Verification: failed\r\n\
+             P-Asserted-Identity: <tel:+13035550100;verstat=TN-Validation-Passed>\r\n";
+    sock.send_to(invite_with(pbx, client, "cv-8@pbx", h).as_bytes(), client)
+        .await
+        .unwrap();
+    let e = next_event(&mut rx, "incoming").await;
+    assert_eq!(e.caller_result.as_deref(), Some("failed"));
 }
 
 #[tokio::test]

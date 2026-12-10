@@ -175,8 +175,9 @@ impl CallEventPayload {
         self
     }
 
-    /// What the PBX said about the caller, on an incoming call
-    /// (`X-Aria-Caller-Verification`, already checked to be from a trusted source).
+    /// What the PBX or carrier said about the caller, on an incoming call
+    /// (`X-Aria-Caller-Verification` or `verstat`, already checked to be from
+    /// a trusted source).
     pub fn with_caller_verification(mut self, v: caller_verification::CallerVerification) -> Self {
         self.caller_result = Some(v.result.as_str().to_string());
         self.caller_attest = v.attest.map(String::from);
@@ -241,8 +242,9 @@ pub struct CallEventPayload {
     /// (a required-encryption call the far end answered in the clear).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// On an incoming call that carried `X-Aria-Caller-Verification` from the
-    /// registrar: "passed", "failed" or "none". See `sip::caller_verification`.
+    /// On an incoming call that carried `X-Aria-Caller-Verification` or a
+    /// carrier's `verstat` from the registrar: "passed", "failed" or "none".
+    /// See `sip::caller_verification`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caller_result: Option<String>,
     /// With a "passed" result: the attestation letter (A, B or C), when given.

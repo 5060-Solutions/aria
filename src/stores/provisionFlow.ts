@@ -1,6 +1,7 @@
 import { createStore } from "zustand/vanilla";
 import type { ProvisionLink } from "../utils/provisionLink";
 import type { SipAccount, SrtpMode, TransportType } from "../types/sip";
+import { DEFAULT_SHOW_CALLER_VERIFICATION } from "../utils/callerTrust";
 
 /** What a setup link's preview shows (from `provision_link_preview`). Nothing secret. */
 export interface ProvisionPreview {
@@ -147,6 +148,7 @@ export function provisionedAccount(line: ProvisionedLine, existing: SipAccount |
     displayName: line.displayName || line.username,
     enabled: true,
     voicemailNumber: line.voicemail ?? undefined,
+    showCallerVerification: DEFAULT_SHOW_CALLER_VERIFICATION,
     ...server,
   };
 }

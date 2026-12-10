@@ -37,6 +37,7 @@ import { errorText, notifyError } from "../../stores/toastStore";
 import { dialUri } from "../../utils/sipUri";
 import { CallTranscript } from "./CallTranscript";
 import { CallerTrustBadge } from "../call/CallerTrustBadge";
+import { parseCallerTrust } from "../../utils/callerTrust";
 import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
 import { callerDisplay } from "../../utils/callerDisplay";
 import type { CallHistoryEntry } from "../../types/sip";
@@ -195,6 +196,7 @@ export function CallHistory() {
           {callHistory.map((entry) => {
             const numberInfo = getNumberInfo(entry.remoteUri, defaultCountry);
             const who = callerDisplay(entry, contacts, defaultCountry, t("history.unknownCaller"));
+            const trust = parseCallerTrust(entry.callerTrust);
             return (
               <ListItemButton
                 key={entry.id}
@@ -229,7 +231,7 @@ export function CallHistory() {
                       <span style={{ color: entry.missed ? theme.palette.error.main : undefined }}>
                         {who.primary}
                       </span>
-                      {entry.callerTrust && <CallerTrustBadge trust={entry.callerTrust} />}
+                      {trust && <CallerTrustBadge trust={trust} />}
                       {entry.recordingPath && (
                         <FiberManualRecordIcon sx={{ fontSize: 10, color: "error.main", ml: 0.5 }} />
                       )}

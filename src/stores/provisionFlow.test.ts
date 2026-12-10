@@ -264,6 +264,14 @@ describe("provisionedAccount", () => {
     expect(a.registrar).toBeUndefined();
   });
 
+  it("shows caller verification on a new line, and keeps an updated line's own choice", () => {
+    expect(provisionedAccount(line, undefined).showCallerVerification).toBe(true);
+    const off = account({ id: "acc-1", showCallerVerification: false });
+    expect(provisionedAccount({ ...line, mode: "updated" }, off).showCallerVerification).toBe(false);
+    const unset = account({ id: "acc-1" });
+    expect(provisionedAccount({ ...line, mode: "updated" }, unset).showCallerVerification).toBeUndefined();
+  });
+
   it("an update replaces server settings and keeps the user's own", () => {
     const existing = account({
       id: "acc-1",

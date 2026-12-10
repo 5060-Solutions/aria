@@ -3,12 +3,14 @@ import { useTranslation } from "react-i18next";
 import {
   callerTrustColor,
   callerTrustLabelKey,
+  callerTrustVariant,
   type CallerTrust,
 } from "../../utils/callerTrust";
 
 /**
- * How far the PBX vouches for the caller: verified, partly verified or
- * unverified, with the attestation letter when the carrier gave one.
+ * How far the caller's number is vouched for: verified, partly verified,
+ * failed verification, or an outside caller nobody vouched for, with the
+ * attestation letter when there was one.
  */
 export function CallerTrustBadge({
   trust,
@@ -24,7 +26,7 @@ export function CallerTrustBadge({
   return (
     <Chip
       size="small"
-      variant="outlined"
+      variant={callerTrustVariant(trust)}
       color={callerTrustColor(trust)}
       label={label}
       sx={{ borderRadius: "8px", flexShrink: 0 }}
