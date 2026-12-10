@@ -188,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "aria"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "aes-gcm",
  "aria-ai-core",
