@@ -1,6 +1,14 @@
 // Re-export digest auth from the SIP library
 #[allow(unused_imports)]
-pub use rsip::sip_auth::{extract_challenge_realm, extract_param, DigestAuth};
+pub use rsip::sip_auth::{extract_challenge_realm, extract_param, is_stale, DigestAuth};
+
+/// How many `stale=true` challenges one request may answer before it gives up.
+///
+/// A stale challenge means the credentials were right and only the nonce had
+/// expired (RFC 7616 §3.3), so it is retried with the new nonce rather than
+/// counted as a failed attempt. The bound keeps a server that calls every
+/// nonce stale from holding the client in a loop.
+pub const MAX_STALE_AUTH_RETRIES: u32 = 2;
 
 /// The realm to put in a REGISTER's digest, and whether the configured
 /// override has just been proven wrong.
@@ -49,6 +57,7 @@ mod tests {
             qop: None,
             nc: 1,
             cnonce: "0a4f113b".to_string(),
+            opaque: None,
         };
         // Just verify it produces a 32-char hex string
         assert_eq!(auth.response().len(), 32);

@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
-use crate::sip::auth::DigestAuth;
+use crate::sip::auth::{is_stale, DigestAuth, MAX_STALE_AUTH_RETRIES};
 use crate::sip::builder::{build_subscribe, extract_header, extract_to_tag};
 use crate::sip::{presence, BlfEntry, ManagerState, SipEvent, SubscriptionState};
 
@@ -45,6 +45,7 @@ pub async fn handle_subscribe_response(
                     }
                     sub.state = SubscriptionState::Active;
                     sub.auth_attempts = 0;
+                    sub.stale_retries = 0;
                     if let Some(tag) = to_tag {
                         sub.to_tag = Some(tag);
                     }
@@ -124,7 +125,15 @@ pub async fn handle_subscribe_response(
                     Some(sub) => sub,
                     None => return,
                 };
-                if sub.auth_attempts >= 2 {
+                // A stale nonce (RFC 7616 §3.3) is retried with the same
+                // credentials without spending an attempt, a bounded number
+                // of times.
+                let stale_retry = sub.auth_attempts > 0
+                    && is_stale(&www_auth)
+                    && sub.stale_retries < MAX_STALE_AUTH_RETRIES;
+                if stale_retry {
+                    sub.stale_retries += 1;
+                } else if sub.auth_attempts >= 2 {
                     log::error!(
                         "SUBSCRIBE for {} still challenged after {} attempts; giving up on it",
                         sub.target_uri,
@@ -135,7 +144,9 @@ pub async fn handle_subscribe_response(
                         .retain(|s| s.call_id != call_id_header);
                     return;
                 }
-                sub.auth_attempts += 1;
+                if !stale_retry {
+                    sub.auth_attempts += 1;
+                }
                 sub.cseq += 1;
                 (
                     sub.target_uri.clone(),

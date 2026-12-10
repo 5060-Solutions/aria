@@ -51,6 +51,9 @@ pub struct Subscription {
     /// How many challenges this subscription has answered. Bounded like
     /// REGISTER's: an unbounded loop of wrong digests gets the address banned.
     pub auth_attempts: u32,
+    /// `stale=true` challenges answered since the last success; they do not
+    /// count as attempts. See `auth::MAX_STALE_AUTH_RETRIES`.
+    pub stale_retries: u32,
     /// When the server's grant runs out; the refresh is scheduled from it.
     pub expires_at: Option<std::time::Instant>,
 }
@@ -70,6 +73,7 @@ impl Subscription {
             from_tag: crate::sip::builder::generate_tag(),
             to_tag: None,
             auth_attempts: 0,
+            stale_retries: 0,
             expires_at: None,
         }
     }

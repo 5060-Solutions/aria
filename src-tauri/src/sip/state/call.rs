@@ -244,6 +244,9 @@ pub struct CallFSM {
     pub invite_cseq: u32,
     /// Whether auth has been attempted (to prevent loops)
     pub auth_attempted: bool,
+    /// How many `stale=true` challenges this call's INVITE has answered; see
+    /// `auth::MAX_STALE_AUTH_RETRIES`.
+    pub stale_auth_retries: u32,
     /// When the call reached `Ended`, so the record can be pruned later.
     ///
     /// The record outlives the call on purpose: a 200 OK that crosses our
@@ -353,6 +356,7 @@ impl CallFSM {
             last_invite_branch: Some(invite_branch.clone()),
             invite_cseq: 1,
             auth_attempted: false,
+            stale_auth_retries: 0,
             ended_at: None,
             local_srtp_key: None,
             srtp_active: false,
@@ -395,6 +399,7 @@ impl CallFSM {
             last_invite_branch: None,
             invite_cseq: 1,
             auth_attempted: false,
+            stale_auth_retries: 0,
             ended_at: None,
             local_srtp_key: None,
             srtp_active: false,

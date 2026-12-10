@@ -84,6 +84,7 @@ pub async fn subscribe_after_registration(
             from_tag: builder::generate_tag(),
             to_tag: None,
             auth_attempts: 0,
+            stale_retries: 0,
             expires_at: None,
         };
         // On the list before the request goes out, so a fast challenge finds it.
@@ -221,6 +222,7 @@ mod tests {
             from_tag: "f".into(),
             to_tag: None,
             auth_attempts: 0,
+            stale_retries: 0,
             expires_at: None,
         }
     }

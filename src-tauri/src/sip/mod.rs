@@ -3455,6 +3455,7 @@ impl SipManager {
             from_tag: from_tag.clone(),
             to_tag: None,
             auth_attempts: 0,
+            stale_retries: 0,
             expires_at: None,
         };
 
