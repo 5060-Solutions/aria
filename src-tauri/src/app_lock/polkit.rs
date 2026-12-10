@@ -281,14 +281,18 @@ pub fn system_authority() -> BusAuthority {
 mod bus {
     use super::{classify_error, AuthorityError, CheckReply, Wire, ACTION_ID};
     use std::collections::HashMap;
-    use zbus::blocking::{Connection, Proxy};
-    use zbus::zvariant::Value;
+    use zbus::{Connection, Proxy, Variant};
 
     const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
     /// `CheckAuthorizationFlags.AllowUserInteraction`.
     const ALLOW_USER_INTERACTION: u32 = 1;
 
     /// A connection to the system bus.
+    ///
+    /// zbus's API is async only since 6.0, and the `Wire` trait is called
+    /// from plain threads, so every call runs in `zbus::block_on`. Between
+    /// calls zbus's own helper thread keeps the connection going, so a
+    /// `cancel` from another thread is delivered while `check` waits.
     pub struct ZbusWire {
         conn: Connection,
         me: String,
@@ -300,7 +304,7 @@ mod bus {
                 classify_error(name.as_str(), message.as_deref().unwrap_or(""))
             }
             // The bus itself is not there (no socket, refused).
-            zbus::Error::InputOutput(_) | zbus::Error::Address(_) => {
+            zbus::Error::InputOutput(_) | zbus::Error::Address(_) | zbus::Error::Connection(..) => {
                 AuthorityError::NoAuthority(e.to_string())
             }
             _ => AuthorityError::Other(e.to_string()),
@@ -309,7 +313,7 @@ mod bus {
 
     impl ZbusWire {
         pub fn open() -> Result<Self, AuthorityError> {
-            let conn = Connection::system().map_err(error_of)?;
+            let conn = zbus::block_on(Connection::system()).map_err(error_of)?;
             let me = conn
                 .unique_name()
                 .map(|n| n.to_string())
@@ -317,13 +321,14 @@ mod bus {
             Ok(Self { conn, me })
         }
 
-        fn proxy(&self) -> Result<Proxy<'_>, AuthorityError> {
+        async fn proxy(&self) -> Result<Proxy<'_>, AuthorityError> {
             Proxy::new(
                 &self.conn,
                 AUTHORITY,
                 "/org/freedesktop/PolicyKit1/Authority",
                 "org.freedesktop.PolicyKit1.Authority",
             )
+            .await
             .map_err(error_of)
         }
     }
@@ -337,9 +342,9 @@ mod bus {
         ) -> Result<CheckReply, AuthorityError> {
             // The subject is this connection, so the answer is about this
             // process and cannot be borrowed by another.
-            let subject: (&str, HashMap<&str, Value<'_>>) = (
+            let subject: (&str, HashMap<&str, Variant<'_>>) = (
                 "system-bus-name",
-                HashMap::from([("name", Value::from(self.me.clone()))]),
+                HashMap::from([("name", Variant::from(self.me.clone()))]),
             );
             let mut details: HashMap<&str, &str> = HashMap::new();
             if !message.is_empty() {
@@ -350,13 +355,16 @@ mod bus {
             } else {
                 0
             };
-            let reply: (bool, bool, HashMap<String, String>) = self
-                .proxy()?
-                .call(
-                    "CheckAuthorization",
-                    &(subject, ACTION_ID, details, flags, cancellation_id),
-                )
-                .map_err(error_of)?;
+            let reply: (bool, bool, HashMap<String, String>) = zbus::block_on(async {
+                self.proxy()
+                    .await?
+                    .call(
+                        "CheckAuthorization",
+                        &(subject, ACTION_ID, details, flags, cancellation_id),
+                    )
+                    .await
+                    .map_err(error_of)
+            })?;
             Ok(CheckReply {
                 authorized: reply.0,
                 challenge: reply.1,
@@ -364,9 +372,13 @@ mod bus {
         }
 
         fn cancel(&self, cancellation_id: &str) {
-            if let Ok(p) = self.proxy() {
-                let _ = p.call::<_, _, ()>("CancelCheckAuthorization", &(cancellation_id,));
-            }
+            zbus::block_on(async {
+                if let Ok(p) = self.proxy().await {
+                    let _ = p
+                        .call::<_, _, ()>("CancelCheckAuthorization", &(cancellation_id,))
+                        .await;
+                }
+            });
         }
     }
 }
