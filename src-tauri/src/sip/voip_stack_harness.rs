@@ -30,6 +30,9 @@ mod media_tests;
 /// this device place (`X-Aria-Originate`).
 mod pbx_contract_tests;
 
+/// Issue #150: digest `opaque` and `stale=true` against a Telnyx-like server.
+mod telnyx_tests;
+
 const REALM: &str = "voip_stack";
 const USER: &str = "ghostbook";
 const PASSWORD: &str = "correct-horse";

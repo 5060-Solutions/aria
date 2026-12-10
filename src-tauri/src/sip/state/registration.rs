@@ -175,6 +175,9 @@ pub struct RegistrationFSM {
     server_addr: Option<SocketAddr>,
     /// Local address (for Contact header)
     local_addr: Option<SocketAddr>,
+    /// `stale=true` challenges answered in the current registration attempt;
+    /// they do not count as auth attempts. See `auth::MAX_STALE_AUTH_RETRIES`.
+    stale_retries: u32,
 }
 
 impl RegistrationFSM {
@@ -188,6 +191,7 @@ impl RegistrationFSM {
             cseq: 0,
             server_addr: None,
             local_addr: None,
+            stale_retries: 0,
         }
     }
 
@@ -298,6 +302,20 @@ impl RegistrationFSM {
         }
     }
 
+    /// Whether a challenge answering an authenticated REGISTER may be retried
+    /// as a stale nonce rather than counted as a failed attempt; takes one of
+    /// the bounded stale retries when it may.
+    pub fn take_stale_retry(&mut self, challenge: &str) -> bool {
+        if self.auth_attempts() == 0
+            || !crate::sip::auth::is_stale(challenge)
+            || self.stale_retries >= crate::sip::auth::MAX_STALE_AUTH_RETRIES
+        {
+            return false;
+        }
+        self.stale_retries += 1;
+        true
+    }
+
     pub fn increment_auth_attempts(&mut self) {
         if let RegistrationState::Registering { auth_attempts } = &mut self.state {
             *auth_attempts += 1;
@@ -363,6 +381,7 @@ impl RegistrationFSM {
                 self.account = Some(account);
                 self.cseq += 1;
                 self.state = RegistrationState::Registering { auth_attempts: 0 };
+                self.stale_retries = 0;
                 RegistrationTransitionResult::SendRegister { auth_header: None }
             }
             RegistrationState::Registering { .. } | RegistrationState::Registered { .. } => {
@@ -381,9 +400,11 @@ impl RegistrationFSM {
         _status: u16,
         challenge: &str,
     ) -> RegistrationTransitionResult {
+        // A stale nonce is not a failed attempt (RFC 7616 §3.3).
+        let stale_retry = self.take_stale_retry(challenge);
         match &self.state {
             RegistrationState::Registering { auth_attempts } => {
-                if *auth_attempts >= 2 {
+                if !stale_retry && *auth_attempts >= 2 {
                     // Too many auth attempts - likely wrong credentials
                     self.state = RegistrationState::Error {
                         reason: "Authentication failed after multiple attempts".to_string(),
@@ -417,7 +438,11 @@ impl RegistrationFSM {
                     Some(a) => {
                         self.cseq += 1;
                         self.state = RegistrationState::Registering {
-                            auth_attempts: auth_attempts + 1,
+                            auth_attempts: if stale_retry {
+                                *auth_attempts
+                            } else {
+                                auth_attempts + 1
+                            },
                         };
                         RegistrationTransitionResult::SendRegister {
                             auth_header: Some(a.to_header()),
@@ -544,6 +569,7 @@ impl RegistrationFSM {
     pub fn begin_re_registration(&mut self) {
         if matches!(&self.state, RegistrationState::Registered { .. }) {
             self.state = RegistrationState::Registering { auth_attempts: 0 };
+            self.stale_retries = 0;
         }
     }
 
@@ -651,6 +677,35 @@ mod tests {
         let result = fsm.auth_challenged(401, "Digest realm=\"example.com\", nonce=\"3\"");
 
         assert!(matches!(result, RegistrationTransitionResult::Ok));
+        assert_eq!(fsm.state_name(), "error");
+    }
+
+    /// Stale challenges (RFC 7616 §3.3) are retried without using up an auth
+    /// attempt, at most `MAX_STALE_AUTH_RETRIES` times; a plain challenge
+    /// after them still ends in an error.
+    #[test]
+    fn test_registration_stale_challenges_are_bounded_retries() {
+        let mut fsm = RegistrationFSM::new();
+        fsm.start_registration(test_account());
+
+        let fresh = "Digest realm=\"example.com\", nonce=\"1\", opaque=\"o\"";
+        let stale = |n: u32| {
+            format!("Digest realm=\"example.com\", nonce=\"s{n}\", opaque=\"o\", stale=true")
+        };
+        fsm.auth_challenged(401, fresh);
+        assert_eq!(fsm.auth_attempts(), 1);
+        for n in 0..crate::sip::auth::MAX_STALE_AUTH_RETRIES {
+            let result = fsm.auth_challenged(401, &stale(n));
+            assert!(
+                matches!(&result, RegistrationTransitionResult::SendRegister { auth_header: Some(h) } if h.contains("opaque=\"o\"")),
+                "stale retry {n}: {result:?}"
+            );
+            assert_eq!(fsm.auth_attempts(), 1, "a stale nonce is not an attempt");
+        }
+        // Out of stale retries: this one counts as an attempt.
+        fsm.auth_challenged(401, &stale(9));
+        assert_eq!(fsm.auth_attempts(), 2);
+        fsm.auth_challenged(401, &stale(10));
         assert_eq!(fsm.state_name(), "error");
     }
 

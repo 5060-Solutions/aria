@@ -276,11 +276,33 @@ pub async fn handle_register_response(
                 return;
             }
 
+            let www_auth = extract_header(
+                text,
+                if status == 401 {
+                    "WWW-Authenticate"
+                } else {
+                    "Proxy-Authenticate"
+                },
+            );
+            // `stale=true` after an authenticated REGISTER: the credentials
+            // were right and only the nonce expired (RFC 7616 §3.3). Retry
+            // with the new nonce without spending an auth attempt, a bounded
+            // number of times.
+            let stale_retry = match &www_auth {
+                Some(challenge) => state
+                    .write()
+                    .await
+                    .get_account_mut(account_id)
+                    .is_some_and(|a| a.registration.take_stale_retry(challenge)),
+                None => false,
+            };
+
             log::info!(
-                "Registration challenged ({}) for account {}, auth attempt #{}",
+                "Registration challenged ({}) for account {}, auth attempt #{}{}",
                 status,
                 account_id,
-                attempts
+                attempts,
+                if stale_retry { " (stale nonce)" } else { "" }
             );
             if attempts == 0 {
                 let refreshing = state
@@ -303,7 +325,7 @@ pub async fn handle_register_response(
                 }
             }
 
-            if attempts >= 2 {
+            if !stale_retry && attempts >= 2 {
                 log::error!(
                     "Too many auth attempts ({}) for account {} - credentials likely wrong",
                     attempts,
@@ -319,15 +341,6 @@ pub async fn handle_register_response(
                 .await;
                 return;
             }
-
-            let www_auth = extract_header(
-                text,
-                if status == 401 {
-                    "WWW-Authenticate"
-                } else {
-                    "Proxy-Authenticate"
-                },
-            );
 
             let www_auth = match www_auth {
                 Some(h) => h,
@@ -386,7 +399,8 @@ pub async fn handle_register_response(
                             account.config.auth_realm.as_deref(),
                             account.realm_fallback.as_deref(),
                             challenge_realm.as_deref(),
-                            attempts,
+                            // A stale nonce says the realm was accepted.
+                            if stale_retry { 0 } else { attempts },
                         );
                         if override_rejected {
                             log::warn!(
@@ -471,10 +485,11 @@ pub async fn handle_register_response(
 
             {
                 let mut s = state.write().await;
-                if let Some(account) = s.get_account_mut(account_id) {
-                    account.registration.increment_auth_attempts();
-                } else {
+                let Some(account) = s.get_account_mut(account_id) else {
                     return;
+                };
+                if !stale_retry {
+                    account.registration.increment_auth_attempts();
                 }
             }
 

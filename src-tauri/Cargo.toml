@@ -47,7 +47,7 @@ log = "0.4"
 env_logger = "0.11"
 # Shared SIP protocol utilities
 
-sip-5060 = { git = "https://github.com/5060-Solutions/5060-sip.git" }
+sip-5060 = { git = "https://github.com/5060-Solutions/5060-sip.git", rev = "7c2bc94772cc18886e8631139d327bd624903d55" }
 rand = "0.10"
 # DNS for RFC 3263 SIP server location (SRV). System resolver configuration.
 hickory-resolver = { version = "0.26", default-features = false, features = ["tokio", "system-config"] }

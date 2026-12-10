@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
-use crate::sip::auth::DigestAuth;
+use crate::sip::auth::{is_stale, DigestAuth, MAX_STALE_AUTH_RETRIES};
 use crate::sip::builder::{
     self, build_ack, build_bye_with_routes, build_invite_with_public_ip, extract_all_headers,
     extract_header, extract_to_tag, extract_via_branch, parse_sdp_connection, AuthHeaderType,
@@ -678,6 +678,15 @@ pub async fn handle_invite_response(
             // retransmission came back through here.
             send_non_2xx_ack(state, &call_id_header, text).await;
 
+            let proxy_auth = extract_header(
+                text,
+                if status == 407 {
+                    "Proxy-Authenticate"
+                } else {
+                    "WWW-Authenticate"
+                },
+            );
+
             // Check if auth was already attempted
             {
                 let mut s = state.write().await;
@@ -693,7 +702,22 @@ pub async fn handle_invite_response(
                         );
                         return;
                     }
-                    if call.auth_attempted() {
+                    // A second challenge is a refusal unless it says the
+                    // nonce was only stale (RFC 7616 §3.3): then the same
+                    // credentials are retried with the new nonce, a bounded
+                    // number of times. Telnyx expires nonces this way (#150).
+                    let stale_retry = call.auth_attempted()
+                        && proxy_auth.as_deref().is_some_and(is_stale)
+                        && call.stale_auth_retries < MAX_STALE_AUTH_RETRIES;
+                    if stale_retry {
+                        call.stale_auth_retries += 1;
+                        log::info!(
+                            "INVITE challenged ({}) with a stale nonce; retrying ({}/{})",
+                            status,
+                            call.stale_auth_retries,
+                            MAX_STALE_AUTH_RETRIES
+                        );
+                    } else if call.auth_attempted() {
                         log::error!("INVITE auth already attempted, giving up (loop guard)");
                         let call_id = call.id.clone();
                         let remote_uri = call.remote_uri.clone();
@@ -718,15 +742,6 @@ pub async fn handle_invite_response(
             }
 
             log::info!("INVITE challenged ({}), sending auth", status);
-            let proxy_auth = extract_header(
-                text,
-                if status == 407 {
-                    "Proxy-Authenticate"
-                } else {
-                    "WWW-Authenticate"
-                },
-            );
-
             let proxy_auth = match proxy_auth {
                 Some(h) => h,
                 None => {
