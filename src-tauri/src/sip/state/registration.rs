@@ -302,20 +302,6 @@ impl RegistrationFSM {
         }
     }
 
-    /// Whether a challenge answering an authenticated REGISTER may be retried
-    /// as a stale nonce rather than counted as a failed attempt; takes one of
-    /// the bounded stale retries when it may.
-    pub fn take_stale_retry(&mut self, challenge: &str) -> bool {
-        if self.auth_attempts() == 0
-            || !crate::sip::auth::is_stale(challenge)
-            || self.stale_retries >= crate::sip::auth::MAX_STALE_AUTH_RETRIES
-        {
-            return false;
-        }
-        self.stale_retries += 1;
-        true
-    }
-
     pub fn increment_auth_attempts(&mut self) {
         if let RegistrationState::Registering { auth_attempts } = &mut self.state {
             *auth_attempts += 1;
@@ -558,6 +544,20 @@ impl RegistrationFSM {
                 event: "re_register",
             },
         }
+    }
+
+    /// Whether a challenge answering an authenticated REGISTER may be retried
+    /// as a stale nonce rather than counted as a failed attempt; takes one of
+    /// the bounded stale retries when it may.
+    pub fn take_stale_retry(&mut self, challenge: &str) -> bool {
+        if self.auth_attempts() == 0
+            || !crate::sip::auth::is_stale(challenge)
+            || self.stale_retries >= crate::sip::auth::MAX_STALE_AUTH_RETRIES
+        {
+            return false;
+        }
+        self.stale_retries += 1;
+        true
     }
 
     /// Transition from Registered → Registering for re-registration.

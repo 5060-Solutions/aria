@@ -298,12 +298,14 @@ pub async fn handle_register_response(
             };
 
             log::info!(
-                "Registration challenged ({}) for account {}, auth attempt #{}{}",
+                "Registration challenged ({}) for account {}, auth attempt #{}",
                 status,
                 account_id,
-                attempts,
-                if stale_retry { " (stale nonce)" } else { "" }
+                attempts
             );
+            if stale_retry {
+                log::info!("The challenge says the nonce is stale; retrying with the new one");
+            }
             if attempts == 0 {
                 let refreshing = state
                     .read()

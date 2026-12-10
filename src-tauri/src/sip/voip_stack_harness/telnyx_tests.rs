@@ -302,14 +302,14 @@ async fn telnyx_registers_and_refreshes_through_a_stale_nonce() {
         accepted.contains(&(stale_nonce, stale_opaque)),
         "the stale retry must carry the new nonce and its opaque: {accepted:?}"
     );
-    let (state, err) = mgr.registration_state_for_account(Some(&id)).await;
+    let (state, _) = mgr.registration_state_for_account(Some(&id)).await;
     assert!(
         matches!(
             state,
             super::super::RegistrationState::Registered
                 | super::super::RegistrationState::Registering
         ),
-        "registration fell over after the stale refresh: {state:?} {err:?}"
+        "registration fell over after the stale refresh"
     );
 }
 
