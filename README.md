@@ -83,7 +83,7 @@
 
 ## Features
 
-Everything below is in the current releases (desktop v0.8.5 and the phone apps) unless it is marked <img src="https://img.shields.io/badge/next_release-8b5cf6?style=flat-square" alt="next release" align="absmiddle" />. The desktop screenshots are the real app in light and dark, following your GitHub theme.
+Everything below is in the current releases: desktop v0.8.6 and the iPhone and Android apps. The desktop screenshots are the real app in light and dark, following your GitHub theme.
 
 ### Move a live call between devices
 
@@ -114,7 +114,7 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
 
 <sub>Moving calls needs an Aria PBX, such as <a href="https://ariaroute.com">AriaRoute</a>.</sub>
 
-### Call from another device <img src="https://img.shields.io/badge/next_release-8b5cf6?style=flat-square" alt="next release" align="absmiddle" />
+### Call from another device
 
 <table>
   <tr>
@@ -134,7 +134,7 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
   </tr>
 </table>
 
-### Know who is really calling <img src="https://img.shields.io/badge/next_release-8b5cf6?style=flat-square" alt="next release" align="absmiddle" />
+### Know who is really calling
 
 <table>
   <tr>
@@ -200,7 +200,7 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
     <td width="44%">
       Record any call with one click, or turn on auto-record per account. Aria transcribes recordings with speaker labels and summarizes them into a headline and the points that matter, entirely on your computer. You download the models in Settings when you want them; nothing is uploaded.
       <br/><br/>
-      <img src="https://img.shields.io/badge/next_release-8b5cf6?style=flat-square" alt="next release" align="absmiddle" /> <b>Live captions</b> during a call (off by default), <b>follow-ups</b> from a summary (copy the list, add a reminder or send a text), and an optional <b>consent tone</b> when a recording starts.
+      <b>Live captions</b> during a call (off by default), <b>follow-ups</b> from a summary (copy the list, add a reminder or send a text), and an optional <b>consent tone</b> when a recording starts.
     </td>
   </tr>
 </table>
@@ -212,7 +212,6 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
     <td width="44%">
       The <b>Encrypted</b> badge appears only when the call audio really is encrypted (SRTP), and Aria warns you when the key would travel without TLS. Passwords live in the system keychain, never in app storage.
       <br/><br/>
-      <img src="https://img.shields.io/badge/next_release-8b5cf6?style=flat-square" alt="next release" align="absmiddle" />
       <ul>
         <li><b>Require encryption</b>: an account set to it never connects a call in the clear. A call the far end will not encrypt is refused or ended.</li>
         <li><b>App lock</b>: Aria locks after a period without use and opens with Touch ID or your password on macOS, Windows Hello on Windows, or polkit on Linux.</li>
@@ -234,7 +233,7 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
   </tr>
 </table>
 
-### The call follows you <img src="https://img.shields.io/badge/next_release-8b5cf6?style=flat-square" alt="next release" align="absmiddle" />
+### The call follows you
 
 <table>
   <tr>
@@ -264,7 +263,7 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
     <td width="44%">
       Aria for <b>Apple Watch</b> and <b>Wear OS</b>: a keypad, recents, messages, voicemail and call forwarding, and the choice to talk on the watch or the phone.
       <br/><br/>
-      <sub>Comes with version 1.1.1 of the iPhone and Android apps. Setting up a paired watch in one tap comes with the next phone app updates.</sub>
+      <sub>Apple Watch is in iPhone 1.1.1, out now; Wear OS arrives with Android 1.1.1 once Google approves it. One-tap watch setup comes in the next phone updates (iPhone 1.1.2 is in review).</sub>
     </td>
     <td width="56%" align="center">
       <img src="docs/images/watch-apple-home.webp" alt="Aria on Apple Watch: Keypad, Recents and Messages" width="150" />
@@ -300,7 +299,7 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
         <li>Light and dark; English, Spanish, German and French</li>
         <li>Signed builds with updates that never restart mid-call</li>
       </ul>
-      <img src="https://img.shields.io/badge/next_release-8b5cf6?style=flat-square" alt="next release" align="absmiddle" /> Search across contacts, calls, texts and voicemails; answer and hang up from USB headsets (Jabra, Poly, Yealink); Do Not Disturb that follows macOS, GNOME and Windows 11 Focus.
+      Search across contacts, calls, texts and voicemails; answer and hang up from USB headsets (Jabra, Poly, Yealink); Do Not Disturb that follows macOS, GNOME and Windows 11 Focus.
     </td>
   </tr>
 </table>
@@ -356,7 +355,7 @@ Desktop installers are on [aria-softphone.com](https://aria-softphone.com) and t
 
 The desktop app registers with any standard SIP server or provider: Asterisk, FreeSWITCH, 3CX and others. Calling, recording, transcription, contacts and diagnostics work everywhere. Moving calls, calling from another device, texting and visual voicemail need an Aria PBX; caller verification works with the Aria PBX and with carriers that send STIR/SHAKEN results.
 
-<img src="https://img.shields.io/badge/next_release-8b5cf6?style=flat-square" alt="next release" align="absmiddle" /> Digest authentication returns the server's `opaque` value and retries on a stale nonce, which fixes registration with providers such as Telnyx.
+Digest authentication returns the server's `opaque` value and retries on a stale nonce, which fixes registration with providers such as Telnyx.
 
 ## For developers
 
