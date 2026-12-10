@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
@@ -43,7 +43,7 @@ const DEVICE: &str = "org.bluez.Device1";
 const ADVERTISING_MANAGER: &str = "org.bluez.LEAdvertisingManager1";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 
-type Props = HashMap<String, OwnedValue>;
+type Props = HashMap<String, OwnedVariant>;
 type Objects = Vec<(String, HashMap<String, Props>)>;
 
 /// What the person can do about a D-Bus error from BlueZ or the bus.
@@ -83,7 +83,9 @@ fn refused(e: zbus::Error) -> BleError {
                 format!("{}: {message}", name.as_str()),
             )
         }
-        zbus::Error::InputOutput(_) | zbus::Error::Address(_) => (Problem::NoRadio, e.to_string()),
+        zbus::Error::InputOutput(_) | zbus::Error::Address(_) | zbus::Error::Connection(..) => {
+            (Problem::NoRadio, e.to_string())
+        }
         _ => (Problem::Other, e.to_string()),
     };
     log::warn!("[ble] BlueZ refused: {why}");
@@ -176,7 +178,7 @@ pub fn update_of(props: &Props) -> DeviceUpdate {
         )
     });
     let service_data = props.get("ServiceData").and_then(|v| {
-        let map = HashMap::<String, OwnedValue>::try_from(v.try_clone().ok()?).ok()?;
+        let map = HashMap::<String, OwnedVariant>::try_from(v.try_clone().ok()?).ok()?;
         Some(
             map.into_iter()
                 .filter_map(|(k, v)| {
@@ -273,27 +275,17 @@ impl LeAdvertisement {
     }
 
     #[zbus(property, name = "ServiceData")]
-    fn service_data(&self) -> HashMap<String, Value<'static>> {
+    fn service_data(&self) -> HashMap<String, Variant<'static>> {
         let (uuid, data) = service_data_of(self.token);
-        HashMap::from([(uuid, Value::from(data))])
+        HashMap::from([(uuid, Variant::from(data))])
     }
-}
-
-fn objects_blocking(conn: &zbus::blocking::Connection) -> Result<Objects, BleError> {
-    let proxy = zbus::blocking::Proxy::new(conn, BLUEZ, "/", OBJECT_MANAGER).map_err(refused)?;
-    let objects: HashMap<zbus::zvariant::OwnedObjectPath, HashMap<String, Props>> =
-        proxy.call("GetManagedObjects", &()).map_err(refused)?;
-    Ok(objects
-        .into_iter()
-        .map(|(p, i)| (p.to_string(), i))
-        .collect())
 }
 
 async fn objects_async(conn: &zbus::Connection) -> Result<Objects, BleError> {
     let proxy = zbus::Proxy::new(conn, BLUEZ, "/", OBJECT_MANAGER)
         .await
         .map_err(refused)?;
-    let objects: HashMap<zbus::zvariant::OwnedObjectPath, HashMap<String, Props>> = proxy
+    let objects: HashMap<OwnedObjectPath, HashMap<String, Props>> = proxy
         .call("GetManagedObjects", &())
         .await
         .map_err(refused)?;
@@ -307,8 +299,12 @@ fn unusable((problem, why): (Problem, String)) -> BleError {
     BleError::Refused(problem, why)
 }
 
+/// The advertiser is driven from plain threads and zbus is async only since
+/// 6.0, so its bus calls run in `zbus::block_on`. Between calls zbus's own
+/// helper thread keeps the connection going, which is what answers BlueZ when
+/// it reads the advertisement or calls `Release`.
 struct ActiveAdvertisement {
-    conn: zbus::blocking::Connection,
+    conn: zbus::Connection,
     adapter: String,
     path: String,
     released: Arc<AtomicBool>,
@@ -328,20 +324,27 @@ impl BluezAdvertiser {
     }
 
     fn take_down(active: ActiveAdvertisement) {
-        if let Ok(proxy) = zbus::blocking::Proxy::new(
-            &active.conn,
-            BLUEZ,
-            active.adapter.as_str(),
-            ADVERTISING_MANAGER,
-        ) {
-            if let Ok(path) = zbus::zvariant::ObjectPath::try_from(active.path.as_str()) {
-                let _ = proxy.call::<_, _, ()>("UnregisterAdvertisement", &(path,));
+        zbus::block_on(async {
+            if let Ok(proxy) = zbus::Proxy::new(
+                &active.conn,
+                BLUEZ,
+                active.adapter.as_str(),
+                ADVERTISING_MANAGER,
+            )
+            .await
+            {
+                if let Ok(path) = ObjectPath::try_from(active.path.as_str()) {
+                    let _ = proxy
+                        .call::<_, _, ()>("UnregisterAdvertisement", &(path,))
+                        .await;
+                }
             }
-        }
-        let _ = active
-            .conn
-            .object_server()
-            .remove::<LeAdvertisement, _>(active.path.as_str());
+            let _ = active
+                .conn
+                .object_server()
+                .remove::<LeAdvertisement, _>(active.path.as_str())
+                .await;
+        });
     }
 }
 
@@ -357,41 +360,49 @@ impl Advertiser for BluezAdvertiser {
         if let Some(old) = slot.take() {
             Self::take_down(old);
         }
-        let conn = zbus::blocking::Connection::system().map_err(refused)?;
-        let adapters = adapters_of(&objects_blocking(&conn)?);
-        let adapter = pick_adapter(&adapters, true)
-            .map_err(unusable)?
-            .path
-            .clone();
         let path = format!(
             "/com/5060solutions/aria/advertisement{}",
             self.counter.fetch_add(1, Ordering::Relaxed)
         );
         let released = Arc::new(AtomicBool::new(false));
-        conn.object_server()
-            .at(
-                path.as_str(),
-                LeAdvertisement {
-                    token,
-                    released: Arc::clone(&released),
-                },
-            )
-            .map_err(refused)?;
-        let registered =
-            zbus::blocking::Proxy::new(&conn, BLUEZ, adapter.as_str(), ADVERTISING_MANAGER)
-                .and_then(|proxy| {
-                    let object = zbus::zvariant::ObjectPath::try_from(path.as_str())?;
-                    proxy.call::<_, _, ()>(
+        let (conn, adapter) = zbus::block_on(async {
+            let conn = zbus::Connection::system().await.map_err(refused)?;
+            let adapters = adapters_of(&objects_async(&conn).await?);
+            let adapter = pick_adapter(&adapters, true)
+                .map_err(unusable)?
+                .path
+                .clone();
+            conn.object_server()
+                .at(
+                    path.as_str(),
+                    LeAdvertisement {
+                        token,
+                        released: Arc::clone(&released),
+                    },
+                )
+                .await
+                .map_err(refused)?;
+            let registered = async {
+                let proxy =
+                    zbus::Proxy::new(&conn, BLUEZ, adapter.as_str(), ADVERTISING_MANAGER).await?;
+                let object = ObjectPath::try_from(path.as_str())?;
+                proxy
+                    .call::<_, _, ()>(
                         "RegisterAdvertisement",
-                        &(object, HashMap::<&str, Value<'_>>::new()),
+                        &(object, HashMap::<&str, Variant<'_>>::new()),
                     )
-                });
-        if let Err(e) = registered {
-            let _ = conn
-                .object_server()
-                .remove::<LeAdvertisement, _>(path.as_str());
-            return Err(refused(e));
-        }
+                    .await
+            }
+            .await;
+            if let Err(e) = registered {
+                let _ = conn
+                    .object_server()
+                    .remove::<LeAdvertisement, _>(path.as_str())
+                    .await;
+                return Err(refused(e));
+            }
+            Ok::<_, BleError>((conn, adapter))
+        })?;
         *slot = Some(ActiveAdvertisement {
             conn,
             adapter,
@@ -414,7 +425,7 @@ impl Advertiser for BluezAdvertiser {
             return None;
         }
         // BlueZ let go of it: say whether the adapter was switched off.
-        let off = objects_blocking(&active.conn)
+        let off = zbus::block_on(objects_async(&active.conn))
             .map(|o| pick_adapter(&adapters_of(&o), true).is_err())
             .unwrap_or(true);
         Some(if off {
@@ -503,11 +514,11 @@ impl Scanner for BluezScanner {
     }
 }
 
-fn filter_options() -> HashMap<&'static str, Value<'static>> {
+fn filter_options() -> HashMap<&'static str, Variant<'static>> {
     HashMap::from([
-        ("UUIDs", Value::from(vec![SERVICE_UUID.to_string()])),
-        ("Transport", Value::from("le")),
-        ("DuplicateData", Value::from(true)),
+        ("UUIDs", Variant::from(vec![SERVICE_UUID.to_string()])),
+        ("Transport", Variant::from("le")),
+        ("DuplicateData", Variant::from(true)),
     ])
 }
 
@@ -540,18 +551,18 @@ fn rule(
 ) -> zbus::Result<zbus::MatchRule<'static>> {
     let mut builder = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(BLUEZ)?
-        .interface(interface)?;
+        .sender(BLUEZ)
+        .interface(interface);
     if let Some(m) = member {
-        builder = builder.member(m)?;
+        builder = builder.member(m);
     }
     if let Some(p) = path {
-        builder = builder.path(p)?;
+        builder = builder.path(p);
     }
     if let Some(a) = arg0 {
-        builder = builder.add_arg(a)?;
+        builder = builder.add_arg(a);
     }
-    Ok(builder.build().to_owned())
+    Ok(builder.build()?.to_owned())
 }
 
 async fn stream_for(
@@ -644,7 +655,7 @@ async fn scan(
                 match header.member().map(|m| m.as_str()) {
                     Some("InterfacesAdded") => {
                         let Ok((path, interfaces)) =
-                            msg.body().deserialize::<(zbus::zvariant::OwnedObjectPath, HashMap<String, Props>)>()
+                            msg.body().deserialize::<(OwnedObjectPath, HashMap<String, Props>)>()
                         else { continue };
                         if let Some(props) = interfaces.get(DEVICE) {
                             if let Some(ad) = merger.apply(path.as_str(), update_of(props)) {
@@ -654,7 +665,7 @@ async fn scan(
                     }
                     Some("InterfacesRemoved") => {
                         if let Ok((path, _)) =
-                            msg.body().deserialize::<(zbus::zvariant::OwnedObjectPath, Vec<String>)>()
+                            msg.body().deserialize::<(OwnedObjectPath, Vec<String>)>()
                         {
                             merger.forget(path.as_str());
                         }
@@ -693,8 +704,8 @@ async fn scan(
 mod tests {
     use super::*;
 
-    fn value<T: Into<Value<'static>>>(v: T) -> OwnedValue {
-        OwnedValue::try_from(v.into()).unwrap()
+    fn value<T: Into<Variant<'static>>>(v: T) -> OwnedVariant {
+        OwnedVariant::try_from(v.into()).unwrap()
     }
 
     fn token() -> Token {
@@ -799,7 +810,7 @@ mod tests {
             "ServiceData".into(),
             value(HashMap::from([(
                 SERVICE_UUID.to_string(),
-                Value::from(token.payload().to_vec()),
+                Variant::from(token.payload().to_vec()),
             )])),
         );
         props.insert("RSSI".into(), value(-63i16));

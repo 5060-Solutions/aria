@@ -120,7 +120,7 @@ jobs:
       # Kept for one day, visible only to people with access to this
       # repository's workflow runs. Nothing is uploaded anywhere public.
       - name: Upload the app as a short-lived workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aria-${{ inputs.target }}-signed-check
           path: src-tauri/target/${{ inputs.target }}/release/bundle/macos/*.app
