@@ -119,8 +119,9 @@ export interface SipAccount {
   /** SRTP mode - disabled, optional (offer but accept plain), or required */
   srtpMode?: SrtpMode;
   /**
-   * Show the caller's verification badge. Off by default: it is only
-   * meaningful behind a PBX that verifies the evidence itself.
+   * Show the caller's verification badge: the Aria PBX's result, or a
+   * carrier's STIR/SHAKEN `verstat`, believed only from the registrar over
+   * TLS. On for new accounts; an account saved without it keeps it off.
    */
   showCallerVerification?: boolean;
   /** Codec configuration - if not set, uses DEFAULT_CODECS */
@@ -232,7 +233,7 @@ export interface ActiveCall {
   signalingTls?: boolean;
   /** SIP Call-ID header (for linking to PCAP/diagnostic traces) */
   sipCallId?: string;
-  /** On an incoming call: what the PBX said about the caller, as a badge. */
+  /** On an incoming call: what the PBX or carrier said about the caller, as a badge. */
   callerTrust?: CallerTrust;
   /** With callerTrust: the attestation letter (A, B or C), when there was one. */
   attestation?: string;

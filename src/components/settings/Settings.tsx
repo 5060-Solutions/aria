@@ -103,6 +103,7 @@ import type {
   VoiceProcessingStatus,
 } from "../../types/sip";
 import { DEFAULT_CODECS, CODEC_INFO, normalizeCodecs, normalizeSrtpMode } from "../../types/sip";
+import { DEFAULT_SHOW_CALLER_VERIFICATION } from "../../utils/callerTrust";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 
@@ -167,7 +168,7 @@ const emptyForm: AccountFormData = {
   autoRecord: false,
   ...DEFAULT_RECORDING_TONE,
   srtpMode: "disabled",
-  showCallerVerification: false,
+  showCallerVerification: DEFAULT_SHOW_CALLER_VERIFICATION,
   codecs: [...DEFAULT_CODECS],
   autoCountryCode: false,
   stripPrefix: "",

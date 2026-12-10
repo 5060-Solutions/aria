@@ -4,7 +4,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
-use crate::sip::builder::{self, build_200_ok_subscribe, extract_header, extract_method};
+use crate::sip::builder::{
+    self, build_200_ok_subscribe, extract_all_headers, extract_header, extract_method,
+};
 use crate::sip::call_move::MoveInvite;
 use crate::sip::srtp_policy;
 use crate::sip::state::{CallFSM, CallFSMEvent, InboundCallParams};
@@ -209,8 +211,9 @@ pub async fn handle_incoming_request(
                     extract_header(text, "Contact").map(|c| builder::contact_uri(&c));
 
                 // What the PBX says about the call is believed only from the
-                // registrar over TLS: `X-Aria-Caller-Verification` for the
-                // badge, `X-Aria-Originate` for answering without a ring.
+                // registrar over TLS: `X-Aria-Caller-Verification` (or a
+                // carrier's `verstat`) for the badge, `X-Aria-Originate` for
+                // answering without a ring.
                 let trusted = {
                     let s = state.read().await;
                     // Every address the account resolves for its registrar and
@@ -236,6 +239,10 @@ pub async fn handle_incoming_request(
                 };
                 let caller_verification = crate::sip::caller_verification::assessed(
                     extract_header(text, crate::sip::caller_verification::HEADER).as_deref(),
+                    &extract_all_headers(text, "P-Asserted-Identity"),
+                    extract_header(text, "From")
+                        .or_else(|| extract_header(text, "f"))
+                        .as_deref(),
                     trusted,
                 );
                 let originate_mark = crate::sip::originate::invite_mark(

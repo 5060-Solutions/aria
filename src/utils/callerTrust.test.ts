@@ -3,24 +3,30 @@ import {
   callerTrustColor,
   callerTrustFrom,
   callerTrustLabelKey,
+  callerTrustVariant,
+  DEFAULT_SHOW_CALLER_VERIFICATION,
   parseCallerTrust,
   shownCallerTrust,
 } from "./callerTrust";
 
 describe("callerTrustFrom", () => {
-  it("maps the PBX's result and attestation to the badge", () => {
+  it("maps the result and attestation to the badge", () => {
     expect(callerTrustFrom("passed", "A")).toBe("verified");
     expect(callerTrustFrom("passed", "B")).toBe("partial");
     expect(callerTrustFrom("passed", "C")).toBe("partial");
     expect(callerTrustFrom("passed")).toBe("partial");
     expect(callerTrustFrom("passed", null)).toBe("partial");
-    expect(callerTrustFrom("failed")).toBe("unverified");
-    expect(callerTrustFrom("failed", "A")).toBe("unverified");
+    expect(callerTrustFrom("failed")).toBe("failed");
+    expect(callerTrustFrom("failed", "A")).toBe("failed");
   });
 
-  it("shows no badge for none, nothing, or a result it does not know", () => {
-    expect(callerTrustFrom("none")).toBeUndefined();
-    expect(callerTrustFrom("none", "A")).toBeUndefined();
+  it("shows an outside call nobody vouched for as unverified", () => {
+    expect(callerTrustFrom("none")).toBe("unvalidated");
+    expect(callerTrustFrom("none", "A")).toBe("unvalidated");
+  });
+
+  it("shows nothing for a call with no result, or a result it does not know", () => {
+    // An internal call carries no result at all.
     expect(callerTrustFrom(undefined)).toBeUndefined();
     expect(callerTrustFrom(null)).toBeUndefined();
     expect(callerTrustFrom("maybe")).toBeUndefined();
@@ -30,12 +36,14 @@ describe("callerTrustFrom", () => {
 describe("shownCallerTrust", () => {
   it("shows a badge only when the account has caller verification on", () => {
     expect(shownCallerTrust("passed", "A", true)).toBe("verified");
-    expect(shownCallerTrust("failed", undefined, true)).toBe("unverified");
+    expect(shownCallerTrust("failed", undefined, true)).toBe("failed");
+    expect(shownCallerTrust("none", undefined, true)).toBe("unvalidated");
   });
 
-  it("shows nothing when the account has caller verification off, whatever the PBX sent", () => {
+  it("shows nothing when the account has caller verification off, whatever was sent", () => {
     expect(shownCallerTrust("passed", "A", false)).toBeUndefined();
     expect(shownCallerTrust("failed", undefined, false)).toBeUndefined();
+    expect(shownCallerTrust("none", undefined, false)).toBeUndefined();
   });
 
   it("shows nothing when the call carried no verification", () => {
@@ -43,11 +51,23 @@ describe("shownCallerTrust", () => {
   });
 });
 
+describe("caller verification default", () => {
+  it("is on for a new account", () => {
+    expect(DEFAULT_SHOW_CALLER_VERIFICATION).toBe(true);
+  });
+});
+
 describe("parseCallerTrust", () => {
-  it("keeps the three levels a history row stores", () => {
+  it("keeps the levels a history row stores", () => {
     expect(parseCallerTrust("verified")).toBe("verified");
     expect(parseCallerTrust("partial")).toBe("partial");
-    expect(parseCallerTrust("unverified")).toBe("unverified");
+    expect(parseCallerTrust("failed")).toBe("failed");
+    expect(parseCallerTrust("unvalidated")).toBe("unvalidated");
+  });
+
+  it("reads a row saved before the none level existed as the failure it was", () => {
+    // "unverified" was the only non-pass level, and only a failure got it.
+    expect(parseCallerTrust("unverified")).toBe("failed");
   });
 
   it("reads anything else, or nothing, as no evidence", () => {
@@ -60,12 +80,22 @@ describe("parseCallerTrust", () => {
 describe("callerTrust presentation", () => {
   it("labels each level with its own i18n key", () => {
     expect(callerTrustLabelKey("verified")).toBe("call.callerVerified");
-    expect(callerTrustLabelKey("unverified")).toBe("call.callerUnverified");
+    expect(callerTrustLabelKey("partial")).toBe("call.callerPartial");
+    expect(callerTrustLabelKey("failed")).toBe("call.callerFailed");
+    expect(callerTrustLabelKey("unvalidated")).toBe("call.callerUnverified");
   });
 
-  it("colors verified green, partial amber and unverified neutral", () => {
+  it("colors verified green, partial and failed amber, no validation neutral", () => {
     expect(callerTrustColor("verified")).toBe("success");
     expect(callerTrustColor("partial")).toBe("warning");
-    expect(callerTrustColor("unverified")).toBe("default");
+    expect(callerTrustColor("failed")).toBe("warning");
+    expect(callerTrustColor("unvalidated")).toBe("default");
+  });
+
+  it("fills only the failed badge, so it stands out from a partial pass", () => {
+    expect(callerTrustVariant("failed")).toBe("filled");
+    expect(callerTrustVariant("partial")).toBe("outlined");
+    expect(callerTrustVariant("verified")).toBe("outlined");
+    expect(callerTrustVariant("unvalidated")).toBe("outlined");
   });
 });
