@@ -8,6 +8,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import DescriptionIcon from "@mui/icons-material/Description";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
+import { useDirectoryPeople } from "../../hooks/useDirectory";
 import { threadId, useMessagingStore } from "../../stores/messagingStore";
 import { notifyError } from "../../stores/toastStore";
 import { placeCall } from "../../hooks/useSip";
@@ -192,7 +193,8 @@ export function Thread({ mailbox, account, inbox, number, onBack }: ThreadProps)
     bottom.current?.scrollIntoView?.({ block: "end" });
   }, [latest, mailbox.accountId, inbox.did_id, number, markRead]);
 
-  const label = personLabel(number, contacts, defaultCountry);
+  const people = useDirectoryPeople(account.id);
+  const label = personLabel(number, contacts, defaultCountry, people);
   // Counted as sent: the PBX is given the trimmed text, so that is what costs segments.
   const count = countSegments(sendable(draft));
   const optedOut = thread?.opted_out ?? false;

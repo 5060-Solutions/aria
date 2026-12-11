@@ -23,6 +23,7 @@ import { AboutDialog } from "./components/about/AboutDialog";
 import { AppToast } from "./components/layout/AppToast";
 import { useAppMenu } from "./hooks/useAppMenu";
 import { useMessaging } from "./hooks/useMessaging";
+import { useDirectory } from "./hooks/useDirectory";
 import { useCallMove } from "./hooks/useCallMove";
 import { useFocusDnd } from "./hooks/useFocusDnd";
 import { useHeadsetControl } from "./hooks/useHeadsetControl";
@@ -58,6 +59,7 @@ function MainApp() {
   useNetworkMonitor();
   useAppMenu();
   useMessaging();
+  useDirectory();
   useCallMove();
   useHeadsetControl();
   useFocusDnd();

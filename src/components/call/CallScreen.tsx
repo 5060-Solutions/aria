@@ -18,6 +18,7 @@ import { useCallTimer } from "../../hooks/useCallTimer";
 import type { SrtpMode } from "../../types/sip";
 import { callerInitials } from "../../utils/callerAvatar";
 import { callerDisplay } from "../../utils/callerDisplay";
+import { useDirectoryPeople, useDirectoryPhoto } from "../../hooks/useDirectory";
 import type { CountryCode } from "libphonenumber-js";
 import { mediaSecurity } from "../../utils/callSecurity";
 
@@ -156,6 +157,11 @@ export function CallScreen() {
   const elapsed = useCallTimer(activeCall?.connectTime ?? null);
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [sent, setSent] = useState<SentDigits | null>(null);
+  // The company directory's photo for the caller, when no personal contact
+  // has the number.
+  const people = useDirectoryPeople(activeCall?.accountId);
+  const entry = activeCall ? callerDisplay(activeCall, contacts, defaultCountry, undefined, people).entry : null;
+  const photo = useDirectoryPhoto(entry, 192, activeCall?.accountId);
 
   if (!activeCall) return null;
   const layout = callLayout(keypadOpen);
@@ -163,7 +169,7 @@ export function CallScreen() {
 
   // A name when one is known, the number underneath; never the SIP host,
   // which belongs in Diagnostics, not in front of the person on the call.
-  const who = callerDisplay(activeCall, contacts, defaultCountry);
+  const who = callerDisplay(activeCall, contacts, defaultCountry, undefined, people);
   const cleaned = activeCall.remoteUri.replace(/^sips?:/i, "");
   const initials = callerInitials(who.secondary ? who.primary : null);
 
@@ -233,6 +239,8 @@ export function CallScreen() {
           style={{ borderRadius: "50%", flexShrink: 0 }}
         >
           <Avatar
+            src={photo ?? undefined}
+            alt={photo ? who.primary : undefined}
             sx={{
               width: "var(--call-avatar)",
               height: "var(--call-avatar)",

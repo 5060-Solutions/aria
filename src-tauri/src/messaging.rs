@@ -288,6 +288,27 @@ pub fn parse_call_event(frame: &str) -> Option<Value> {
     .then_some(v)
 }
 
+/// The company directory changed (`directory.changed`; `directory_changed`,
+/// the stream's snake_case spelling, is taken too, and the name may ride in
+/// `type` or `event`). The new `version` when the PBX sent one. Anything else
+/// is `None`.
+pub fn parse_directory_event(frame: &str) -> Option<Option<String>> {
+    let v: Value = serde_json::from_str(frame).ok()?;
+    let name = v
+        .get("type")
+        .or_else(|| v.get("event"))
+        .and_then(Value::as_str)?;
+    if !matches!(name, "directory.changed" | "directory_changed") {
+        return None;
+    }
+    let version = v
+        .get("version")
+        .or_else(|| v.get("data").and_then(|d| d.get("version")))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some(version)
+}
+
 /// `https://host/` as the event stream's `wss://host/api/v1/ws`. The session
 /// goes in an `Authorization` header, never the address: a URL is logged by
 /// proxies and servers.
@@ -359,6 +380,7 @@ async fn run_once(
     password: &str,
     on_event: &(impl Fn(SmsArrived) + Send + Sync),
     on_call_event: &(impl Fn(Value) + Send + Sync),
+    on_directory: &(impl Fn(Option<String>) + Send + Sync),
     on_live: &(impl Fn(bool) + Send + Sync),
 ) -> Result<(), String> {
     use futures_util::StreamExt;
@@ -406,6 +428,8 @@ async fn run_once(
                     on_event(event);
                 } else if let Some(event) = parse_call_event(text.as_str()) {
                     on_call_event(event);
+                } else if let Some(version) = parse_directory_event(text.as_str()) {
+                    on_directory(version);
                 }
             }
             Frame::Close(_) => break,
@@ -424,6 +448,7 @@ pub async fn listen(
     password: String,
     on_event: impl Fn(SmsArrived) + Send + Sync,
     on_call_event: impl Fn(Value) + Send + Sync,
+    on_directory: impl Fn(Option<String>) + Send + Sync,
     on_live: impl Fn(bool) + Send + Sync,
 ) {
     let mut attempt = 0u32;
@@ -435,6 +460,7 @@ pub async fn listen(
             &password,
             &on_event,
             &on_call_event,
+            &on_directory,
             &on_live,
         )
         .await;
@@ -515,6 +541,28 @@ mod tests {
         }
         assert!(parse_call_event(r#"{"type":"sms_received"}"#).is_none());
         assert!(parse_call_event("nope").is_none());
+    }
+
+    #[test]
+    fn a_directory_change_is_noticed_in_either_spelling() {
+        assert_eq!(
+            parse_directory_event(r#"{"type":"directory.changed","version":"v9"}"#),
+            Some(Some("v9".into()))
+        );
+        assert_eq!(
+            parse_directory_event(r#"{"type":"directory_changed","tenant_id":"t","version":"v9"}"#),
+            Some(Some("v9".into()))
+        );
+        assert_eq!(
+            parse_directory_event(r#"{"event":"directory.changed","data":{"version":"v3"}}"#),
+            Some(Some("v3".into()))
+        );
+        assert_eq!(
+            parse_directory_event(r#"{"type":"directory.changed"}"#),
+            Some(None)
+        );
+        assert_eq!(parse_directory_event(r#"{"type":"sms_received"}"#), None);
+        assert_eq!(parse_directory_event("nope"), None);
     }
 
     #[test]

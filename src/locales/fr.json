@@ -773,5 +773,27 @@
     "confirmBody": "Les données qui ne peuvent pas être ouvertes (historique, contacts et enregistrements chiffrés avec la clé manquante) sont mises de côté, pas supprimées, et n'apparaissent plus dans Aria. Aria crée ensuite une nouvelle clé et continue. Si l'ancienne clé est un jour restaurée, les fichiers mis de côté peuvent être remis en place à la main.",
     "freshDone": "Nouveau départ effectué. Les données illisibles ont été mises de côté, pas supprimées.",
     "freshFailed": "Impossible de repartir de zéro : {{error}}"
+  },
+  "company": {
+    "title": "Entreprise",
+    "personalTab": "Mes contacts",
+    "search": "Rechercher dans l'entreprise...",
+    "empty": "Personne ne figure encore dans l'annuaire de l'entreprise.",
+    "call": "Appeler",
+    "callName": "Appeler {{name}}",
+    "message": "Message",
+    "messageName": "Envoyer un message à {{name}}",
+    "group": "Groupe"
+  },
+  "yourPhoto": {
+    "title": "Votre photo",
+    "hint": "Vos collègues la voient quand vous les appelez. JPEG, PNG ou WebP, 5 Mo maximum.",
+    "upload": "Importer",
+    "change": "Changer",
+    "remove": "Supprimer",
+    "saving": "Enregistrement de votre photo",
+    "wrongType": "Choisissez une image JPEG, PNG ou WebP.",
+    "tooLarge": "Cette image dépasse 5 Mo.",
+    "failed": "Impossible d'enregistrer votre photo : {{error}}"
   }
 }

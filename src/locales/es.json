@@ -773,5 +773,27 @@
     "confirmBody": "Los datos que no se pueden abrir (historial, contactos y las grabaciones cifradas con la clave que falta) se apartan, no se borran, y dejan de aparecer en Aria. Después Aria crea una clave nueva y continúa. Si algún día se recupera la clave anterior, los archivos apartados se pueden devolver a mano.",
     "freshDone": "Listo, empezamos de cero. Los datos ilegibles se apartaron, no se borraron.",
     "freshFailed": "No se pudo empezar de cero: {{error}}"
+  },
+  "company": {
+    "title": "Empresa",
+    "personalTab": "Mis contactos",
+    "search": "Buscar en la empresa...",
+    "empty": "Todavía no hay nadie en el directorio de la empresa.",
+    "call": "Llamar",
+    "callName": "Llamar a {{name}}",
+    "message": "Mensaje",
+    "messageName": "Enviar mensaje a {{name}}",
+    "group": "Grupo"
+  },
+  "yourPhoto": {
+    "title": "Tu foto",
+    "hint": "Tus compañeros la ven cuando los llamas. JPEG, PNG o WebP, hasta 5 MB.",
+    "upload": "Subir",
+    "change": "Cambiar",
+    "remove": "Quitar",
+    "saving": "Guardando tu foto",
+    "wrongType": "Elige una imagen JPEG, PNG o WebP.",
+    "tooLarge": "Esa imagen ocupa más de 5 MB.",
+    "failed": "No se pudo guardar tu foto: {{error}}"
   }
 }

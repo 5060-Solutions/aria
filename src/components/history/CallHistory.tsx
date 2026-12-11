@@ -6,7 +6,6 @@ import {
   ListItemButton,
   ListItemAvatar,
   ListItemText,
-  Avatar,
   Typography,
   IconButton,
   alpha,
@@ -40,6 +39,9 @@ import { CallerTrustBadge } from "../call/CallerTrustBadge";
 import { parseCallerTrust } from "../../utils/callerTrust";
 import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
 import { callerDisplay } from "../../utils/callerDisplay";
+import { useDirectoryStore } from "../../stores/directoryStore";
+import { DirectoryAvatar } from "../contacts/DirectoryAvatar";
+import type { DirectoryPerson } from "../../utils/directory";
 import type { CallHistoryEntry } from "../../types/sip";
 import { parsePhoneNumber, type CountryCode } from "libphonenumber-js";
 import { formatDisplayNumber } from "../../utils/phoneFormat";
@@ -107,6 +109,9 @@ export function CallHistory() {
   const defaultCountry = useAppStore((s) => s.defaultCountry) as CountryCode;
   const theme = useTheme();
   const [selectedEntry, setSelectedEntry] = useState<CallHistoryEntry | null>(null);
+  // Each call is named from its own account's company directory.
+  const directories = useDirectoryStore((s) => s.byAccount);
+  const peopleOf = (accountId: string): DirectoryPerson[] => directories[accountId]?.people ?? [];
 
   // A call the search palette chose opens its detail here, once. The
   // adjustment is made while rendering, the way React documents for state that
@@ -166,8 +171,17 @@ export function CallHistory() {
     return getNumberInfo(selectedEntry.remoteUri, defaultCountry);
   }, [selectedEntry, defaultCountry]);
   const selectedWho = useMemo(
-    () => (selectedEntry ? callerDisplay(selectedEntry, contacts, defaultCountry, t("history.unknownCaller")) : null),
-    [selectedEntry, contacts, defaultCountry, t],
+    () =>
+      selectedEntry
+        ? callerDisplay(
+            selectedEntry,
+            contacts,
+            defaultCountry,
+            t("history.unknownCaller"),
+            directories[selectedEntry.accountId]?.people ?? [],
+          )
+        : null,
+    [selectedEntry, contacts, defaultCountry, t, directories],
   );
 
   return (
@@ -195,7 +209,7 @@ export function CallHistory() {
         <List sx={{ flex: 1, overflow: "auto", px: 1 }}>
           {callHistory.map((entry) => {
             const numberInfo = getNumberInfo(entry.remoteUri, defaultCountry);
-            const who = callerDisplay(entry, contacts, defaultCountry, t("history.unknownCaller"));
+            const who = callerDisplay(entry, contacts, defaultCountry, t("history.unknownCaller"), peopleOf(entry.accountId));
             const trust = parseCallerTrust(entry.callerTrust);
             return (
               <ListItemButton
@@ -208,7 +222,10 @@ export function CallHistory() {
                 }}
               >
                 <ListItemAvatar>
-                  <Avatar
+                  <DirectoryAvatar
+                    person={who.entry}
+                    accountId={entry.accountId}
+                    alt={who.primary}
                     sx={{
                       width: 40,
                       height: 40,
@@ -222,7 +239,7 @@ export function CallHistory() {
                       : who.withheld
                         ? "?"
                         : who.primary.substring(0, 2).toUpperCase()}
-                  </Avatar>
+                  </DirectoryAvatar>
                 </ListItemAvatar>
                 <ListItemText
                   primary={
@@ -318,7 +335,11 @@ export function CallHistory() {
             </DialogTitle>
             <DialogContent dividers>
               <Box sx={{ textAlign: "center", py: 2 }}>
-                <Avatar
+                <DirectoryAvatar
+                  person={selectedWho.entry}
+                  accountId={selectedEntry.accountId}
+                  size={192}
+                  alt={selectedWho.primary}
                   sx={{
                     width: 72,
                     height: 72,
@@ -334,7 +355,7 @@ export function CallHistory() {
                     : selectedWho.withheld
                       ? "?"
                       : selectedWho.primary.substring(0, 2).toUpperCase()}
-                </Avatar>
+                </DirectoryAvatar>
                 <Typography variant="h6" sx={{ fontWeight: 600 }}>
                   {selectedWho.primary}
                 </Typography>

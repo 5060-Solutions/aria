@@ -2406,8 +2406,8 @@ pub async fn messaging_listen(
     let mailbox = bindings.resolve(&mailbox.account_id)?;
     let password = messaging_password(&mailbox.account_id).await?;
     let account_id = mailbox.account_id.clone();
-    let (on_app, call_app, live_app) = (app.clone(), app.clone(), app);
-    let (call_id, live_id) = (account_id.clone(), account_id.clone());
+    let (on_app, call_app, dir_app, live_app) = (app.clone(), app.clone(), app.clone(), app);
+    let (call_id, dir_id, live_id) = (account_id.clone(), account_id.clone(), account_id.clone());
     let task = messaging::listen(
         state.inner().clone(),
         mailbox,
@@ -2419,6 +2419,12 @@ pub async fn messaging_listen(
             let _ = call_app.emit(
                 "pbx-call-event",
                 serde_json::json!({ "accountId": call_id, "event": event }),
+            );
+        },
+        move |version| {
+            let _ = dir_app.emit(
+                "pbx-directory-changed",
+                serde_json::json!({ "accountId": dir_id, "version": version }),
             );
         },
         move |up| {
@@ -2435,6 +2441,106 @@ pub async fn messaging_listen(
 #[tauri::command]
 pub fn messaging_stop(account_id: String, live: State<'_, MessagingLive>) {
     live.stop(&account_id);
+}
+
+// ── The company directory (Aria PBX) ───────────────────────────────────────
+
+use crate::directory::{DirectoryReply, DirectoryState};
+
+/// The directory as last fetched (memory, else the sealed copy on disk),
+/// without asking the PBX: names for the first call after a restart.
+#[tauri::command]
+pub async fn directory_cached(
+    mailbox: Mailbox,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    directory: State<'_, std::sync::Arc<DirectoryState>>,
+) -> Result<Option<DirectoryReply>, MessagingError> {
+    let mailbox = bindings.resolve(&mailbox.account_id)?;
+    let directory = directory.inner().clone();
+    tokio::task::spawn_blocking(move || directory.cached(&mailbox))
+        .await
+        .map_err(|e| VoicemailError::Network(format!("cache task failed: {e}")).into())
+}
+
+/// Fetch the directory if it changed. `supported: false` is a PBX without
+/// the route, which the app answers by hiding the Company list.
+#[tauri::command]
+pub async fn directory_refresh(
+    mailbox: Mailbox,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+    directory: State<'_, std::sync::Arc<DirectoryState>>,
+) -> Result<DirectoryReply, MessagingError> {
+    let mailbox = bindings.resolve(&mailbox.account_id)?;
+    let password = messaging_password(&mailbox.account_id).await?;
+    directory.refresh(&state, &mailbox, &password).await
+}
+
+/// A person's photo (JPEG) at 96 or 192 pixels; an empty answer when they
+/// have none.
+#[tauri::command]
+pub async fn directory_photo(
+    mailbox: Mailbox,
+    extension_id: String,
+    size: u16,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+    directory: State<'_, std::sync::Arc<DirectoryState>>,
+) -> Result<tauri::ipc::Response, MessagingError> {
+    let mailbox = bindings.resolve(&mailbox.account_id)?;
+    let password = messaging_password(&mailbox.account_id).await?;
+    let bytes = directory
+        .photo(&state, &mailbox, &password, &extension_id, size)
+        .await?;
+    Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()))
+}
+
+/// Set the signed-in user's photo. The picture is the raw request body; the
+/// mailbox and the picture's type ride in headers (`x-mailbox`,
+/// `x-content-type`).
+#[tauri::command]
+pub async fn me_photo_upload(
+    request: tauri::ipc::Request<'_>,
+    bindings_state: State<'_, std::sync::Arc<PbxBindings>>,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+) -> Result<(), MessagingError> {
+    let bad = |m: &str| MessagingError {
+        kind: "malformed",
+        message: m.to_string(),
+        status: None,
+        field: None,
+    };
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(bad("The photo was not sent as raw bytes."));
+    };
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let mailbox: Mailbox =
+        serde_json::from_str(&header("x-mailbox").ok_or_else(|| bad("No mailbox."))?)
+            .map_err(|_| bad("Unreadable mailbox."))?;
+    let content_type = header("x-content-type").unwrap_or_default();
+    // Refuse before touching the keychain.
+    crate::directory::check_photo(&content_type, bytes.len())?;
+    let mailbox = bindings_state.resolve(&mailbox.account_id)?;
+    let password = messaging_password(&mailbox.account_id).await?;
+    crate::directory::put_my_photo(&state, &mailbox, &password, &content_type, bytes.clone()).await
+}
+
+/// Remove the signed-in user's photo.
+#[tauri::command]
+pub async fn me_photo_remove(
+    mailbox: Mailbox,
+    bindings: State<'_, std::sync::Arc<PbxBindings>>,
+    state: State<'_, std::sync::Arc<VoicemailState>>,
+) -> Result<(), MessagingError> {
+    let mailbox = bindings.resolve(&mailbox.account_id)?;
+    let password = messaging_password(&mailbox.account_id).await?;
+    crate::directory::delete_my_photo(&state, &mailbox, &password).await
 }
 
 // ── Moving calls between devices, proximity and handoff (Aria PBX) ──────────

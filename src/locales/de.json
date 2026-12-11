@@ -773,5 +773,27 @@
     "confirmBody": "Die Daten, die sich nicht öffnen lassen (Verlauf, Kontakte und die mit dem fehlenden Schlüssel verschlüsselten Aufnahmen), werden beiseitegelegt, nicht gelöscht, und erscheinen nicht mehr in Aria. Danach erstellt Aria einen neuen Schlüssel und macht weiter. Wird der alte Schlüssel je wiederhergestellt, lassen sich die beiseitegelegten Dateien von Hand zurücklegen.",
     "freshDone": "Neu begonnen. Die unlesbaren Daten wurden beiseitegelegt, nicht gelöscht.",
     "freshFailed": "Neu beginnen war nicht möglich: {{error}}"
+  },
+  "company": {
+    "title": "Firma",
+    "personalTab": "Meine Kontakte",
+    "search": "In der Firma suchen...",
+    "empty": "Im Firmenverzeichnis ist noch niemand eingetragen.",
+    "call": "Anrufen",
+    "callName": "{{name}} anrufen",
+    "message": "Nachricht",
+    "messageName": "Nachricht an {{name}}",
+    "group": "Gruppe"
+  },
+  "yourPhoto": {
+    "title": "Ihr Foto",
+    "hint": "Kollegen sehen es, wenn Sie sie anrufen. JPEG, PNG oder WebP, bis 5 MB.",
+    "upload": "Hochladen",
+    "change": "Ändern",
+    "remove": "Entfernen",
+    "saving": "Ihr Foto wird gespeichert",
+    "wrongType": "Wählen Sie ein JPEG-, PNG- oder WebP-Bild.",
+    "tooLarge": "Dieses Bild ist größer als 5 MB.",
+    "failed": "Ihr Foto konnte nicht gespeichert werden: {{error}}"
   }
 }

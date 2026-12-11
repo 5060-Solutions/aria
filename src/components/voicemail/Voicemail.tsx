@@ -36,6 +36,7 @@ import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
+import { useDirectoryPeople } from "../../hooks/useDirectory";
 import { useVoicemailStore } from "../../stores/voicemailStore";
 import { errorText, notifyError } from "../../stores/toastStore";
 import { placeCall } from "../../hooks/useSip";
@@ -70,6 +71,7 @@ export function Voicemail() {
   const accounts = useAppStore((s) => s.accounts);
   const activeAccountId = useAppStore((s) => s.activeAccountId);
   const contacts = useAppStore((s) => s.contacts);
+  const people = useDirectoryPeople();
   const defaultCountry = useAppStore((s) => s.defaultCountry);
   const account = accounts.find((a) => a.id === activeAccountId);
   const mailbox = useMemo(() => mailboxFor(account), [account]);
@@ -194,7 +196,7 @@ export function Voicemail() {
 
   const callBack = (message: VoicemailMessage) => {
     if (!account) return;
-    const label = callerLabel(message.callerId, contacts);
+    const label = callerLabel(message.callerId, contacts, people);
     placeCall({
       uri: dialUri(message.callerId, account, defaultCountry),
       accountId: account.id,
@@ -293,7 +295,7 @@ export function Voicemail() {
   }
 
   if (selected) {
-    const label = callerLabel(selected.callerId, contacts);
+    const label = callerLabel(selected.callerId, contacts, people);
     return (
       <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
         {header}
@@ -421,7 +423,7 @@ export function Voicemail() {
       ) : (
         <List sx={{ flex: 1, overflow: "auto", px: 1 }}>
           {messages.map((message) => {
-            const label = callerLabel(message.callerId, contacts);
+            const label = callerLabel(message.callerId, contacts, people);
             return (
               <ListItemButton
                 key={message.id}
