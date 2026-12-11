@@ -40,6 +40,10 @@ const stateMessageKeys: Record<string, string> = {
 const callScreenLayout = {
   "--call-avatar": "88px",
   "--call-avatar-font": "2rem",
+  // Room above the avatar for its ringing pulse: a 20px ring plus the 6%
+  // scale. The caller block clips its overflow, so without it the top of the
+  // ring was cut off.
+  "--call-avatar-ring": "24px",
   "--call-control": "52px",
   "--call-hangup": "64px",
   gap: 3,
@@ -57,6 +61,7 @@ const callScreenLayout = {
   "@media (max-height: 540px)": {
     "--call-avatar": "48px",
     "--call-avatar-font": "1.15rem",
+    "--call-avatar-ring": "16px",
     "--call-control": "40px",
     "--call-hangup": "52px",
     gap: 1,
@@ -213,6 +218,7 @@ export function CallScreen() {
           alignItems: "center",
           justifyContent: "center",
           gap: 1,
+          pt: layout.showAvatar ? "var(--call-avatar-ring)" : 0,
         }}
       >
         {layout.showAvatar && (
