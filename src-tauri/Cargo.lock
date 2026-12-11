@@ -4918,7 +4918,7 @@ dependencies = [
 [[package]]
 name = "rtp-engine"
 version = "0.1.0"
-source = "git+https://github.com/5060-Solutions/rtp-engine.git#6c2ff073f15bfbc641b62a15cfe05974e8d90c43"
+source = "git+https://github.com/5060-Solutions/rtp-engine.git#6eb6a1dbbe3a4bdf09d97085d9c4b0518b0b89c5"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",

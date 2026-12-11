@@ -415,7 +415,19 @@
     "clearCallFilter": "Mostrar todas las llamadas",
     "callOnly": "Llamada {{tag}}",
     "jumpToNewest": "Ir al más reciente",
-    "transcriptionOn": "transcripción incluida"
+    "transcriptionOn": "transcripción incluida",
+    "rxDatagrams": "Datagramas RX",
+    "srtpFailures": "Descartes SRTP",
+    "decodedFrames": "Decodificados (silencio)",
+    "otherPayloadType": "Otro payload",
+    "lastRxSource": "Último RX de",
+    "rxVerdict": {
+      "nothingArriving": "No llega audio del otro extremo a este dispositivo.",
+      "notDecrypting": "El audio llega pero no se descifra: el otro extremo no usa la clave que envió.",
+      "wrongPayloadType": "El audio llega con un tipo de payload que esta llamada no reproduce.",
+      "notDecoding": "El audio llega pero no se decodifica.",
+      "farEndSilent": "El audio llega y se reproduce, pero es silencio: el otro extremo no envía sonido."
+    }
   },
   "common": {
     "cancel": "Cancelar",

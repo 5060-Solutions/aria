@@ -103,7 +103,7 @@
     "callerPartial": "Teilweise verifiziert",
     "callerFailed": "Anrufer-ID hat die Verifizierung nicht bestanden",
     "callerUnverified": "Nicht verifizierter Anrufer",
-    "notEncryptedRefused":"Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
+    "notEncryptedRefused": "Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
     "notEncryptedOff": "Die Medienverschlüsselung ist für dieses Konto ausgeschaltet. Ihre Sprache wird unverschlüsselt übertragen.",
     "dial": "Wählen",
     "inConference": "Konferenzgespräch",
@@ -254,7 +254,7 @@
       "failed": "Die Prüfung wurde nicht abgeschlossen. Versuchen Sie es erneut.",
       "prompt": "Aria entsperren, um Aufnahmen und Nachrichten zu sehen"
     },
-    "srtpRequiredNote":"Gespräche dieses Kontos werden nur verschlüsselt aufgebaut und angenommen. Ein Gespräch, das die Gegenseite nicht verschlüsselt, wird abgelehnt oder beendet, niemals unverschlüsselt verbunden.",
+    "srtpRequiredNote": "Gespräche dieses Kontos werden nur verschlüsselt aufgebaut und angenommen. Ein Gespräch, das die Gegenseite nicht verschlüsselt, wird abgelehnt oder beendet, niemals unverschlüsselt verbunden.",
     "srtpNoTlsWarning": "Ohne TLS überträgt SDES den Schlüssel im Klartext beim Verbindungsaufbau, sodass jeder auf dem Netzwerkpfad das Gespräch entschlüsseln kann. Verwenden Sie SDES zusammen mit TLS.",
     "pbxApiUrl": "Aria-PBX-API",
     "pbxApiUrlHelper": "Zeigt Ihre Voicemail in der App statt per Anruf abzufragen. Wird von einem Einrichtungslink ausgefüllt; bei anderen PBX-Systemen leer lassen."
@@ -415,7 +415,19 @@
     "clearCallFilter": "Alle Anrufe zeigen",
     "callOnly": "Anruf {{tag}}",
     "jumpToNewest": "Zur neuesten springen",
-    "transcriptionOn": "Transkription eingebaut"
+    "transcriptionOn": "Transkription eingebaut",
+    "rxDatagrams": "RX Datagramme",
+    "srtpFailures": "SRTP verworfen",
+    "decodedFrames": "Dekodiert (still)",
+    "otherPayloadType": "Anderer Payload",
+    "lastRxSource": "Zuletzt von",
+    "rxVerdict": {
+      "nothingArriving": "Von der Gegenseite kommt kein Audio auf diesem Gerät an.",
+      "notDecrypting": "Audio kommt an, lässt sich aber nicht entschlüsseln: Die Gegenseite verwendet nicht den gesendeten Schlüssel.",
+      "wrongPayloadType": "Audio kommt mit einem Payload-Typ an, den dieser Anruf nicht abspielt.",
+      "notDecoding": "Audio kommt an, lässt sich aber nicht dekodieren.",
+      "farEndSilent": "Audio kommt an und wird abgespielt, ist aber stumm: Die Gegenseite sendet keinen Ton."
+    }
   },
   "common": {
     "cancel": "Abbrechen",
