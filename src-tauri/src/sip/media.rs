@@ -361,11 +361,38 @@ pub struct RtpStats {
     pub packets_lost: u64,
     pub jitter_ms: f64,
     pub codec_name: String,
+    /// Every datagram the RTP socket read, before SRTP. `packets_received`
+    /// counts only those that got through it.
+    pub rx_datagrams: u64,
+    /// Datagrams dropped because they did not authenticate: the far end is
+    /// not encrypting with the key its SDP gave us.
+    pub srtp_auth_failures: u64,
+    pub srtp_replays: u64,
+    /// Packets on a payload type other than the call's audio (DTMF, comfort
+    /// noise, or audio on a type this side does not expect).
+    pub other_payload_type: u64,
+    pub last_other_payload_type: Option<u8>,
+    /// Audio packets decoded, and how many of those were digital silence.
+    pub decoded_frames: u64,
+    pub silent_frames: u64,
+    pub decode_failures: u64,
+    /// Where the last datagram came from.
+    pub last_rx_source: Option<String>,
 }
 
 impl From<rtp_engine::RtpStats> for RtpStats {
     fn from(s: rtp_engine::RtpStats) -> Self {
+        let rx = s.rx;
         Self {
+            rx_datagrams: rx.datagrams,
+            srtp_auth_failures: rx.srtp_auth_failures,
+            srtp_replays: rx.srtp_replays,
+            other_payload_type: rx.other_payload_type,
+            last_other_payload_type: rx.last_other_payload_type,
+            decoded_frames: rx.decoded_frames,
+            silent_frames: rx.silent_frames,
+            decode_failures: rx.decode_failures,
+            last_rx_source: rx.last_source.map(|a| a.to_string()),
             packets_sent: s.packets_sent,
             packets_received: s.packets_received,
             bytes_sent: s.bytes_sent,
@@ -544,5 +571,97 @@ mod sdp_address_tests {
         ] {
             assert!(!is_private_network(ip(p)), "{p} should be public");
         }
+    }
+}
+
+/// A call's media against an in-process stand-in for the PBX relay, which
+/// terminates SRTP per leg: it decrypts what Aria sends with Aria's key and
+/// sends the far end's audio on a key, SSRC and sequence of its own, back to
+/// wherever Aria's packets came from. Needs audio devices, so `#[ignore]`d;
+/// run with `cargo test --lib relayed_srtp -- --ignored`.
+#[cfg(test)]
+mod relayed_srtp_tests {
+    use super::*;
+    use rtp_engine::codec::AudioEncoder;
+    use rtp_engine::srtp::SrtpContext;
+    use std::time::Duration;
+
+    /// The far end's audio after `relay_sends_with` keys it, through a
+    /// session that was told the relay's key is `relay_key_in_sdp`.
+    async fn relayed_call(relay_sends_with: &str, relay_key_in_sdp: &str) -> RtpStats {
+        let relay = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let (_, ours) = SrtpContext::generate().unwrap();
+        let sockets = allocate_rtp_sockets().await.unwrap();
+        let plan = MediaPlan {
+            local_port: sockets.port(),
+            remote: RemoteMedia {
+                addr: relay.local_addr().unwrap(),
+                audio: NegotiatedAudio {
+                    codec: CodecType::Opus,
+                    pt: 111,
+                },
+                srtp_key: Some(relay_key_in_sdp.to_owned()),
+            },
+            local_srtp_key: Some(ours.clone()),
+            input_device: None,
+            output_device: None,
+        };
+        let sdp = "v=0\r\nc=IN IP4 127.0.0.1\r\nm=audio 9 RTP/SAVP 111\r\n\
+                   a=rtpmap:111 opus/48000/2\r\n";
+        let started = start_call_media(&plan, Some(sockets), sdp).await.unwrap();
+
+        let mut from_aria = SrtpContext::from_base64(&ours).unwrap();
+        let mut to_aria = SrtpContext::from_base64(relay_sends_with).unwrap();
+        let mut encoder = rtp_engine::codec::OpusEncoder::new().unwrap();
+        let mut buf = [0u8; 2048];
+        let (n, aria) = relay.recv_from(&mut buf).await.unwrap();
+        from_aria
+            .unprotect_rtp(&buf[..n])
+            .expect("Aria's audio decrypts with Aria's key");
+        let (mut seq, mut ts) = (61_000u16, 1_234_567u32);
+        for frame in 0..100usize {
+            let pcm: Vec<i16> = (0..960)
+                .map(|i| {
+                    let t = (frame * 960 + i) as f32 / 48_000.0;
+                    ((t * 440.0 * std::f32::consts::TAU).sin() * 8_000.0) as i16
+                })
+                .collect();
+            let mut packet = rtp_engine::rtp::RtpHeader::new(111, seq, ts, 0x0bad_cafe).to_bytes();
+            encoder.encode(&pcm, &mut packet);
+            relay
+                .send_to(&to_aria.protect_rtp(&packet).unwrap(), aria)
+                .await
+                .unwrap();
+            seq = seq.wrapping_add(1);
+            ts = ts.wrapping_add(960);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let stats = started.session.get_stats();
+        started.session.stop();
+        stats
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs audio devices"]
+    async fn relayed_srtp_on_the_relays_own_key_and_ssrc_plays() {
+        let (_, relay_key) = SrtpContext::generate().unwrap();
+        let stats = relayed_call(&relay_key, &relay_key).await;
+        assert_eq!(stats.srtp_auth_failures, 0, "{stats:?}");
+        assert!(stats.decoded_frames >= 90, "{stats:?}");
+        assert!(stats.silent_frames < stats.decoded_frames / 2, "{stats:?}");
+    }
+
+    /// The far end on a key other than the one its SDP gave: every packet
+    /// arrives and is counted as an SRTP failure, none plays.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs audio devices"]
+    async fn relayed_srtp_on_another_key_is_counted_as_failing_srtp() {
+        let (_, relay_key) = SrtpContext::generate().unwrap();
+        let (_, sdp_key) = SrtpContext::generate().unwrap();
+        let stats = relayed_call(&relay_key, &sdp_key).await;
+        assert_eq!(stats.rx_datagrams, 100, "{stats:?}");
+        assert_eq!(stats.srtp_auth_failures, 100, "{stats:?}");
+        assert_eq!(stats.decoded_frames, 0, "{stats:?}");
     }
 }

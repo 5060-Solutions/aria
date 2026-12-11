@@ -24,6 +24,20 @@ export interface RtpStats {
   packetsLost: number;
   jitterMs: number;
   codecName: string;
+  /** Every datagram the RTP socket read, before SRTP. */
+  rxDatagrams: number;
+  /** Dropped: did not authenticate with the far end's key. */
+  srtpAuthFailures: number;
+  srtpReplays: number;
+  /** Packets on a payload type other than the call's audio. */
+  otherPayloadType: number;
+  lastOtherPayloadType: number | null;
+  /** Audio packets decoded, and how many were digital silence. */
+  decodedFrames: number;
+  silentFrames: number;
+  decodeFailures: number;
+  /** Where the last datagram came from. */
+  lastRxSource: string | null;
 }
 
 export interface CallStatusInfo {

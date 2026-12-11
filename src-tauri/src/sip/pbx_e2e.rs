@@ -655,9 +655,21 @@ async fn sdes_offer_is_answered_by_the_pbx() {
                     ep.label
                 );
                 eprintln!(
-                    "[{}] srtp_active={} sent {} received {} (0 received with srtp_active means \
-                     the PBX's relayed SRTP did not authenticate)",
-                    ep.label, status.srtp_active, stats.packets_sent, stats.packets_received
+                    "[{}] srtp_active={} sent {} received {}; rx: {} datagrams from {}, {} SRTP \
+                     auth failures, {} replays, {} other payload type, {} decoded ({} silent), \
+                     {} decode failures",
+                    ep.label,
+                    status.srtp_active,
+                    stats.packets_sent,
+                    stats.packets_received,
+                    stats.rx_datagrams,
+                    stats.last_rx_source.as_deref().unwrap_or("nowhere"),
+                    stats.srtp_auth_failures,
+                    stats.srtp_replays,
+                    stats.other_payload_type,
+                    stats.decoded_frames,
+                    stats.silent_frames,
+                    stats.decode_failures,
                 );
             }
 

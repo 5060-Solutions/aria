@@ -415,7 +415,19 @@
     "clearCallFilter": "Afficher tous les appels",
     "callOnly": "Appel {{tag}}",
     "jumpToNewest": "Aller au plus récent",
-    "transcriptionOn": "transcription intégrée"
+    "transcriptionOn": "transcription intégrée",
+    "rxDatagrams": "Datagrammes RX",
+    "srtpFailures": "Rejets SRTP",
+    "decodedFrames": "Décodés (silence)",
+    "otherPayloadType": "Autre payload",
+    "lastRxSource": "Dernier RX de",
+    "rxVerdict": {
+      "nothingArriving": "Aucun son de l’interlocuteur n’arrive sur cet appareil.",
+      "notDecrypting": "Le son arrive mais ne se déchiffre pas : l’interlocuteur n’utilise pas la clé qu’il a envoyée.",
+      "wrongPayloadType": "Le son arrive avec un type de payload que cet appel ne lit pas.",
+      "notDecoding": "Le son arrive mais ne se décode pas.",
+      "farEndSilent": "Le son arrive et est lu, mais c’est du silence : l’interlocuteur n’envoie aucun son."
+    }
   },
   "common": {
     "cancel": "Annuler",

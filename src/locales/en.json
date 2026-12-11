@@ -415,7 +415,19 @@
     "clearCallFilter": "Show every call",
     "callOnly": "Call {{tag}}",
     "jumpToNewest": "Jump to newest",
-    "transcriptionOn": "transcription built in"
+    "transcriptionOn": "transcription built in",
+    "rxDatagrams": "RX Datagrams",
+    "srtpFailures": "SRTP Drops",
+    "decodedFrames": "Decoded (Silent)",
+    "otherPayloadType": "Other Payload",
+    "lastRxSource": "Last RX From",
+    "rxVerdict": {
+      "nothingArriving": "No audio is reaching this device from the far end.",
+      "notDecrypting": "Audio arrives but does not decrypt: the far end is not using the key it sent.",
+      "wrongPayloadType": "Audio arrives on a payload type this call does not play.",
+      "notDecoding": "Audio arrives but does not decode.",
+      "farEndSilent": "Audio arrives and plays, but it is silence: the far end is sending no sound."
+    }
   },
   "common": {
     "cancel": "Cancel",

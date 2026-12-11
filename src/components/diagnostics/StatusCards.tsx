@@ -17,6 +17,7 @@ import TimerOutlinedIcon from "@mui/icons-material/TimerOutlined";
 import { useTranslation } from "react-i18next";
 import type { AccountStatus, CallStatusInfo, RtpStats } from "./types";
 import { registrationColor } from "./registrationColor";
+import { rxVerdict } from "../../utils/rxVerdict";
 
 function StatusDot({ color }: { color: string }) {
   return (
@@ -320,6 +321,7 @@ export function ActiveCallCard({ call }: { call: CallStatusInfo }) {
   const theme = useTheme();
   const stats = call.rtpStats;
   const hasStats = stats != null;
+  const verdict = stats ? rxVerdict(stats) : null;
 
   return (
     <SectionCard>
@@ -377,7 +379,41 @@ export function ActiveCallCard({ call }: { call: CallStatusInfo }) {
               value={formatBytes(stats.bytesReceived)}
               mono
             />
+            <StatRow
+              label={t("diagnostics.rxDatagrams")}
+              value={stats.rxDatagrams.toLocaleString()}
+              mono
+            />
+            <StatRow
+              label={t("diagnostics.srtpFailures")}
+              value={(stats.srtpAuthFailures + stats.srtpReplays).toLocaleString()}
+              mono
+            />
+            <StatRow
+              label={t("diagnostics.decodedFrames")}
+              value={`${stats.decodedFrames.toLocaleString()} (${stats.silentFrames.toLocaleString()})`}
+              mono
+            />
+            <StatRow
+              label={t("diagnostics.otherPayloadType")}
+              value={
+                stats.lastOtherPayloadType == null
+                  ? stats.otherPayloadType.toLocaleString()
+                  : `${stats.otherPayloadType.toLocaleString()} (${stats.lastOtherPayloadType})`
+              }
+              mono
+            />
           </Box>
+          <StatRow label={t("diagnostics.lastRxSource")} value={stats.lastRxSource ?? "-"} mono />
+          {verdict && (
+            <Typography
+              variant="caption"
+              role="status"
+              sx={{ display: "block", color: "warning.main", fontSize: "0.7rem", mt: 0.5 }}
+            >
+              {t(`diagnostics.rxVerdict.${verdict}`)}
+            </Typography>
+          )}
           <Divider sx={{ my: 0.5, opacity: 0.2 }} />
           <Box
             sx={{
