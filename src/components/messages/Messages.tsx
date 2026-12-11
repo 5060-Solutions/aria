@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Avatar,
   Badge,
   Box,
   Button,
@@ -41,6 +40,9 @@ import {
 } from "../../utils/messaging";
 import { formatVoicemailTime } from "../../utils/voicemail";
 import { Thread } from "./Thread";
+import { DirectoryAvatar } from "../contacts/DirectoryAvatar";
+import { useDirectoryPeople } from "../../hooks/useDirectory";
+import { directoryMatch } from "../../utils/callerDisplay";
 
 /**
  * Business texting on the active account: the numbers the extension may use,
@@ -56,6 +58,7 @@ export function Messages() {
   const defaultCountry = useAppStore((s) => s.defaultCountry);
   const account = accounts.find((a) => a.id === activeAccountId);
   const mailbox = useMemo(() => messagingMailboxFor(account), [account]);
+  const people = useDirectoryPeople(account?.id);
 
   const entry = useMessagingStore((s) => (mailbox ? s.byAccount[mailbox.accountId] : undefined));
   const readAt = useMessagingStore((s) => s.readAt);
@@ -140,13 +143,19 @@ export function Messages() {
 
   const row = (c: Conversation) => {
     const unread = isUnread(c, readAt[`${mailbox.accountId}|${inbox?.did_id}|${c.remote_number}`], entry?.baseline ?? "");
-    const label = personLabel(c.remote_number, contacts, defaultCountry);
+    const label = personLabel(c.remote_number, contacts, defaultCountry, people);
+    const person = directoryMatch(c.remote_number, contacts, people);
     return (
       <ListItemButton key={c.remote_number} onClick={() => pickNumber(c.remote_number)} sx={{ borderRadius: "16px", mb: 0.5, py: 1 }}>
         <ListItemAvatar>
-          <Avatar sx={{ width: 40, height: 40, bgcolor: alpha(theme.palette.primary.main, unread ? 0.18 : 0.08), color: "primary.main", fontSize: "0.9rem" }}>
+          <DirectoryAvatar
+            person={person}
+            accountId={mailbox.accountId}
+            alt={label}
+            sx={{ width: 40, height: 40, bgcolor: alpha(theme.palette.primary.main, unread ? 0.18 : 0.08), color: "primary.main", fontSize: "0.9rem" }}
+          >
             {label.replace(/[^\p{L}\p{N}]/gu, "").substring(0, 2).toUpperCase() || "#"}
-          </Avatar>
+          </DirectoryAvatar>
         </ListItemAvatar>
         <ListItemText
           primary={

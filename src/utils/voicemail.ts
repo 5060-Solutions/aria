@@ -1,4 +1,5 @@
 import type { Contact, SipAccount } from "../types/sip";
+import { directoryEntryFor, type DirectoryPerson } from "./directory";
 
 /** Which mailbox the backend should talk to: mirrors `voicemail::Mailbox`. */
 export interface Mailbox {
@@ -87,7 +88,11 @@ function sameNumber(a: string, b: string): boolean {
  * PBX recorded (a SIP URI reduced to its user part), else `null` for a
  * withheld or missing number (the UI shows "Unknown caller").
  */
-export function callerLabel(callerId: string, contacts: ReadonlyArray<Contact>): string | null {
+export function callerLabel(
+  callerId: string,
+  contacts: ReadonlyArray<Contact>,
+  people: ReadonlyArray<DirectoryPerson> = [],
+): string | null {
   // An internal caller arrives as `sip:1932@tenant.example`; the user part is
   // what a person recognises and what a call back dials.
   const id = uriUser(callerId.trim());
@@ -98,6 +103,9 @@ export function callerLabel(callerId: string, contacts: ReadonlyArray<Contact>):
       [uriUser(c.uri), c.phone ?? ""].some((candidate) => sameNumber(digits(candidate), wanted)),
     );
     if (match) return match.name;
+    // No contact of the user's own: the company directory's name.
+    const entry = directoryEntryFor(id, people);
+    if (entry?.display_name.trim()) return entry.display_name.trim();
   }
   return id;
 }

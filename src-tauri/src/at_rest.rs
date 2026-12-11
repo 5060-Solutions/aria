@@ -781,6 +781,9 @@ pub struct AtRest {
     /// One writer to the store at a time, so two saves of the same entry
     /// cannot interleave their temp files.
     store_lock: Mutex<()>,
+    /// Copies of PBX data (the company directory and its photos).
+    cache_dir: PathBuf,
+    cache_lock: Mutex<()>,
 }
 
 impl AtRest {
@@ -792,6 +795,8 @@ impl AtRest {
             key: Mutex::new(None),
             recording_lock: Mutex::new(()),
             store_lock: Mutex::new(()),
+            cache_dir: data_dir.join("cache"),
+            cache_lock: Mutex::new(()),
         }
     }
 
@@ -1269,6 +1274,97 @@ impl AtRest {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(AtRestError::io("removing stored data", &e)),
+        }
+    }
+
+    // ── The cache (copies of PBX data that can be fetched again) ──
+    //
+    // Kept apart from the store: only the backend names these entries, and an
+    // entry that cannot be opened is not loss to report but a copy to fetch
+    // again, so it is removed instead of set aside.
+
+    fn cache_path(&self, name: &str) -> Result<PathBuf, AtRestError> {
+        let ok = !name.is_empty()
+            && name.len() <= 128
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+        if !ok {
+            return Err(AtRestError::new(Code::Io, "not a cache entry name"));
+        }
+        Ok(self.cache_dir.join(format!("{name}.enc")))
+    }
+
+    fn cache_context(name: &str) -> Vec<u8> {
+        format!("cache:{name}").into_bytes()
+    }
+
+    /// A cached copy, or `None` when there is none or it cannot be opened
+    /// (which removes it). An error only when the key is out of reach.
+    pub fn cache_get(&self, name: &str) -> Result<Option<Vec<u8>>, AtRestError> {
+        let path = self.cache_path(name)?;
+        let _guard = self.cache_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut file = match File::open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(AtRestError::io("reading cached data", &e)),
+        };
+        let key = self.key()?;
+        let mut out = Vec::new();
+        match decrypt_stream(&key, &Self::cache_context(name), &mut file, &mut out) {
+            Ok(_) => Ok(Some(out)),
+            Err(e) if e.code == Code::Corrupt => {
+                drop(file);
+                let _ = std::fs::remove_file(&path);
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn cache_set(&self, name: &str, value: &[u8]) -> Result<(), AtRestError> {
+        let path = self.cache_path(name)?;
+        let io_err = |e: io::Error| AtRestError::io("caching data", &e);
+        let _guard = self.cache_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let key = self.key()?;
+        std::fs::create_dir_all(&self.cache_dir).map_err(io_err)?;
+        let tmp = tmp_path(&path);
+        let result = (|| {
+            let mut out = BufWriter::new(create_private(&tmp).map_err(io_err)?);
+            let mut input = value;
+            encrypt_stream(&key, &Self::cache_context(name), &mut input, &mut out)?;
+            out.flush().map_err(io_err)?;
+            drop(out);
+            replace(&tmp, &path).map_err(io_err)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
+    }
+
+    /// The names of the cached entries that start with `prefix`.
+    pub fn cache_list(&self, prefix: &str) -> Vec<String> {
+        let _guard = self.cache_lock.lock().unwrap_or_else(|p| p.into_inner());
+        std::fs::read_dir(&self.cache_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let stem = name.strip_suffix(".enc")?;
+                stem.starts_with(prefix).then(|| stem.to_string())
+            })
+            .collect()
+    }
+
+    pub fn cache_remove(&self, name: &str) -> Result<(), AtRestError> {
+        let path = self.cache_path(name)?;
+        let _guard = self.cache_lock.lock().unwrap_or_else(|p| p.into_inner());
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(AtRestError::io("removing cached data", &e)),
         }
     }
 
@@ -1856,6 +1952,30 @@ pub(crate) mod tests {
         );
         let raw = std::fs::read(dir.path().join("secure/contacts.enc")).unwrap();
         assert!(!raw.windows(5).any(|w| w == b"Alice"));
+    }
+
+    #[test]
+    fn a_cached_copy_round_trips_sealed_and_a_damaged_one_is_dropped() {
+        let (dir, _v, at_rest) = setup();
+        at_rest
+            .cache_set("directory-abc", b"{\"people\":[\"Alice\"]}")
+            .unwrap();
+        assert_eq!(
+            at_rest.cache_get("directory-abc").unwrap().as_deref(),
+            Some(&b"{\"people\":[\"Alice\"]}"[..])
+        );
+        let path = dir.path().join("cache/directory-abc.enc");
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!raw.windows(5).any(|w| w == b"Alice"));
+        // A copy sealed for another name does not open under this one.
+        std::fs::copy(&path, dir.path().join("cache/photo-x.enc")).unwrap();
+        assert_eq!(at_rest.cache_get("photo-x").unwrap(), None);
+        assert!(!dir.path().join("cache/photo-x.enc").exists());
+        at_rest.cache_remove("directory-abc").unwrap();
+        assert_eq!(at_rest.cache_get("directory-abc").unwrap(), None);
+        for bad in ["", "../secure/contacts", "A", "a/b", "a.b"] {
+            assert!(at_rest.cache_set(bad, b"x").is_err(), "{bad}");
+        }
     }
 
     #[test]

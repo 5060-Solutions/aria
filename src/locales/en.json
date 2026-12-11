@@ -773,5 +773,27 @@
     "confirmBody": "The data that cannot be opened (history, contacts and the recordings sealed with the missing key) is moved aside, not deleted, and no longer appears in Aria. Aria then creates a new key and continues. If the old key is ever restored, the moved files can be put back by hand.",
     "freshDone": "Started fresh. The unreadable data was moved aside, not deleted.",
     "freshFailed": "Could not start fresh: {{error}}"
+  },
+  "company": {
+    "title": "Company",
+    "personalTab": "My contacts",
+    "search": "Search the company...",
+    "empty": "No one is listed in the company directory yet.",
+    "call": "Call",
+    "callName": "Call {{name}}",
+    "message": "Message",
+    "messageName": "Message {{name}}",
+    "group": "Group"
+  },
+  "yourPhoto": {
+    "title": "Your photo",
+    "hint": "Coworkers see it when you call them. JPEG, PNG or WebP, up to 5 MB.",
+    "upload": "Upload",
+    "change": "Change",
+    "remove": "Remove",
+    "saving": "Saving your photo",
+    "wrongType": "Choose a JPEG, PNG or WebP picture.",
+    "tooLarge": "That picture is larger than 5 MB.",
+    "failed": "Could not save your photo: {{error}}"
   }
 }

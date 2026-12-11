@@ -49,6 +49,7 @@ import ContactsIcon from "@mui/icons-material/Contacts";
 import RecordVoiceOverIcon from "@mui/icons-material/RecordVoiceOver";
 import { Transcription } from "./Transcription";
 import { CallHandoff } from "./CallHandoff";
+import { YourPhoto } from "./YourPhoto";
 import { Ergonomics } from "./Ergonomics";
 import { LiveCaptions } from "./LiveCaptions";
 import { DataProtection } from "./DataProtection";
@@ -891,6 +892,8 @@ export function Settings() {
             </Box>
           );
         })}
+
+        <YourPhoto />
 
         {/* Disabled accounts section */}
         {accounts.filter(a => !a.enabled).length > 0 && (

@@ -1,6 +1,7 @@
 import type { CountryCode } from "libphonenumber-js";
 import { formatDisplayNumber } from "./phoneFormat";
 import type { Contact } from "../types/sip";
+import { directoryEntryFor, type DirectoryPerson } from "./directory";
 
 /** The user part of a SIP URI (or the whole thing when it has no `@`). */
 export function uriUser(uri: string): string {
@@ -29,6 +30,19 @@ export function contactForNumber(user: string, contacts: ReadonlyArray<Contact>)
   return contacts.find((c) => [uriUser(c.uri), c.phone ?? ""].some((v) => sameNumber(digits(v), wanted))) ?? null;
 }
 
+/**
+ * The company directory's entry for a number, unless one of the user's own
+ * contacts has it: a personal contact always wins.
+ */
+export function directoryMatch(
+  user: string,
+  contacts: ReadonlyArray<Contact>,
+  people: ReadonlyArray<DirectoryPerson>,
+): DirectoryPerson | null {
+  if (people.length === 0 || contactForNumber(user, contacts)) return null;
+  return directoryEntryFor(user, people);
+}
+
 export interface CallerDisplay {
   /** The big line: a name when one is known, else the number. */
   primary: string;
@@ -36,6 +50,12 @@ export interface CallerDisplay {
   secondary: string | null;
   /** The caller sent no usable number (anonymous, restricted, empty). */
   withheld: boolean;
+  /**
+   * The company directory's entry for the number, when no personal contact
+   * has it (a contact always wins): its photo goes on the avatar. Absent
+   * when there is none.
+   */
+  entry?: DirectoryPerson;
 }
 
 const WITHHELD = new Set(["", "unknown", "anonymous", "restricted", "unavailable", "private", "withheld"]);
@@ -43,9 +63,10 @@ const WITHHELD = new Set(["", "unknown", "anonymous", "restricted", "unavailable
 /**
  * What the call screen says about the far end. Never the host: a SIP
  * address is for the Diagnostics window, not for the person on the call.
- * A display name from the PBX wins, then a matching contact, then the
- * number formatted for reading; an extension or a withheld id stays as it
- * is.
+ * With a personal contact for the number, a display name from the PBX wins,
+ * then the contact's name. Without one, the company directory's name wins,
+ * then the PBX's. Otherwise the number formatted for reading; an extension
+ * or a withheld id stays as it is.
  */
 export function callerDisplay(
   call: { remoteUri: string; remoteName?: string | null },
@@ -53,6 +74,8 @@ export function callerDisplay(
   defaultCountry: CountryCode,
   /** What to call a caller who sent no number; the raw id when not given. */
   unknownLabel?: string,
+  /** The company directory of the call's account. */
+  people: ReadonlyArray<DirectoryPerson> = [],
 ): CallerDisplay {
   const user = uriUser(call.remoteUri.trim());
   const sent = call.remoteName?.trim() ?? "";
@@ -63,10 +86,13 @@ export function callerDisplay(
   }
   const number = formatNumber(user, defaultCountry);
   // A "name" that is the number again (what some PBXes send) is not a name.
-  const name =
-    sent && digits(sent) !== digits(user) ? sent : (contactForNumber(user, contacts)?.name ?? null);
-  if (name) return { primary: name, secondary: number, withheld: false };
-  return { primary: number, secondary: null, withheld: false };
+  const sentName = sent && digits(sent) !== digits(user) ? sent : null;
+  const contact = contactForNumber(user, contacts);
+  const entry = contact ? null : directoryEntryFor(user, people);
+  const name = contact ? (sentName ?? contact.name) : (entry?.display_name.trim() || sentName);
+  const found = entry ? { entry } : {};
+  if (name) return { primary: name, secondary: number, withheld: false, ...found };
+  return { primary: number, secondary: null, withheld: false, ...found };
 }
 
 /**

@@ -3,6 +3,7 @@ import type { SipAccount } from "../types/sip";
 import type { Contact } from "../types/sip";
 import { formatDisplayNumber, storedDefaultCountry } from "./phoneFormat";
 import { callerLabel, mailboxFor, type Mailbox } from "./voicemail";
+import type { DirectoryPerson } from "./directory";
 
 /** Business texting reaches the PBX the way visual voicemail does. */
 export const messagingMailboxFor: (account: SipAccount | undefined | null) => Mailbox | null = mailboxFor;
@@ -252,8 +253,13 @@ export function newInbound(prev: ReadonlyArray<Conversation> | undefined, next: 
 }
 
 /** What to call someone: a contact's name, else their formatted number. */
-export function personLabel(number: string, contacts: ReadonlyArray<Contact>, defaultCountry?: string): string {
-  const label = callerLabel(number, contacts);
+export function personLabel(
+  number: string,
+  contacts: ReadonlyArray<Contact>,
+  defaultCountry?: string,
+  people: ReadonlyArray<DirectoryPerson> = [],
+): string {
+  const label = callerLabel(number, contacts, people);
   return !label || label === number ? formatNumber(number, defaultCountry) : label;
 }
 

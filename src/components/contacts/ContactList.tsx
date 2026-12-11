@@ -21,6 +21,8 @@ import {
   Button,
   Chip,
   Tooltip,
+  Tabs,
+  Tab,
 } from "@mui/material";
 import CallIcon from "@mui/icons-material/Call";
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
@@ -37,6 +39,8 @@ import type { Contact, PresenceState } from "../../types/sip";
 import { usePresenceReported } from "../../hooks/usePresence";
 import { dialUri } from "../../utils/sipUri";
 import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
+import { CompanyList } from "./CompanyList";
+import { useAccountDirectory } from "../../hooks/useDirectory";
 
 const inputSx = {
   "& .MuiOutlinedInput-root": {
@@ -426,6 +430,12 @@ export function ContactList() {
   const activeAccount = accounts.find((a) => a.id === activeAccountId);
 
   const [search, setSearch] = useState("");
+  // The Company list is there once the PBX has a directory for the account;
+  // a PBX without the route (or one not reached yet) shows contacts alone.
+  const directory = useAccountDirectory();
+  const hasCompany = directory?.status === "ready";
+  const [tab, setTab] = useState<"personal" | "company">("personal");
+  const showCompany = hasCompany && tab === "company";
   // A contact the search palette chose: the list filters to it. Applied while
   // rendering, as React documents for state that follows a changed input, and
   // the request is cleared from the store afterwards.
@@ -434,7 +444,10 @@ export function ContactList() {
   const [seenFocus, setSeenFocus] = useState<FocusRequest | null>(null);
   if (focus !== seenFocus) {
     setSeenFocus(focus);
-    if (focus?.view === "contacts") setSearch(focus.query);
+    if (focus?.view === "contacts") {
+      setSearch(focus.query);
+      setTab("personal");
+    }
   }
   useEffect(() => {
     if (focus?.view === "contacts") clearFocus();
@@ -564,7 +577,7 @@ export function ContactList() {
             {t("contacts.title")}
           </Typography>
           <Chip
-            label={contacts.length}
+            label={showCompany ? (directory?.people.length ?? 0) : contacts.length}
             size="small"
             sx={{
               height: 22,
@@ -576,10 +589,22 @@ export function ContactList() {
           />
         </Box>
 
+        {hasCompany && (
+          <Tabs
+            value={tab}
+            onChange={(_, v: "personal" | "company") => setTab(v)}
+            variant="fullWidth"
+            sx={{ minHeight: 36, mb: 1.5, "& .MuiTab-root": { minHeight: 36, textTransform: "none", fontSize: "0.85rem" } }}
+          >
+            <Tab value="personal" label={t("company.personalTab")} />
+            <Tab value="company" label={t("company.title")} />
+          </Tabs>
+        )}
+
         {/* Search */}
         <TextField
           size="small"
-          placeholder={t("contacts.search")}
+          placeholder={showCompany ? t("company.search") : t("contacts.search")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           fullWidth
@@ -609,7 +634,9 @@ export function ContactList() {
       </Box>
 
       {/* Contact list */}
-      {filtered.length === 0 ? (
+      {showCompany ? (
+        <CompanyList people={directory?.people ?? []} search={search} />
+      ) : filtered.length === 0 ? (
         <Box
           sx={{
             flex: 1,
@@ -705,6 +732,7 @@ export function ContactList() {
       )}
 
       {/* FAB */}
+      {!showCompany && (
       <Fab
         color="primary"
         size="medium"
@@ -719,6 +747,7 @@ export function ContactList() {
       >
         <PersonAddIcon />
       </Fab>
+      )}
 
       {/* Add dialog */}
       <ContactDialog

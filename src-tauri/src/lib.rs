@@ -8,6 +8,7 @@ mod captions;
 mod commands;
 mod desktop_context;
 mod diagnostics_window;
+mod directory;
 mod focus;
 mod headset;
 #[cfg(test)]
@@ -245,6 +246,7 @@ pub fn run() {
         .manage(audio_test_manager)
         .manage(std::sync::Arc::new(voicemail::VoicemailState::new()))
         .manage(messaging::MessagingLive::default())
+        .manage(std::sync::Arc::new(directory::DirectoryState::default()))
         .manage(headset::HeadsetControl::default())
         .manage(std::sync::Arc::new({
             let (scanner, advertiser) = ble::platform();
@@ -595,6 +597,11 @@ pub fn run() {
             commands::messaging_listen,
             commands::messaging_stop,
             commands::pbx_me_request,
+            commands::directory_cached,
+            commands::directory_refresh,
+            commands::directory_photo,
+            commands::me_photo_upload,
+            commands::me_photo_remove,
             commands::callmove_expect,
             commands::callmove_forget,
             commands::callmove_request_started,
