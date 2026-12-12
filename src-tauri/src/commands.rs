@@ -826,6 +826,15 @@ pub async fn get_registration_state(
     }))
 }
 
+/// Every account's registration state as the status chip should show it,
+/// read back by the frontend when the window comes forward.
+#[tauri::command]
+pub async fn sip_registration_states(
+    manager: State<'_, SipManager>,
+) -> Result<Vec<sip::RegistrationEvent>, String> {
+    Ok(manager.registration_states().await)
+}
+
 /// The step-by-step connection picture behind the status chip.
 #[tauri::command]
 pub async fn get_connection_report(
@@ -835,8 +844,8 @@ pub async fn get_connection_report(
     Ok(manager.connection_report(&account_id).await)
 }
 
-/// Probe registration health for all accounts.
-/// Sends an immediate OPTIONS ping; triggers reconnection on failure.
+/// Probe registration health for all accounts: reconnect after a sleep or a
+/// stranded registration, then an immediate OPTIONS ping; reconnect on failure.
 /// Called by frontend on wake from sleep, network online, or window re-focus.
 #[tauri::command]
 pub async fn probe_registration_health(manager: State<'_, SipManager>) -> Result<(), String> {

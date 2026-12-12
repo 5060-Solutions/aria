@@ -33,6 +33,10 @@ mod pbx_contract_tests;
 /// Issue #150: digest `opaque` and `stale=true` against a Telnyx-like server.
 mod telnyx_tests;
 
+/// The Mac sleeps or the app sits in the background: the registration must
+/// come back by itself, and the chip must say what is true.
+mod wake_tests;
+
 const REALM: &str = "voip_stack";
 const USER: &str = "ghostbook";
 const PASSWORD: &str = "correct-horse";
@@ -290,6 +294,8 @@ fn fast_timing() -> super::Timing {
         options_wait: Duration::from_secs(5),
         max_wait: Duration::from_secs(2),
         no_answer: Duration::from_secs(30),
+        watchdog_tick: Duration::from_millis(100),
+        stuck_slack: Duration::from_millis(300),
     }
 }
 

@@ -258,6 +258,29 @@ export async function reregister(accountId: string): Promise<void> {
 }
 
 /**
+ * Put the chips right from what the backend actually has. Events can be
+ * missed or overtaken while the window sits in the background (macOS
+ * suspends the web view), and the chip used to stay on whatever it last
+ * heard, "Connecting…" included, until the next event. Accounts the backend
+ * does not know yet are left alone: an attempt may be resolving DNS.
+ */
+export async function syncRegistrationStates(): Promise<void> {
+  const before = useAppStore.getState().accountStates;
+  const states = await invoke<RegistrationPayload[]>("sip_registration_states");
+  const store = useAppStore.getState();
+  for (const { accountId, state, error } of states) {
+    if (!store.accounts.some((a) => a.id === accountId)) continue;
+    const current = store.accountStates[accountId];
+    // An event (or an attempt the user started) landed while the backend
+    // was answering: it is newer than this snapshot.
+    if (current !== before[accountId]) continue;
+    if (current?.registrationState === state && current.registrationError === (error ?? null)) continue;
+    log.info("[register] Chip out of step with the backend; now", { accountId, state });
+    store.setAccountRegistrationState(accountId, state, error ?? undefined);
+  }
+}
+
+/**
  * The connection panel's "Unregister": sign the account out and leave it
  * out until the user registers it again (or the app restarts; the account
  * stays enabled). Nothing automatic brings it back: the retry loop is
@@ -551,6 +574,12 @@ export function useSipEvents() {
         const { accountId, state, error } = event.payload;
         log.info("[useSipEvents] Registration event received:", { accountId, state, error });
         useAppStore.getState().setAccountRegistrationState(accountId, state, error ?? undefined);
+
+        // Presence subscriptions held over a reconnect (a wake, a lost
+        // connection) are sent again once the account is back.
+        if (state === "registered") {
+          invoke("process_pending_resubscriptions").catch(() => {});
+        }
 
         // Auto-subscribe to presence for internal contacts after registration
         // success. The account stays marked only once the backend took the

@@ -299,6 +299,12 @@ pub(crate) struct Timing {
     /// How long an outbound call that has had a provisional response may go
     /// unanswered before it is cancelled.
     pub no_answer: std::time::Duration,
+    /// How often the connection watchdog looks for a sleep, a stall, or a
+    /// registration with nothing left running that can finish it.
+    pub watchdog_tick: std::time::Duration,
+    /// How long past Timer F a REGISTER may stay unresolved before the
+    /// watchdog takes it as stranded and reconnects.
+    pub stuck_slack: std::time::Duration,
 }
 
 impl Default for Timing {
@@ -313,6 +319,8 @@ impl Default for Timing {
             options_wait: std::time::Duration::from_secs(5),
             max_wait: srv::MAX_WAIT,
             no_answer: std::time::Duration::from_secs(180),
+            watchdog_tick: std::time::Duration::from_secs(5),
+            stuck_slack: std::time::Duration::from_secs(30),
         }
     }
 }
@@ -402,6 +410,20 @@ pub struct VoicemailStatusEvent {
     pub old_messages: u32,
 }
 
+/// How much longer than its tick the watchdog may take to come around before
+/// the gap counts as a sleep or a stall. App Nap delays timers by seconds,
+/// not by this much.
+const STALL_GAP: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The connection watchdog's memory between rounds.
+#[derive(Default)]
+pub(crate) struct Watchdog {
+    /// The monotonic and wall clocks at the last round.
+    last: Option<(std::time::Instant, std::time::SystemTime)>,
+    /// Per account in Registering: the CSeq it was at and since when.
+    registering: HashMap<String, (u32, std::time::Instant)>,
+}
+
 /// Manager state with multi-account support
 ///
 /// Each account has its own independent state including registration,
@@ -431,6 +453,8 @@ pub(crate) struct ManagerState {
     /// `AccountState` so a failure before the account exists (DNS, a refused
     /// connect) and the attempt after an unregister both have somewhere to go.
     pub(crate) connection_reports: HashMap<String, connection::ConnectionReport>,
+    /// What the connection watchdog saw last time it looked.
+    pub(crate) watchdog: Watchdog,
 
     // === Audio device preferences ===
     /// Preferred input (microphone) device name (None = system default)
@@ -452,6 +476,10 @@ pub(crate) struct ManagerState {
     /// header from the registrar is believed. The loopback harness has no TLS.
     #[cfg(test)]
     pub(crate) trust_plain_transport: bool,
+    /// Tests only: added to the wall clock, to stand for time the Mac spent
+    /// asleep (the monotonic clock does not count it).
+    #[cfg(test)]
+    pub(crate) wall_skew: std::time::Duration,
 }
 
 /// Save the recording in progress on `media`, if any, and queue it for
@@ -824,11 +852,14 @@ impl SipManager {
                 diagnostic_store: Arc::new(diagnostics::DiagnosticStore::new(500)),
                 transactions: Arc::new(transaction::Transactions::default()),
                 connection_reports: HashMap::new(),
+                watchdog: Watchdog::default(),
                 preferred_input_device: None,
                 preferred_output_device: None,
                 recordings_dir: None,
                 #[cfg(test)]
                 trust_plain_transport: false,
+                #[cfg(test)]
+                wall_skew: std::time::Duration::ZERO,
             })),
             event_tx,
             background_tasks: Arc::new(std::sync::Once::new()),
@@ -856,6 +887,7 @@ impl SipManager {
             // every `register()` call and never stopped.
             self.start_session_timer();
             self.start_subscribe_refresh_timer();
+            self.start_connection_watchdog();
         });
     }
 
@@ -885,6 +917,123 @@ impl SipManager {
                 }
             }
         });
+    }
+
+    /// Look after the connections every few seconds; see [`Self::check_connections`].
+    fn start_connection_watchdog(&self) {
+        let (state, event_tx) = (self.state.clone(), self.event_tx.clone());
+        tokio::spawn(async move {
+            // The first round only takes the clocks, so a sleep before the
+            // first tick is measured from here.
+            Self::check_connections(&state, &event_tx).await;
+            loop {
+                let tick = state.read().await.timing.watchdog_tick;
+                tokio::time::sleep(tick).await;
+                Self::check_connections(&state, &event_tx).await;
+            }
+        });
+    }
+
+    /// Recover what the account timers cannot.
+    ///
+    /// - After a sleep (the wall clock moved on while the monotonic one, which
+    ///   every SIP timer runs on, did not) or a long stall, the registrar has
+    ///   most likely dropped the binding and the connection may be dead
+    ///   without anything having said so. Every registered account without a
+    ///   call gets a new connection and registers again at once. Waiting for
+    ///   the refresh timer meant waiting out the sleep a second time.
+    /// - An account in Registering whose REGISTER has had Timer F and more to
+    ///   resolve has nothing left running that will finish it, and is
+    ///   reconnected. It used to stay "Connecting…" until the app restarted.
+    pub(crate) async fn check_connections(
+        state: &Arc<RwLock<ManagerState>>,
+        event_tx: &mpsc::UnboundedSender<SipEvent>,
+    ) {
+        let (gap, stranded, stale) = {
+            let mut s = state.write().await;
+            let now = std::time::Instant::now();
+            #[cfg(test)]
+            let wall = std::time::SystemTime::now() + s.wall_skew;
+            #[cfg(not(test))]
+            let wall = std::time::SystemTime::now();
+            let timing = s.timing;
+            let gap = s
+                .watchdog
+                .last
+                .replace((now, wall))
+                .and_then(|(mono, then)| {
+                    let gap = now
+                        .saturating_duration_since(mono)
+                        .max(wall.duration_since(then).unwrap_or_default());
+                    (gap > timing.watchdog_tick + STALL_GAP).then_some(gap)
+                });
+            let limit = timing.timer_f + timing.stuck_slack;
+            let mut watching = std::mem::take(&mut s.watchdog.registering);
+            let mut still = HashMap::new();
+            let mut stranded = Vec::new();
+            let mut stale = Vec::new();
+            for (id, a) in &s.accounts {
+                if a.unregistering || emergency_call_active(a) {
+                    continue;
+                }
+                let status = a.registration.status();
+                if status == RegistrationState::Registering {
+                    let cseq = a.registration.current_cseq();
+                    match watching.remove(id) {
+                        Some((seen, since)) if seen == cseq => {
+                            if now.saturating_duration_since(since) > limit {
+                                stranded.push((id.clone(), a.timer_generation));
+                                continue;
+                            }
+                            still.insert(id.clone(), (seen, since));
+                        }
+                        _ => {
+                            still.insert(id.clone(), (cseq, now));
+                        }
+                    }
+                }
+                let busy = a.calls.iter().any(|c| !c.is_ended());
+                if gap.is_some()
+                    && !busy
+                    && matches!(
+                        status,
+                        RegistrationState::Registered | RegistrationState::Registering
+                    )
+                {
+                    stale.push((id.clone(), a.timer_generation));
+                }
+            }
+            s.watchdog.registering = still;
+            (gap, stranded, stale)
+        };
+        if let Some(gap) = gap {
+            log::warn!(
+                "{} s went by between watchdog rounds (the computer slept or the app was \
+                 stalled); connecting {} account(s) afresh",
+                gap.as_secs(),
+                stale.len()
+            );
+        }
+        for (id, generation, stranded) in stranded
+            .into_iter()
+            .map(|(id, g)| (id, g, true))
+            .chain(stale.into_iter().map(|(id, g)| (id, g, false)))
+        {
+            // Skip an account something else has started over with since.
+            let unchanged = {
+                let s = state.read().await;
+                Self::account_current(&s, &id, generation)
+            };
+            if !unchanged {
+                continue;
+            }
+            if stranded {
+                log::warn!(
+                    "Registration for {id} has nothing in flight that can finish it; reconnecting"
+                );
+            }
+            Self::handle_transport_death(state.clone(), event_tx.clone(), id, true).await;
+        }
     }
 
     fn emit(&self, event: SipEvent) {
@@ -1041,7 +1190,7 @@ impl SipManager {
                             account_id
                         );
                         existing.adopt_config(&account);
-                        (false, Some(existing.registration.status()))
+                        (false, Some(chip_status(existing)))
                     }
                 }
                 _ => (false, None),
@@ -3289,6 +3438,21 @@ impl SipManager {
         }
     }
 
+    /// Every account's registration state, as the status chip should show
+    /// it. The frontend reads this back when the window comes forward, so a
+    /// chip left on an old state by an event it never saw is put right.
+    pub async fn registration_states(&self) -> Vec<RegistrationEvent> {
+        let s = self.state.read().await;
+        s.accounts
+            .values()
+            .map(|a| RegistrationEvent {
+                account_id: a.config.id.clone(),
+                state: chip_status(a),
+                error: a.registration.error_reason().map(str::to_owned),
+            })
+            .collect()
+    }
+
     pub async fn get_diagnostics(&self) -> Vec<DiagnosticLog> {
         let s = self.state.read().await;
         s.diagnostic_store.get_all().await
@@ -3407,6 +3571,9 @@ impl SipManager {
     /// If the send fails, triggers transport death and reconnection.
     /// Called by the frontend on wake from sleep, network online, or window re-focus.
     pub async fn probe_registration_health(&self) {
+        // A wake is usually why this is called: catch it now rather than at
+        // the watchdog's next round.
+        Self::check_connections(&self.state, &self.event_tx).await;
         let accounts_to_probe: Vec<(
             String,
             AccountConfig,
@@ -3487,7 +3654,13 @@ impl SipManager {
                 .clone()
                 .or_else(|| s.accounts.keys().next().cloned());
             if let Some(ref aid) = aid {
-                if let Some(account) = s.get_account_mut(aid) {
+                // Only once registered: taken while the account is still
+                // reconnecting, every one failed with "Not registered" and
+                // the list was gone. The registration event asks again.
+                if let Some(account) = s
+                    .get_account_mut(aid)
+                    .filter(|a| a.registration.status() == RegistrationState::Registered)
+                {
                     std::mem::take(&mut account.pending_resubscriptions)
                 } else {
                     Vec::new()
@@ -4205,6 +4378,13 @@ impl SipManager {
                     Self::start_account_timers(state, event_tx, account_id, generation);
                     return;
                 }
+                Err(e) if e.superseded => {
+                    log::info!(
+                        "Reconnect loop for {} stopping — a newer reconnect took over",
+                        account_id
+                    );
+                    return;
+                }
                 Err(e) => {
                     log::warn!(
                         "Reconnect attempt {} failed for {}: {}",
@@ -4342,6 +4522,7 @@ impl SipManager {
                 return Err(ConnectFailure {
                     message: "an emergency call is in progress".into(),
                     wait: Some(std::time::Duration::from_secs(1)),
+                    superseded: false,
                 });
             }
         }
@@ -4426,7 +4607,51 @@ impl SipManager {
             error: None,
         }));
 
-        send_register(state, event_tx, account_id, None).await?;
+        if let Err(e) = send_register(state, event_tx, account_id, None).await {
+            // Back to reconnecting, so the loop tries again. Left registering,
+            // the loop saw a state it did not own and stopped, and nothing was
+            // left that could finish the registration: the chip stayed on
+            // "Connecting…" for good. Just after a wake the socket opens and
+            // the send fails, with no route yet.
+            let ours = {
+                let mut s = state.write().await;
+                match s.accounts.get_mut(account_id) {
+                    Some(a) if a.timer_generation == generation => {
+                        a.registration.transport_lost();
+                        a.transport = None;
+                        a.timer_generation += 1;
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if !ours {
+                // Something else (the watchdog, the user) has already started
+                // over with this account; leave it to that.
+                return Err(ConnectFailure {
+                    message: format!("REGISTER could not be sent: {e}"),
+                    wait: None,
+                    superseded: true,
+                });
+            }
+            let detail = format!("REGISTER could not be sent: {e}");
+            with_report(state, event_tx, account_id, |r| {
+                r.failed(
+                    connection::StepKind::Register,
+                    connection::FailureKind::Unreachable,
+                    detail.clone(),
+                    None,
+                );
+                r.outcome = connection::Outcome::Reconnecting;
+            })
+            .await;
+            let _ = event_tx.send(SipEvent::RegistrationChanged(RegistrationEvent {
+                account_id: account_id.to_string(),
+                state: RegistrationState::Reconnecting,
+                error: Some("Connection lost — reconnecting...".into()),
+            }));
+            return Err(detail.into());
+        }
         log::info!(
             "Sent reconnect REGISTER for {} to {}",
             account_id,
@@ -4528,6 +4753,8 @@ struct Connected {
 struct ConnectFailure {
     message: String,
     wait: Option<std::time::Duration>,
+    /// Another reconnect has taken the account over: this loop must stop.
+    superseded: bool,
 }
 
 impl From<String> for ConnectFailure {
@@ -4535,6 +4762,7 @@ impl From<String> for ConnectFailure {
         Self {
             message,
             wait: None,
+            superseded: false,
         }
     }
 }
@@ -4651,6 +4879,7 @@ async fn resolve_and_connect(
                 return Err(ConnectFailure {
                     message,
                     wait: Some(wait),
+                    superseded: false,
                 });
             }
         };
@@ -5201,6 +5430,16 @@ async fn register_timed_out(
                 error,
             }));
         }
+    }
+}
+
+/// The state the status chip should show for `account`. A refresh in flight
+/// is still a registered account: the binding stands until the refresh
+/// fails, and a failure moves it to reconnecting.
+fn chip_status(account: &AccountState) -> RegistrationState {
+    match account.registration.status() {
+        RegistrationState::Registering if account.refreshing => RegistrationState::Registered,
+        status => status,
     }
 }
 
