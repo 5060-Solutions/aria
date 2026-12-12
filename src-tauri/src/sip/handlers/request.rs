@@ -379,6 +379,11 @@ pub async fn handle_incoming_request(
                 if let Some(path) = recording_path {
                     ended = ended.with_recording_path(path);
                 }
+                // The PBX moved the call to another of the person's devices:
+                // the app says "Moved to", not "Call ended".
+                if let Some(reason) = crate::sip::call_move::bye_reason(text) {
+                    ended = ended.with_reason(reason);
+                }
                 let _ = event_tx.send(SipEvent::CallStateChanged(ended));
             }
         }

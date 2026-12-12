@@ -111,6 +111,7 @@ impl CallEventPayload {
             caller_attest: None,
             originate_id: None,
             originate_to: None,
+            sip_status: None,
         }
     }
 
@@ -141,6 +142,7 @@ impl CallEventPayload {
             caller_attest: None,
             originate_id: None,
             originate_to: None,
+            sip_status: None,
         }
     }
 
@@ -167,6 +169,12 @@ impl CallEventPayload {
     pub fn with_move(mut self, move_id: impl Into<String>, auto_answer: bool) -> Self {
         self.move_id = Some(move_id.into());
         self.move_auto_answer = Some(auto_answer);
+        self
+    }
+
+    /// The final SIP status that ended an outgoing call.
+    pub fn with_sip_status(mut self, status: u16) -> Self {
+        self.sip_status = Some(status);
         self
     }
 
@@ -258,6 +266,10 @@ pub struct CallEventPayload {
     /// With `originate_id`: the number it will call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub originate_to: Option<String>,
+    /// On "ended" for an outgoing call the far end refused: the final SIP
+    /// status (a pull's 404, 491, 488...), so the app can act on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sip_status: Option<u16>,
 }
 
 /// Protocol timers.
@@ -1849,6 +1861,51 @@ impl SipManager {
         account_id: Option<&str>,
         call_id_override: Option<String>,
     ) -> Result<String, String> {
+        self.dial(uri, account_id, call_id_override, None).await
+    }
+
+    /// Pull call `pull_id` (the PBX's id of a call on another of the
+    /// person's devices) to this device: an INVITE to `*11` carrying
+    /// `X-Aria-Pull`, placed under `call_id` like `make_call_with_id`. The PBX
+    /// answers it at once; a refusal ends the call with its status in
+    /// `sip_status` (404, 491, 488, 403, 400).
+    pub async fn pull_call(
+        &self,
+        account_id: Option<&str>,
+        call_id: &str,
+        pull_id: &str,
+    ) -> Result<String, String> {
+        let pull_id = call_move::checked_pull_id(pull_id)?.to_string();
+        let call_id = uuid::Uuid::parse_str(call_id)
+            .map_err(|_| "Call id must be a UUID".to_string())?
+            .to_string();
+        let uri = {
+            let s = self.state.read().await;
+            if s.find_call(&call_id).is_some() {
+                return Err("Call id already in use".into());
+            }
+            let aid = match account_id {
+                Some(id) => id.to_string(),
+                None => s
+                    .active_account_id
+                    .clone()
+                    .or_else(|| s.accounts.keys().next().cloned())
+                    .ok_or("No account configured")?,
+            };
+            let account = s.get_account(&aid).ok_or("Account not found")?;
+            format!("sip:{}@{}", call_move::PULL_TARGET, account.config.domain)
+        };
+        self.dial(&uri, account_id, Some(call_id), Some(pull_id))
+            .await
+    }
+
+    async fn dial(
+        &self,
+        uri: &str,
+        account_id: Option<&str>,
+        call_id_override: Option<String>,
+        pull_id: Option<String>,
+    ) -> Result<String, String> {
         let (account_config, local_addr, server_addr, transport, aid, public_addr) = {
             let s = self.state.read().await;
             let aid = match account_id {
@@ -1877,6 +1934,7 @@ impl SipManager {
                             transport,
                             public,
                             call_id_override,
+                            pull_id,
                         )
                         .await;
                 }
@@ -1904,6 +1962,7 @@ impl SipManager {
             transport,
             public_addr,
             call_id_override,
+            pull_id,
         )
         .await
     }
@@ -2011,6 +2070,7 @@ impl SipManager {
         transport: SipTransport,
         public_addr: Option<SocketAddr>,
         call_id_override: Option<String>,
+        pull_id: Option<String>,
     ) -> Result<String, String> {
         let call_id = builder::generate_call_id();
         let from_tag = builder::generate_tag();
@@ -2033,7 +2093,8 @@ impl SipManager {
             Some(server_addr.ip()),
         );
         let public_ip = Some(sdp_ip.to_string());
-        let (invite, local_srtp_key) = builder::build_invite_with_public_ip(
+        let pull_header = pull_id.as_deref().map(|id| (call_move::PULL_HEADER, id));
+        let (invite, local_srtp_key) = builder::build_invite_with_headers(
             &account_config,
             uri,
             local_addr,
@@ -2043,6 +2104,7 @@ impl SipManager {
             &from_tag,
             None,
             public_ip.as_deref(),
+            pull_header.as_slice(),
         );
 
         let branch = extract_via_branch(&invite).unwrap_or_default();
@@ -2053,6 +2115,8 @@ impl SipManager {
         call.local_srtp_key = local_srtp_key;
         // The address this offer carries; the authenticated retry reuses it.
         call.sdp_public_ip = Some(sdp_ip);
+        // And the pull it names, which the retry must name too.
+        call.pull_id = pull_id;
         // Held until the answer's media starts on them (#93).
         call.reserved_rtp = Some(rtp_sockets);
         if let Some(id) = call_id_override {

@@ -6,6 +6,7 @@ import { ensureBound } from "../utils/pbxBinding";
 import { notifyError, useToastStore } from "./toastStore";
 import { useAppStore } from "./appStore";
 import type { Mailbox } from "../utils/voicemail";
+import { playHandoffChirp } from "../audio/handoffChirp";
 import {
   DEFAULT_HANDOFF,
   MOVE_STATUS_POLL_MS,
@@ -36,6 +37,11 @@ import {
   type HandoffSuggestion,
   type MovedTo,
   type PendingMove,
+  type PullOutcome,
+  PULL_RETRY_MS,
+  PULL_TIMEOUT_MS,
+  afterPull,
+  movedAway,
   withSipInstance,
 } from "../utils/callMove";
 
@@ -65,6 +71,11 @@ function stopMoveTimers() {
   moveTimers = null;
 }
 
+/** The pull waiting for its call's outcome: the call's id here, the call it pulls, and who to tell. */
+let pullWaiter: { localId: string; call: ActiveElsewhereCall; resolve: (o: PullOutcome) => void } | null = null;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 interface CallMoveState {
   /** The account everything below belongs to; another account starts empty. */
   accountId: string | null;
@@ -79,6 +90,10 @@ interface CallMoveState {
   pending: PendingMove | null;
   /** Set when the PBX moved this device's call away: the device it went to. */
   movedTo: MovedTo | null;
+  /** When "Moved to" was last said for a leg here, so the BYE and the event do not both say it. */
+  movedSaid: MovedTo | null;
+  /** "Move here" by pull is running (with any retry or fallback): the call being pulled. */
+  pulling: string | null;
   suggestion: HandoffSuggestion | null;
   handoff: HandoffSettings;
   handoffLoaded: boolean;
@@ -96,7 +111,18 @@ interface CallMoveState {
   ensureCurrent: (mailbox: Mailbox, fresh?: boolean) => Promise<string | null>;
   /** Ask the PBX to move `callId` to the device `toRegistrationId`. */
   move: (mailbox: Mailbox, call: ActiveElsewhereCall, toRegistrationId: string) => Promise<boolean>;
+  /** Bring the call here: a pull first, the API move when the PBX says the call is elsewhere (404). */
   moveHere: (mailbox: Mailbox, call: ActiveElsewhereCall) => Promise<boolean>;
+  /** The API move to this device (the PBX rings it with `X-Aria-Move`). */
+  moveHereByApi: (mailbox: Mailbox, call: ActiveElsewhereCall) => Promise<boolean>;
+  /** One pull attempt: resolves when the PBX answers or refuses it. */
+  pullOnce: (mailbox: Mailbox, call: ActiveElsewhereCall) => Promise<PullOutcome>;
+  /** The call a pull in flight is pulling, when `localId` is that pull's call here. */
+  pullFor: (localId: string) => ActiveElsewhereCall | null;
+  /** A state change of a pull's call (`connected`, `ended` with its SIP status). */
+  pullEvent: (localId: string, state: string, sipStatus?: number) => void;
+  /** Note that "Moved to" was said for leg `sipCallId`. */
+  noteMovedSaid: (sipCallId: string | null) => void;
   /** Watch a move to another device: polled and timed out like any pending move. */
   trackMove: (mailbox: Mailbox, callId: string, moveId: string, toThisDevice?: boolean, startedAt?: number | null) => void;
   beginPending: (callId: string, moveId: string, toThisDevice: boolean, startedAt: number | null) => void;
@@ -132,6 +158,8 @@ const EMPTY = {
   requesting: false,
   pending: null,
   movedTo: null,
+  movedSaid: null,
+  pulling: null,
   suggestion: null,
   handoff: DEFAULT_HANDOFF,
   handoffLoaded: false,
@@ -146,6 +174,10 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
   forAccount: (accountId) => {
     if (get().accountId === accountId) return;
     stopMoveTimers();
+    // A pull for the other account ends here; its call is that account's.
+    const w = pullWaiter;
+    pullWaiter = null;
+    w?.resolve({ kind: "error" });
     set({ ...EMPTY, accountId });
   },
 
@@ -221,6 +253,43 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
   },
 
   moveHere: async (mailbox, call) => {
+    if (get().requesting || get().pulling) return false;
+    // The banner says "Moving call..." from here until the call is here or
+    // the move failed, through a retry and the API fallback.
+    set({ pulling: call.id });
+    try {
+      let retried = false;
+      for (;;) {
+        const next = afterPull(await get().pullOnce(mailbox, call), retried);
+        if (next.kind === "done") {
+          playHandoffChirp();
+          return true;
+        }
+        if (next.kind === "retry") {
+          retried = true;
+          await sleep(PULL_RETRY_MS);
+          continue;
+        }
+        if (next.kind === "fallback") {
+          // No such call on the node that took the INVITE. In a cluster it
+          // may be on the other node, which the API reaches; a call no longer
+          // listed is simply gone.
+          await get().refreshCalls(mailbox);
+          if (!get().calls.some((c) => c.id === call.id)) {
+            notifyError(i18n.t("callMove.errNotFound"));
+            return false;
+          }
+          return await get().moveHereByApi(mailbox, call);
+        }
+        notifyError(i18n.t(next.key));
+        return false;
+      }
+    } finally {
+      set({ pulling: null });
+    }
+  },
+
+  moveHereByApi: async (mailbox, call) => {
     if (get().requesting) return false;
     const own = await get().ensureCurrent(mailbox, true);
     if (!own) {
@@ -229,6 +298,51 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
     }
     return get().move(mailbox, call, own);
   },
+
+  pullOnce: async (mailbox, call) => {
+    const localId = crypto.randomUUID();
+    const outcome = new Promise<PullOutcome>((resolve) => {
+      pullWaiter = { localId, call, resolve };
+    });
+    try {
+      await invoke("sip_pull_call", { accountId: mailbox.accountId, callId: localId, pullId: call.id });
+    } catch (e) {
+      log.warn("[callMove] pull not placed:", e);
+      // Its events may have come and gone already (a refusal before the
+      // INVITE went out ends the call at once): the outcome they gave wins.
+      if (pullWaiter?.localId === localId) {
+        pullWaiter = null;
+        return { kind: "error" };
+      }
+      return outcome;
+    }
+    const timer = setTimeout(() => {
+      if (pullWaiter?.localId !== localId) return;
+      get().pullEvent(localId, "timeout");
+      void invoke("sip_hangup", { callId: localId }).catch(() => {});
+    }, PULL_TIMEOUT_MS);
+    try {
+      return await outcome;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+
+  pullFor: (localId) => (pullWaiter?.localId === localId ? pullWaiter.call : null),
+
+  pullEvent: (localId, state, sipStatus) => {
+    const w = pullWaiter;
+    if (!w || w.localId !== localId) return;
+    let outcome: PullOutcome;
+    if (state === "connected") outcome = { kind: "connected" };
+    else if (state === "ended") outcome = { kind: "refused", status: sipStatus ?? null };
+    else if (state === "timeout") outcome = { kind: "timeout" };
+    else return;
+    pullWaiter = null;
+    w.resolve(outcome);
+  },
+
+  noteMovedSaid: (sipCallId) => set({ movedSaid: { label: "", at: Date.now(), sipCallId } }),
 
   expectMove: async (mailbox, callId, moveId, startedAt) => {
     // The store knows the move before the backend does: registering the id
@@ -363,9 +477,14 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
         .activeCalls.some((c) => c.state !== "ended" && (!sipCallId || !c.sipCallId || c.sipCallId === sipCallId));
       if (live) {
         set({ movedTo: { label, at: Date.now(), sipCallId } });
+      } else if (movedAway(get().movedSaid, Date.now(), sipCallId) !== null) {
+        // The BYE said so already (`X-Aria-Ended: moved`): once is enough.
+        set({ movedTo: null });
       } else {
         set({ movedTo: null });
+        get().noteMovedSaid(sipCallId);
         useToastStore.getState().show(i18n.t("callMove.movedTo", { device: label || i18n.t("callMove.anotherDevice") }), "info");
+        playHandoffChirp();
       }
       // The label may not be known yet: look the device list up.
       if (!label && mailbox) void get().loadDevices(mailbox);

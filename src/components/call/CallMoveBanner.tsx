@@ -30,6 +30,7 @@ export function CallMoveBanner() {
   const calls = useCallMoveStore((s) => s.calls);
   const current = useCallMoveStore((s) => s.current);
   const pending = useCallMoveStore((s) => s.pending);
+  const pulling = useCallMoveStore((s) => s.pulling);
   const suggestion = useCallMoveStore((s) => s.suggestion);
   const moveHere = useCallMoveStore((s) => s.moveHere);
   const move = useCallMoveStore((s) => s.move);
@@ -83,7 +84,8 @@ export function CallMoveBanner() {
   if (!call) return null;
   const who = remoteLabel(call);
   const device = call.device.label || t("callMove.anotherDevice");
-  const moving = pending !== null;
+  // A pull, its retry and the API fallback, then the fallback's pending move.
+  const moving = pending !== null || pulling !== null;
 
   return (
     <Box role="status" sx={{ ...bar, bgcolor: (th) => alpha(th.palette.primary.main, 0.08) }}>

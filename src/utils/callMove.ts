@@ -413,3 +413,61 @@ export function movedAway(moved: MovedTo | null, now: number, sipCallId: string 
   if (moved.sipCallId && sipCallId && moved.sipCallId !== sipCallId) return null;
   return moved.label;
 }
+
+/** How a pull (`*11` with `X-Aria-Pull`) ended. */
+export type PullOutcome =
+  /** The PBX answered: the call is on this computer now. */
+  | { kind: "connected" }
+  /** The PBX refused it with `status`, or ended it without one. */
+  | { kind: "refused"; status: number | null }
+  /** It could not be placed at all (not registered, no network). */
+  | { kind: "error" }
+  /** No answer within `PULL_TIMEOUT_MS`. */
+  | { kind: "timeout" };
+
+/** A pull the PBX is busy with (491) is tried once more after this long. */
+export const PULL_RETRY_MS = 1_000;
+/** The PBX answers a pull at once; one still unanswered after this long is given up. */
+export const PULL_TIMEOUT_MS = 10_000;
+
+/** What to do after a pull: done, fall back to the API move, retry, or say why it failed. */
+export type PullNext = { kind: "done" } | { kind: "fallback" } | { kind: "retry" } | { kind: "fail"; key: string };
+
+/**
+ * The rule after a pull. 404 means this node has no such call, which in a
+ * cluster may be the other node's: the API move reaches that one. 491 is a
+ * transfer or another move under way, tried once more (`retried` says it was).
+ */
+export function afterPull(outcome: PullOutcome, retried: boolean): PullNext {
+  switch (outcome.kind) {
+    case "connected":
+      return { kind: "done" };
+    case "refused":
+      switch (outcome.status) {
+        case 404:
+          return { kind: "fallback" };
+        case 491:
+          return retried ? { kind: "fail", key: "callMove.errPullBusy" } : { kind: "retry" };
+        case 488:
+          return { kind: "fail", key: "callMove.errPullMedia" };
+        case 403:
+          return { kind: "fail", key: "callMove.errPullForbidden" };
+        case 400:
+          return { kind: "fail", key: "callMove.errNotFound" };
+        default:
+          return { kind: "fail", key: "callMove.errGeneric" };
+      }
+    default:
+      return { kind: "fail", key: "callMove.errGeneric" };
+  }
+}
+
+/**
+ * The URI to show for a pulled call: the backend dialed `sip:*11@host`, and
+ * the call is with `number`. Same host, the original party's number.
+ */
+export function pulledRemoteUri(dialedUri: string, number: string): string {
+  if (!number) return dialedUri;
+  const m = /^(sips?:)[^@]*(@.*)$/i.exec(dialedUri);
+  return m ? `${m[1]}${number}${m[2]}` : `sip:${number}`;
+}

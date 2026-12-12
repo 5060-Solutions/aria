@@ -295,6 +295,35 @@ pub fn build_invite_with_public_ip(
     auth: Option<(&str, AuthHeaderType)>,
     public_ip: Option<&str>,
 ) -> (String, Option<String>) {
+    build_invite_with_headers(
+        account,
+        target_uri,
+        local_addr,
+        rtp_port,
+        call_id,
+        cseq,
+        from_tag,
+        auth,
+        public_ip,
+        &[],
+    )
+}
+
+/// As `build_invite_with_public_ip`, with extra header lines (`name`, `value`)
+/// the caller has already checked: a pull's `X-Aria-Pull`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_invite_with_headers(
+    account: &AccountConfig,
+    target_uri: &str,
+    local_addr: SocketAddr,
+    rtp_port: u16,
+    call_id: &str,
+    cseq: u32,
+    from_tag: &str,
+    auth: Option<(&str, AuthHeaderType)>,
+    public_ip: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) -> (String, Option<String>) {
     let transport_param = account.transport.param();
     let branch = generate_branch();
 
@@ -366,6 +395,9 @@ pub fn build_invite_with_public_ip(
     headers.push(rsip::headers::ContentType::new("application/sdp").into());
     headers.push(rsip::headers::Allow::new(ALLOW).into());
     headers.push(rsip::headers::UserAgent::new(user_agent()).into());
+    for (name, value) in extra_headers {
+        headers.push(rsip::Header::Other((*name).into(), (*value).into()));
+    }
 
     if let Some((auth_value, auth_type)) = auth {
         match auth_type {

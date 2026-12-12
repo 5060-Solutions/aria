@@ -105,6 +105,8 @@ enum InviteReply {
     PlainEarlyMediaUntilCancelled,
     /// No response to an INVITE at all.
     Silent,
+    /// This final status for every INVITE (a pull's 404, 491, 488...).
+    Refuse(u16),
 }
 
 /// Responses queued for the fake PBX to send: a status and extra headers.
@@ -764,6 +766,13 @@ async fn start_pbx_with_options(
                 "INVITE" if invite_reply == InviteReply::Silent => {
                     rec.lock().unwrap().invites.push(msg.clone());
                     continue;
+                }
+                "INVITE" if matches!(invite_reply, InviteReply::Refuse(_)) => {
+                    rec.lock().unwrap().invites.push(msg.clone());
+                    let InviteReply::Refuse(code) = invite_reply else {
+                        continue;
+                    };
+                    respond(&msg, code, "Refused", &[])
                 }
                 "INVITE" => {
                     rec.lock().unwrap().invites.push(msg.clone());

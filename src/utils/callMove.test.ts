@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   PENDING_MOVE_MS,
+  afterPull,
+  pulledRemoteUri,
   applyToCalls,
   callsElsewhere,
   contextToReport,
@@ -267,5 +269,32 @@ describe("the Bluetooth radio's status", () => {
     expect(bleHintFor({ ...none, advertisingProblem: "other" })).toBe("advertising");
     expect(bleHintFor({ ...none, scanProblem: "noRadio", advertisingProblem: "other" })).toBe("noRadio");
     expect(bleHintFor({ ...none, optedOut: true })).toBeNull();
+  });
+});
+
+describe("afterPull", () => {
+  it("is done when connected, falls back on 404, retries 491 once", () => {
+    expect(afterPull({ kind: "connected" }, false)).toEqual({ kind: "done" });
+    expect(afterPull({ kind: "refused", status: 404 }, false)).toEqual({ kind: "fallback" });
+    expect(afterPull({ kind: "refused", status: 491 }, false)).toEqual({ kind: "retry" });
+    expect(afterPull({ kind: "refused", status: 491 }, true)).toEqual({ kind: "fail", key: "callMove.errPullBusy" });
+  });
+
+  it("explains the other refusals", () => {
+    expect(afterPull({ kind: "refused", status: 488 }, false)).toEqual({ kind: "fail", key: "callMove.errPullMedia" });
+    expect(afterPull({ kind: "refused", status: 403 }, false)).toEqual({ kind: "fail", key: "callMove.errPullForbidden" });
+    expect(afterPull({ kind: "refused", status: 400 }, false)).toEqual({ kind: "fail", key: "callMove.errNotFound" });
+    expect(afterPull({ kind: "refused", status: null }, false)).toEqual({ kind: "fail", key: "callMove.errGeneric" });
+    expect(afterPull({ kind: "timeout" }, false)).toEqual({ kind: "fail", key: "callMove.errGeneric" });
+    expect(afterPull({ kind: "error" }, false)).toEqual({ kind: "fail", key: "callMove.errGeneric" });
+  });
+});
+
+describe("pulledRemoteUri", () => {
+  it("puts the original party's number in place of *11", () => {
+    expect(pulledRemoteUri("sip:*11@pbx.example", "+13035550100")).toBe("sip:+13035550100@pbx.example");
+    expect(pulledRemoteUri("sips:*11@pbx.example;transport=tls", "1002")).toBe("sips:1002@pbx.example;transport=tls");
+    expect(pulledRemoteUri("sip:*11@pbx.example", "")).toBe("sip:*11@pbx.example");
+    expect(pulledRemoteUri("garbage", "1002")).toBe("sip:1002");
   });
 });

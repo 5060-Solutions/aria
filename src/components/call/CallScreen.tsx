@@ -314,6 +314,8 @@ export function CallScreen() {
             ? activeCall.moveAuto
               ? t("callMove.moving")
               : t("callMove.movingFrom", { device: activeCall.moveFrom || t("callMove.anotherDevice") })
+            : activeCall.state === "ended" && activeCall.movedTo
+            ? t("callMove.movedTo", { device: activeCall.movedTo })
             : isOnHold
             ? t("call.onHold")
             : isConnected

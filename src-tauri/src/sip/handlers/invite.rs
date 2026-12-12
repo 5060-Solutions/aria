@@ -6,7 +6,7 @@ use tokio::sync::{mpsc, RwLock};
 
 use crate::sip::auth::{is_stale, DigestAuth, MAX_STALE_AUTH_RETRIES};
 use crate::sip::builder::{
-    self, build_ack, build_bye_with_routes, build_invite_with_public_ip, extract_all_headers,
+    self, build_ack, build_bye_with_routes, build_invite_with_headers, extract_all_headers,
     extract_header, extract_to_tag, extract_via_branch, parse_sdp_connection, AuthHeaderType,
 };
 use crate::sip::srtp_policy;
@@ -655,13 +655,10 @@ pub async fn handle_invite_response(
                     call.process(CallFSMEvent::Reject { status }),
                     TransitionResult::Ok
                 ) {
-                    let _ = event_tx.send(SipEvent::CallStateChanged(CallEvent::new(
-                        &account_id,
-                        &call_id,
-                        "ended",
-                        &remote_uri,
-                        "outbound",
-                    )));
+                    let _ = event_tx.send(SipEvent::CallStateChanged(
+                        CallEvent::new(&account_id, &call_id, "ended", &remote_uri, "outbound")
+                            .with_sip_status(status),
+                    ));
                 }
             }
         }
@@ -768,6 +765,7 @@ pub async fn handle_invite_response(
                             call.sdp_public_ip,
                             account.public_addr,
                             call.local_srtp_key.clone(),
+                            call.pull_id.clone(),
                         )
                     })
             };
@@ -785,9 +783,10 @@ pub async fn handle_invite_response(
                 offered_ip,
                 public_addr,
                 _existing_srtp_key,
+                pull_id,
             ) = match retry_data {
-                Some((aid, ac, Some(la), Some(sa), Some(t), ru, sci, ft, rp, oi, pa, sk)) => {
-                    (aid, ac, la, sa, t, ru, sci, ft, rp, oi, pa, sk)
+                Some((aid, ac, Some(la), Some(sa), Some(t), ru, sci, ft, rp, oi, pa, sk, pi)) => {
+                    (aid, ac, la, sa, t, ru, sci, ft, rp, oi, pa, sk, pi)
                 }
                 _ => return,
             };
@@ -842,7 +841,12 @@ pub async fn handle_invite_response(
                     })
                     .to_string(),
             );
-            let (invite, new_srtp_key) = build_invite_with_public_ip(
+            // A pull names its call again: the PBX reads the header on the
+            // INVITE it accepts, which is this one.
+            let pull_header = pull_id
+                .as_deref()
+                .map(|id| (crate::sip::call_move::PULL_HEADER, id));
+            let (invite, new_srtp_key) = build_invite_with_headers(
                 &account_config,
                 &remote_uri,
                 local_addr,
@@ -852,6 +856,7 @@ pub async fn handle_invite_response(
                 &from_tag,
                 Some((&auth_header, auth_type)),
                 public_ip.as_deref(),
+                pull_header.as_slice(),
             );
 
             let branch = extract_via_branch(&invite);
@@ -895,13 +900,12 @@ pub async fn handle_invite_response(
                     reason: format!("Call failed: {}", status),
                 });
                 if matches!(result, TransitionResult::Ok) {
-                    let _ = event_tx.send(SipEvent::CallStateChanged(CallEvent::new(
-                        &account_id,
-                        &call_id,
-                        "ended",
-                        &remote_uri,
-                        "outbound",
-                    )));
+                    // The status rides on the event: a pull's refusal (404,
+                    // 491...) tells the app what to do next.
+                    let _ = event_tx.send(SipEvent::CallStateChanged(
+                        CallEvent::new(&account_id, &call_id, "ended", &remote_uri, "outbound")
+                            .with_sip_status(status),
+                    ));
                 }
             }
         }
