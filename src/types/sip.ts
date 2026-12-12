@@ -257,6 +257,11 @@ export interface ActiveCall {
   /** The device the PBX moved this call to, once it has (the call then ends). */
   movedTo?: string;
   /**
+   * A call brought here by "Move here" (a pull to `*11`): the backend knows
+   * it as a call to `*11`, so the remote shown and filed is the one set here.
+   */
+  pulled?: boolean;
+  /**
    * Set on the leg the PBX had this device answer to place a call for another
    * of the user's devices (`X-Aria-Originate`): the PBX's id for it, and the
    * number it is dialing. The leg shows as "Calling <number>" and is not filed

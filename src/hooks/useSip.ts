@@ -20,7 +20,8 @@ import type { ConnectionReport } from "../types/connection";
 import { isAuthFailure } from "../utils/authFailure";
 import i18n from "i18next";
 import { errorText, notifyError, useToastStore } from "../stores/toastStore";
-import { movedAway } from "../utils/callMove";
+import { movedAway, pulledRemoteUri, startedAtMs } from "../utils/callMove";
+import { playHandoffChirp } from "../audio/handoffChirp";
 import { blfDiff, blfExtensions, isNotRegistered } from "../utils/blf";
 import { useVoicemailStore } from "../stores/voicemailStore";
 import { useCallMoveStore } from "../stores/callMoveStore";
@@ -67,8 +68,10 @@ interface CallPayload {
   moveId?: string;
   /** With moveId: this app asked for the move, so it is answered at once. */
   moveAutoAnswer?: boolean;
-  /** On "ended": why the call ended, when the user should be told. */
+  /** On "ended": why the call ended, when the user should be told (`moved`: the PBX moved it to another device). */
   reason?: string;
+  /** On "ended" for an outgoing call the far end refused: the final SIP status. */
+  sipStatus?: number;
   /** On "incoming": what the PBX said about the caller (passed, failed or none), and the attestation letter of a pass. */
   callerResult?: string;
   callerAttest?: string;
@@ -310,7 +313,17 @@ export function useAutoRegister() {
 
 /** How long an ended call stays on screen before it is removed. */
 const ENDED_DISPLAY_MS = 1200;
+/** How long "Moved to" waits for the `call_moved` event that names the device, when the BYE came first. */
+export const MOVED_LABEL_WAIT_MS = 400;
 
+
+/** The BYE's reason for a call moved or pulled here whose audio never connected here. */
+export const NO_MEDIA_REASON = "no_media";
+
+/** "The call stayed on <device>: audio didn't connect here", for a `no_media` end. */
+export function stayedText(device?: string): string {
+  return device ? i18n.t("callMove.stayedOn", { device }) : i18n.t("callMove.stayedElsewhere");
+}
 
 /**
  * Take a call out of service: file it in history, show it as ended briefly,
@@ -321,7 +334,7 @@ const ENDED_DISPLAY_MS = 1200;
  * two history rows, and a button's delayed cleanup could wipe out a call
  * placed in the meantime. Calling this twice for one call is harmless.
  */
-function finishCall(
+export function finishCall(
   callId: string,
   details: {
     remoteUri?: string;
@@ -339,11 +352,16 @@ function finishCall(
   const endTime = Date.now();
   // The leg the PBX had this device answer to place a call is plumbing: the
   // call it referred this device to is the one that is filed.
-  if (filedInHistory(call)) store.addCallHistory({
+  // A call moved or pulled here whose audio never connected (`X-Aria-Ended:
+  // no_media`) stayed on the device it came from: it is that device's call,
+  // not this one's, so it is not filed here.
+  const stayed = details.reason === NO_MEDIA_REASON;
+  if (!stayed && filedInHistory(call)) store.addCallHistory({
     id: call.id,
     accountId: call.accountId,
-    remoteUri: details.remoteUri || call.remoteUri,
-    remoteName: details.remoteName ?? call.remoteName,
+    // A pulled call is a call to `*11` as far as the backend knows.
+    remoteUri: call.pulled ? call.remoteUri : details.remoteUri || call.remoteUri,
+    remoteName: call.pulled ? call.remoteName : (details.remoteName ?? call.remoteName),
     callerTrust: call.callerTrust,
     direction: call.direction,
     startTime: call.startTime ?? endTime,
@@ -359,18 +377,40 @@ function finishCall(
   });
   // The PBX BYEs this leg after swapping the call to another device; if it
   // said so, the call did not end, it moved.
-  const away = movedAway(useCallMoveStore.getState().movedTo, endTime, details.sipCallId ?? call.sipCallId);
-  const movedTo = away === null ? undefined : away || i18n.t("callMove.anotherDevice");
+  // The BYE says so itself (`X-Aria-Ended: moved`), and the `call_moved`
+  // event, before or after it, names the device.
+  const sipCallId = details.sipCallId ?? call.sipCallId ?? null;
+  const away = movedAway(useCallMoveStore.getState().movedTo, endTime, sipCallId);
+  const movedTo =
+    away !== null || details.reason === "moved" ? away || i18n.t("callMove.anotherDevice") : undefined;
   store.updateCall(callId, { state: "ended", endTime, recording: false, ...(movedTo ? { movedTo } : {}) });
   // The backend sends a code for the reasons it ends a call itself.
   if (details.reason === "encryption-required") {
     useToastStore.getState().show(i18n.t("call.endedEncryptionRequired"), "warning");
   }
+  if (stayed) {
+    // Said instead of "Call ended": the call goes on on the other device.
+    useToastStore.getState().show(stayedText(call.moveFrom), "warning");
+  }
   if (movedTo) {
     useCallMoveStore.getState().clearMovedTo();
+    playHandoffChirp();
     // The call screen is gone once a call ends, so this is where "Moved to"
     // is said instead of "Call ended".
-    useToastStore.getState().show(i18n.t("callMove.movedTo", { device: movedTo }), "info");
+    const say = (device: string) => useToastStore.getState().show(i18n.t("callMove.movedTo", { device }), "info");
+    if (away) {
+      say(away);
+    } else {
+      // Only the BYE said so: the `call_moved` naming the device comes over
+      // the WebSocket and is often a moment behind. It is told once, with
+      // the device's name if that arrives in time.
+      useCallMoveStore.getState().noteMovedSaid(sipCallId);
+      setTimeout(() => {
+        const label = useCallMoveStore.getState().movedLabel;
+        if (label) useAppStore.getState().updateCall(callId, { movedTo: label });
+        say(label || movedTo);
+      }, MOVED_LABEL_WAIT_MS);
+    }
   }
   setTimeout(() => useAppStore.getState().removeCall(callId), ENDED_DISPLAY_MS);
 }
@@ -388,7 +428,10 @@ function hasLiveCall(): boolean {
  * did not happen instead. Returns whether the call was declined.
  */
 export function declineIfBusy(p: CallPayload): boolean {
-  if (!hasLiveCall()) return false;
+  // A "Move here" pull in flight is a call too, though not on screen yet;
+  // only the move INVITE its own fallback asked for gets through.
+  const pulling = useCallMoveStore.getState().pulling !== null && !p.moveAutoAnswer;
+  if (!hasLiveCall() && !pulling) return false;
   log.info("[useSipEvents] Second incoming call while busy; declining", p.callId);
   if (originateOf(p)) {
     notifyError(i18n.t("callFromDevice.busyHere"));
@@ -443,6 +486,46 @@ export function incomingMove(p: CallPayload): { moveId?: string; auto: boolean; 
   const remote = p.remoteUri;
   const elsewhere = moves.calls.find((c) => remote.includes(c.remote.number) && c.remote.number !== "");
   return { moveId: p.moveId, auto: false, from: elsewhere?.device.label };
+}
+
+/**
+ * An event for the call a "Move here" pull placed (to `*11`). Its dialing is
+ * not shown: the banner says "Moving call..." until the PBX answers. Once it
+ * does, the call appears as the call it is, with the original party and the
+ * original start. A refusal is the store's to act on (fall back, retry, or
+ * explain). Returns whether the event was the pull's.
+ */
+export function pullCallEvent(p: CallPayload): boolean {
+  const moves = useCallMoveStore.getState();
+  const pulled = moves.pullFor(p.callId);
+  if (!pulled) return false;
+  if (p.state === "connected") {
+    const store = useAppStore.getState();
+    const started = startedAtMs(pulled) ?? Date.now();
+    store.setActiveCall({
+      id: p.callId,
+      accountId: p.accountId,
+      remoteUri: pulledRemoteUri(p.remoteUri, pulled.remote.number),
+      remoteName: pulled.remote.name ?? undefined,
+      state: "connected",
+      direction: pulled.direction,
+      startTime: started,
+      connectTime: started,
+      muted: false,
+      held: false,
+      recording: false,
+      sipCallId: p.sipCallId,
+      srtpActive: p.srtpActive,
+      signalingTls: p.signalingTls,
+      hasEarlyMedia: false,
+      pulled: true,
+      // Named if the PBX gives up on the pull because no audio arrived from here.
+      ...(pulled.device.label ? { moveFrom: pulled.device.label } : {}),
+    });
+    store.setCurrentView("dialer");
+  }
+  moves.pullEvent(p.callId, p.state, p.sipStatus);
+  return true;
 }
 
 export function useSipEvents() {
@@ -524,6 +607,9 @@ export function useSipEvents() {
     const unlistenCall = listen<CallPayload>("sip-call", (event) => {
       const p = event.payload;
       const store = useAppStore.getState();
+
+      // "Move here" by pull: nothing is shown until the PBX answered.
+      if (pullCallEvent(p)) return;
 
       if (p.state === "ended") {
         finishCall(p.callId, {
@@ -626,6 +712,8 @@ export function useSipEvents() {
         }
         return;
       }
+      // A call moved here connects: the same cue as on the device it left.
+      if (p.state === "connected" && call.moveAuto && !call.connectTime) playHandoffChirp();
       store.updateCall(p.callId, {
         state: shownState(call, p.state),
         connectTime:

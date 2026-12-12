@@ -66,7 +66,7 @@ describe("callMoveStore", () => {
       "POST /me/calls/11111111-1111-4111-8111-111111111111/move": { move_id: "M-1" },
     });
     const [call] = parseActiveCalls([wire]);
-    expect(await store().moveHere(mailbox, call)).toBe(true);
+    expect(await store().moveHereByApi(mailbox, call)).toBe(true);
     expect(invoke).toHaveBeenCalledWith("pbx_me_request", {
       mailbox,
       method: "POST",
@@ -98,7 +98,7 @@ describe("callMoveStore", () => {
       "POST /me/calls/11111111-1111-4111-8111-111111111111/move": Object.assign(new Error("x"), { status: 409 }),
     });
     const [call] = parseActiveCalls([wire]);
-    expect(await store().moveHere(mailbox, call)).toBe(false);
+    expect(await store().moveHereByApi(mailbox, call)).toBe(false);
     expect(store().pending).toBeNull();
     expect(useToastStore.getState().current?.message).toBe("callMove.errBusy");
   });
@@ -155,7 +155,7 @@ describe("callMoveStore", () => {
       return base(cmd, args);
     });
     const [call] = parseActiveCalls([wire]);
-    await store().moveHere(mailbox, call);
+    await store().moveHereByApi(mailbox, call);
     expect(order.filter((c) => c.startsWith("callmove"))).toEqual(["callmove_request_started", "callmove_expect", "callmove_request_finished"]);
   });
 
@@ -171,7 +171,7 @@ describe("callMoveStore", () => {
       return base(cmd, args);
     });
     const [call] = parseActiveCalls([wire]);
-    expect(await store().moveHere(mailbox, call)).toBe(false);
+    expect(await store().moveHereByApi(mailbox, call)).toBe(false);
     expect(order.filter((c) => c.startsWith("callmove"))).toEqual(["callmove_request_started", "callmove_request_finished"]);
   });
 
@@ -225,7 +225,7 @@ describe("callMoveStore", () => {
     });
     useCallMoveStore.setState({ current: "r-stale", currentAt: 0 });
     const [call] = parseActiveCalls([wire]);
-    expect(await store().moveHere(mailbox, call)).toBe(true);
+    expect(await store().moveHereByApi(mailbox, call)).toBe(true);
     const posted = invoke.mock.calls.find((c) => c[0] === "pbx_me_request" && (c[1] as { method: string }).method === "POST");
     expect((posted?.[1] as { body: { to_registration_id: string } }).body.to_registration_id).toBe("r-mac");
     expect(store().pendingFor("m-9")).not.toBeNull();
@@ -243,7 +243,7 @@ describe("callMoveStore", () => {
       return base(cmd, args);
     });
     const [call] = parseActiveCalls([wire]);
-    await store().moveHere(mailbox, call);
+    await store().moveHereByApi(mailbox, call);
     expect(pendingAtExpect).toBe("m-4");
   });
 
@@ -259,7 +259,7 @@ describe("callMoveStore", () => {
       return base(cmd, args);
     });
     const [call] = parseActiveCalls([wire]);
-    const first = store().moveHere(mailbox, call);
+    const first = store().moveHereByApi(mailbox, call);
     await new Promise((r) => setTimeout(r, 0));
     expect(store().requesting).toBe(true);
     expect(await store().move(mailbox, call, "r-ios")).toBe(false);
@@ -307,7 +307,7 @@ describe("callMoveStore", () => {
     async function start(extra: Record<string, unknown | Error> = {}) {
       pbx({ [cur]: { registration_id: "r-mac" }, [movePath]: { move_id: "M-9" }, ...extra });
       const [call] = parseActiveCalls([wire]);
-      expect(await store().moveHere(mailbox, call)).toBe(true);
+      expect(await store().moveHereByApi(mailbox, call)).toBe(true);
       expect(store().pending?.moveId).toBe("m-9");
     }
     const msg = () => useToastStore.getState().current?.message;
@@ -319,7 +319,7 @@ describe("callMoveStore", () => {
     ])("a %i from the POST shows its message and is never pending", async (status, key) => {
       pbx({ [cur]: { registration_id: "r-mac" }, [movePath]: Object.assign(new Error("x"), { status }) });
       const [call] = parseActiveCalls([wire]);
-      expect(await store().moveHere(mailbox, call)).toBe(false);
+      expect(await store().moveHereByApi(mailbox, call)).toBe(false);
       expect(store().pending).toBeNull();
       expect(msg()).toBe(key);
       expect(invoke).not.toHaveBeenCalledWith("callmove_expect", expect.anything());
@@ -415,7 +415,7 @@ describe("callMoveStore", () => {
       invoke.mockClear();
       pbx({ [cur]: { registration_id: "r-mac" }, [movePath]: { move_id: "M-10" }, "GET /me/moves/m-10": { status: "pending" }, [statusPath]: { status: "pending" } });
       const [call] = parseActiveCalls([wire]);
-      expect(await store().moveHere(mailbox, call)).toBe(true);
+      expect(await store().moveHereByApi(mailbox, call)).toBe(true);
       expect(store().pending?.moveId).toBe("m-10");
       expect(forgets()).toContainEqual(["callmove_forget", { accountId: "acct", moveId: "m-9" }]);
       await vi.advanceTimersByTimeAsync(2_000);

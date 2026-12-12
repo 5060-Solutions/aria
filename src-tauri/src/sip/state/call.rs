@@ -303,6 +303,10 @@ pub struct CallFSM {
     /// Set on an incoming call the PBX is having this device place: the
     /// REFER that follows is judged against it (`sip::originate`).
     pub originate: Option<crate::sip::originate::Originate>,
+    /// Set on an outgoing pull (`*11`): the call id its `X-Aria-Pull` names,
+    /// already checked (`call_move::checked_pull_id`). Kept here because the
+    /// authenticated INVITE after a 401/407 is rebuilt and must carry it too.
+    pub pull_id: Option<String>,
     /// Current state
     state: CallState,
 }
@@ -373,6 +377,7 @@ impl CallFSM {
             sdp_version: 1,
             last_local_sdp: None,
             originate: None,
+            pull_id: None,
             state: CallState::Dialing {
                 invite_branch,
                 auth_attempted: false,
@@ -415,6 +420,7 @@ impl CallFSM {
             sdp_version: 0,
             last_local_sdp: None,
             originate: None,
+            pull_id: None,
             state: CallState::Incoming {
                 raw_invite: params.raw_invite,
             },

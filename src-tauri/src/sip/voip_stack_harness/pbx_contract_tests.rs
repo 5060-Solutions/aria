@@ -431,3 +431,127 @@ async fn a_refer_on_an_ordinary_call_is_still_followed() {
     )
     .await;
 }
+
+const PULL_ID: &str = "9b2e4f10-7c1d-4e8a-b3f5-0a1b2c3d4e5f";
+const PULL_CALL: &str = "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d";
+
+/// "Move here" by pull: the INVITE goes to `*11` and names the call in
+/// `X-Aria-Pull`, and the authenticated INVITE after the PBX's 407 names it
+/// again (it is rebuilt, and the PBX reads the header on the one it accepts).
+#[tokio::test]
+async fn a_pull_names_its_call_on_the_first_invite_and_on_the_authenticated_one() {
+    let (pbx, seen) = start_pbx_with(InviteReply::ChallengeThenAnswer).await;
+    let (mgr, mut rx) = manager();
+    register(&mgr, account(pbx, None, PASSWORD))
+        .await
+        .expect("registered");
+    let call_id = mgr
+        .pull_call(None, PULL_CALL, PULL_ID)
+        .await
+        .unwrap_or_else(|e| panic!("pull placed: {e}"));
+    assert_eq!(call_id, PULL_CALL);
+    let states = call_states_until(&mut rx, &call_id, "connected", Duration::from_secs(5)).await;
+    assert!(
+        states.contains(&"connected".to_owned()),
+        "never connected: {states:?}"
+    );
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(s.invites.len(), 2, "one INVITE, one authenticated retry");
+        for invite in &s.invites {
+            assert!(
+                invite.starts_with("INVITE sip:*11@harness.lan SIP/2.0\r\n"),
+                "not to *11: {invite}"
+            );
+            assert_eq!(header(invite, "X-Aria-Pull"), Some(PULL_ID), "{invite}");
+        }
+        assert!(header(&s.invites[1], "Proxy-Authorization").is_some());
+    }
+    mgr.hangup(&call_id).await.expect("hung up");
+}
+
+/// A refused pull ends the call with the PBX's status on the event, so the
+/// app can fall back (404) or retry (491).
+#[tokio::test]
+async fn a_refused_pull_reports_the_status_on_the_ended_event() {
+    for code in [404, 491, 488, 403, 400, 486] {
+        let (pbx, seen) = start_pbx_with(InviteReply::Refuse(code)).await;
+        let (mgr, mut rx) = manager();
+        register(&mgr, account(pbx, None, PASSWORD))
+            .await
+            .expect("registered");
+        let call_id = mgr
+            .pull_call(None, PULL_CALL, PULL_ID)
+            .await
+            .expect("pull placed");
+        let ended = next_event(&mut rx, "ended").await;
+        assert_eq!(ended.call_id, call_id);
+        assert_eq!(ended.sip_status, Some(code));
+        assert_eq!(seen.lock().unwrap().invites.len(), 1);
+    }
+}
+
+/// An id that could carry anything but a call id is refused before any
+/// INVITE is built.
+#[tokio::test]
+async fn a_malformed_pull_id_is_refused_and_nothing_is_sent() {
+    let (pbx, seen) = start_pbx_with(InviteReply::Busy).await;
+    let (mgr, _rx) = manager();
+    register(&mgr, account(pbx, None, PASSWORD))
+        .await
+        .expect("registered");
+    for bad in ["", "abc\r\nX-Evil: 1", "abc def", "abc;x=1"] {
+        assert!(
+            mgr.pull_call(None, PULL_CALL, bad).await.is_err(),
+            "{bad:?} was accepted"
+        );
+    }
+    assert!(mgr.pull_call(None, "not-a-uuid", PULL_ID).await.is_err());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(seen.lock().unwrap().invites.is_empty());
+}
+
+/// The PBX's BYE after moving the call to another device carries
+/// `X-Aria-Ended: moved`, and `no_media` for a call moved here whose audio
+/// never connected; the ended event says so.
+#[tokio::test]
+async fn a_bye_for_a_moved_call_ends_it_with_reason_moved() {
+    for (extra, reason) in [
+        ("X-Aria-Ended: moved\r\n", Some("moved")),
+        ("x-aria-ended:  Moved \r\n", Some("moved")),
+        ("X-Aria-Ended: no_media\r\n", Some("no_media")),
+        ("", None),
+    ] {
+        let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+        let (mgr, mut rx, client) = registered_client_with(pbx, &seen, fast_timing()).await;
+        sock.send_to(
+            incoming_invite(pbx, client, "mv-1@pbx", "INVITE").as_bytes(),
+            client,
+        )
+        .await
+        .unwrap();
+        let call_id = next_event(&mut rx, "incoming").await.call_id;
+        mgr.answer(&call_id).await.expect("answered");
+        let ok = answered_200(&seen).await;
+        sock.send_to(ack_for_200(&ok, pbx, client).as_bytes(), client)
+            .await
+            .unwrap();
+        let bye = format!(
+            "BYE sip:{USER}@{client} SIP/2.0\r\n\
+             Via: SIP/2.0/UDP {pbx};branch=z9hG4bKbyemv\r\n\
+             From: {}\r\n\
+             To: {}\r\n\
+             Call-ID: {}\r\n\
+             CSeq: 2 BYE\r\n\
+             {extra}\
+             Content-Length: 0\r\n\r\n",
+            header(&ok, "From").unwrap_or_default(),
+            header(&ok, "To").unwrap_or_default(),
+            header(&ok, "Call-ID").unwrap_or_default(),
+        );
+        sock.send_to(bye.as_bytes(), client).await.unwrap();
+        let ended = next_event(&mut rx, "ended").await;
+        assert_eq!(ended.call_id, call_id);
+        assert_eq!(ended.reason.as_deref(), reason, "{extra:?}");
+    }
+}

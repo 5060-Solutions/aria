@@ -540,6 +540,22 @@ pub async fn sip_make_call(
     }
 }
 
+/// "Move here" by pull: place call `call_id` (a UUID the frontend chose, as
+/// for `sip_make_call`) to the PBX's `*11` naming `pull_id`, the PBX's id of
+/// the call on another device. The id is checked before anything is sent; a
+/// refusal arrives as the call's "ended" event with its `sipStatus`.
+#[tauri::command]
+pub async fn sip_pull_call(
+    account_id: Option<String>,
+    call_id: String,
+    pull_id: String,
+    manager: State<'_, SipManager>,
+) -> Result<String, String> {
+    manager
+        .pull_call(account_id.as_deref(), &call_id, &pull_id)
+        .await
+}
+
 #[tauri::command]
 pub async fn sip_hangup(call_id: String, manager: State<'_, SipManager>) -> Result<(), String> {
     manager.hangup(&call_id).await

@@ -158,6 +158,59 @@ pub fn pending() -> &'static PendingMoves {
     P.get_or_init(PendingMoves::default)
 }
 
+/// The header a pull names its call with: `INVITE sip:*11@<domain>` carrying
+/// `X-Aria-Pull: <call id>` asks the PBX to hand that call to this device.
+pub const PULL_HEADER: &str = "X-Aria-Pull";
+/// The PBX's service code for a pull.
+pub const PULL_TARGET: &str = "*11";
+/// The header the PBX puts on the BYE that releases a device whose call moved.
+pub const ENDED_HEADER: &str = "X-Aria-Ended";
+/// The `reason` of the ended event for a call that moved to another device.
+pub const MOVED_REASON: &str = "moved";
+/// The `reason` of the ended event for a call moved or pulled here that the
+/// PBX ended because no audio arrived from this device in time: the call
+/// stayed on the device it came from.
+pub const NO_MEDIA_REASON: &str = "no_media";
+
+/// A call id to pull, as the PBX's API gives it: 1 to 128 characters of
+/// `[A-Za-z0-9_.:-]`. Nothing else goes into the header, so no CR, LF or
+/// separator can reach the INVITE.
+pub fn checked_pull_id(id: &str) -> Result<&str, String> {
+    let ok = !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'));
+    if ok {
+        Ok(id)
+    } else {
+        Err("Not a call id that can be pulled".to_string())
+    }
+}
+
+/// The value of header `name` in a request's header section (case-insensitive
+/// name, trimmed value), stopping at the blank line before the body.
+fn header_value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    text.split("\r\n")
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .find_map(|line| {
+            let (n, v) = line.split_once(':')?;
+            n.trim().eq_ignore_ascii_case(name).then(|| v.trim())
+        })
+}
+
+/// Why a BYE ended the call, when the PBX said: `X-Aria-Ended: moved` means
+/// the call went on to another of the person's devices; `no_media` means a
+/// call moved or pulled here never got audio from this device, so it stayed
+/// on the device it came from. Any other value is ignored.
+pub fn bye_reason(text: &str) -> Option<&'static str> {
+    let value = header_value(text, ENDED_HEADER)?;
+    [MOVED_REASON, NO_MEDIA_REASON]
+        .into_iter()
+        .find(|r| value.eq_ignore_ascii_case(r))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +405,48 @@ mod tests {
             p.classify(A, Some(ID), now),
             MoveInvite::AutoAnswer(ID.to_string())
         );
+    }
+
+    #[test]
+    fn a_pull_id_is_checked() {
+        assert_eq!(checked_pull_id(ID), Ok(ID));
+        assert!(checked_pull_id("a_b.c:d-1").is_ok());
+        assert!(checked_pull_id(&"a".repeat(128)).is_ok());
+        for bad in [
+            "",
+            &"a".repeat(129),
+            "abc\r\nX-Evil: 1",
+            "abc\n",
+            "abc def",
+            "abc;tag=1",
+            "abc<",
+            "caf\u{e9}",
+        ] {
+            assert!(checked_pull_id(bad).is_err(), "{bad:?} was accepted");
+        }
+    }
+
+    fn bye(extra: &str) -> String {
+        format!("BYE sip:1001@10.0.0.2 SIP/2.0\r\nCall-ID: abc\r\n{extra}Content-Length: 0\r\n\r\n")
+    }
+
+    #[test]
+    fn a_moved_bye_is_read_whatever_the_case_and_spacing() {
+        assert_eq!(bye_reason(&bye("X-Aria-Ended: moved\r\n")), Some("moved"));
+        assert_eq!(bye_reason(&bye("x-aria-ended:  MOVED \r\n")), Some("moved"));
+        assert_eq!(bye_reason(&bye("X-Aria-Ended: hangup\r\n")), None);
+        assert_eq!(
+            bye_reason(&bye("X-Aria-Ended: no_media\r\n")),
+            Some("no_media")
+        );
+        assert_eq!(
+            bye_reason(&bye("x-aria-ended: NO_MEDIA\r\n")),
+            Some("no_media")
+        );
+        assert_eq!(bye_reason(&bye("X-Aria-Ended: no_media_please\r\n")), None);
+        assert_eq!(bye_reason(&bye("")), None);
+        // Only the header section counts.
+        let in_body = "BYE sip:a@b SIP/2.0\r\nContent-Length: 20\r\n\r\nX-Aria-Ended: moved\r\n";
+        assert_eq!(bye_reason(in_body), None);
     }
 }
