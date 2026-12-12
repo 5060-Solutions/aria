@@ -151,14 +151,60 @@ describe("Move here by pull", () => {
     expect(posts()).toHaveLength(0);
   });
 
-  it("gives up a pull the PBX never answers, and hangs it up", async () => {
+  it("gives up waiting on a pull the PBX never answers, without a CANCEL that could cross its 200", async () => {
     vi.useFakeTimers();
-    invoke.mockImplementation(async (cmd: string, args?: { callId?: string }) => (cmd === "sip_pull_call" ? args?.callId : undefined));
+    let localId = "";
+    invoke.mockImplementation(async (cmd: string, args?: { callId: string }) => {
+      if (cmd === "sip_pull_call" && args) localId = args.callId;
+      return args?.callId;
+    });
     const run = store().moveHere(mailbox, call);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await run).toBe(false);
-    expect(invoke).toHaveBeenCalledWith("sip_hangup", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("sip_hangup", expect.anything());
     expect(msg()).toBe("callMove.errGeneric");
+    // A late answer is still the pulled call, with the cue.
+    expect(store().pullFor(localId)).toBe(call);
+    store().pullEvent(localId, "connected");
+    expect(chirp).toHaveBeenCalledOnce();
+    expect(store().pullFor(localId)).toBeNull();
+  });
+
+  it("times out a pull whose command never returns", async () => {
+    vi.useFakeTimers();
+    invoke.mockImplementation(async (cmd: string) => (cmd === "sip_pull_call" ? new Promise(() => {}) : undefined));
+    const run = store().moveHere(mailbox, call);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await run).toBe(false);
+    expect(store().pulling).toBeNull();
+  });
+
+  it("does not retry a 491 for an account the app has left", async () => {
+    vi.useFakeTimers();
+    const placed = backend([491, "connected"]);
+    const run = store().moveHere(mailbox, call);
+    await vi.advanceTimersByTimeAsync(10);
+    useCallMoveStore.setState({ accountId: "other" });
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await run).toBe(false);
+    expect(placed).toHaveLength(1);
+  });
+
+  it("a failed fallback after a 404 is explained by the API move", async () => {
+    backend([404], {
+      "GET /me/calls/active": [wire],
+      "GET /me/devices/current?sip_instance=urn%3Auuid%3Aabc": { registration_id: "r-mac" },
+      [`POST /me/calls/${CALL}/move`]: Object.assign(new Error("x"), { status: 409 }),
+    });
+    invoke.mockImplementation(
+      ((base) => async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === "pbx_me_request" && (args as { method: string }).method === "POST") throw Object.assign(new Error("x"), { status: 409 });
+        return base(cmd, args);
+      })(invoke.getMockImplementation() as (cmd: string, args?: Record<string, unknown>) => Promise<unknown>),
+    );
+    expect(await store().moveHere(mailbox, call)).toBe(false);
+    expect(msg()).toBe("callMove.errBusy");
+    expect(store().pulling).toBeNull();
   });
 
   it("a pull that cannot be placed is explained", async () => {

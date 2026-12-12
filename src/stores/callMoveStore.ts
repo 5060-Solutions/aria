@@ -73,6 +73,14 @@ function stopMoveTimers() {
 
 /** The pull waiting for its call's outcome: the call's id here, the call it pulls, and who to tell. */
 let pullWaiter: { localId: string; call: ActiveElsewhereCall; resolve: (o: PullOutcome) => void } | null = null;
+/**
+ * Pulls given up on (no answer in time) whose call may still be answered: a
+ * late answer is still the pulled call, shown as such, never as `*11`. A
+ * pull is not hung up when it times out, since the PBX swaps the legs the
+ * moment it answers and a CANCEL crossing that 200 would end the call on
+ * both devices; the INVITE's own Timer B ends one that is never answered.
+ */
+const latePulls = new Map<string, ActiveElsewhereCall>();
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -92,6 +100,8 @@ interface CallMoveState {
   movedTo: MovedTo | null;
   /** When "Moved to" was last said for a leg here, so the BYE and the event do not both say it. */
   movedSaid: MovedTo | null;
+  /** The device a `call_moved` named after the BYE already ended the call (see `finishCall`). */
+  movedLabel: string | null;
   /** "Move here" by pull is running (with any retry or fallback): the call being pulled. */
   pulling: string | null;
   suggestion: HandoffSuggestion | null;
@@ -159,6 +169,7 @@ const EMPTY = {
   pending: null,
   movedTo: null,
   movedSaid: null,
+  movedLabel: null,
   pulling: null,
   suggestion: null,
   handoff: DEFAULT_HANDOFF,
@@ -177,6 +188,7 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
     // A pull for the other account ends here; its call is that account's.
     const w = pullWaiter;
     pullWaiter = null;
+    latePulls.clear();
     w?.resolve({ kind: "error" });
     set({ ...EMPTY, accountId });
   },
@@ -268,6 +280,8 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
         if (next.kind === "retry") {
           retried = true;
           await sleep(PULL_RETRY_MS);
+          // Another account since: this pull is not its business.
+          if (get().accountId !== mailbox.accountId) return false;
           continue;
         }
         if (next.kind === "fallback") {
@@ -304,33 +318,43 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
     const outcome = new Promise<PullOutcome>((resolve) => {
       pullWaiter = { localId, call, resolve };
     });
-    try {
-      await invoke("sip_pull_call", { accountId: mailbox.accountId, callId: localId, pullId: call.id });
-    } catch (e) {
-      log.warn("[callMove] pull not placed:", e);
-      // Its events may have come and gone already (a refusal before the
-      // INVITE went out ends the call at once): the outcome they gave wins.
-      if (pullWaiter?.localId === localId) {
-        pullWaiter = null;
-        return { kind: "error" };
-      }
-      return outcome;
-    }
+    // From before the command: placing it can itself hang (a TCP or TLS connect).
     const timer = setTimeout(() => {
       if (pullWaiter?.localId !== localId) return;
       get().pullEvent(localId, "timeout");
-      void invoke("sip_hangup", { callId: localId }).catch(() => {});
+      latePulls.set(localId, call);
     }, PULL_TIMEOUT_MS);
+    // The outcome is whichever comes first: the call's events (or the
+    // limit), or the command failing. A command that never returns does not
+    // hold the outcome up.
+    const placed = invoke("sip_pull_call", { accountId: mailbox.accountId, callId: localId, pullId: call.id }).then(
+      () => outcome,
+      (e: unknown): PullOutcome | Promise<PullOutcome> => {
+        log.warn("[callMove] pull not placed:", e);
+        // Its events may have come and gone already (a refusal before the
+        // INVITE went out ends the call at once): the outcome they gave wins.
+        if (pullWaiter?.localId !== localId) return outcome;
+        pullWaiter = null;
+        return { kind: "error" };
+      },
+    );
     try {
-      return await outcome;
+      return await Promise.race([outcome, placed]);
     } finally {
       clearTimeout(timer);
     }
   },
 
-  pullFor: (localId) => (pullWaiter?.localId === localId ? pullWaiter.call : null),
+  pullFor: (localId) => (pullWaiter?.localId === localId ? pullWaiter.call : (latePulls.get(localId) ?? null)),
 
   pullEvent: (localId, state, sipStatus) => {
+    const late = latePulls.get(localId);
+    if (late) {
+      // Answered after all: it is here now, as the move it was.
+      if (state === "connected") playHandoffChirp();
+      if (state === "connected" || state === "ended") latePulls.delete(localId);
+      return;
+    }
     const w = pullWaiter;
     if (!w || w.localId !== localId) return;
     let outcome: PullOutcome;
@@ -342,7 +366,7 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
     w.resolve(outcome);
   },
 
-  noteMovedSaid: (sipCallId) => set({ movedSaid: { label: "", at: Date.now(), sipCallId } }),
+  noteMovedSaid: (sipCallId) => set({ movedSaid: { label: "", at: Date.now(), sipCallId }, movedLabel: null }),
 
   expectMove: async (mailbox, callId, moveId, startedAt) => {
     // The store knows the move before the backend does: registering the id
@@ -479,7 +503,9 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
         set({ movedTo: { label, at: Date.now(), sipCallId } });
       } else if (movedAway(get().movedSaid, Date.now(), sipCallId) !== null) {
         // The BYE said so already (`X-Aria-Ended: moved`): once is enough.
-        set({ movedTo: null });
+        // Its toast waits a moment for this label (`finishCall`), and the
+        // mark is used up, so a later move of another call is still told.
+        set({ movedTo: null, movedSaid: null, movedLabel: label || null });
       } else {
         set({ movedTo: null });
         get().noteMovedSaid(sipCallId);

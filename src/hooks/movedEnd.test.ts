@@ -21,7 +21,7 @@ vi.mock("../audio/handoffChirp", () => ({ playHandoffChirp: chirp }));
 vi.mock("../i18n", () => ({ default: { t } }));
 vi.mock("i18next", () => ({ default: { t } }));
 
-import { finishCall, pullCallEvent } from "./useSip";
+import { MOVED_LABEL_WAIT_MS, declineIfBusy, finishCall, pullCallEvent } from "./useSip";
 import { useAppStore } from "../stores/appStore";
 import { useToastStore } from "../stores/toastStore";
 import { useCallMoveStore } from "../stores/callMoveStore";
@@ -75,8 +75,9 @@ describe("the end of a call that moved away", () => {
     finishCall("c1", { sipCallId: "leg-1", reason: "moved" });
     expect(shown()?.state).toBe("ended");
     expect(shown()?.movedTo).toBe("callMove.anotherDevice");
-    expect(toasts()).toEqual(["callMove.movedTo:callMove.anotherDevice"]);
     expect(chirp).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(MOVED_LABEL_WAIT_MS);
+    expect(toasts()).toEqual(["callMove.movedTo:callMove.anotherDevice"]);
   });
 
   it("names the device the call_moved event named", () => {
@@ -87,13 +88,33 @@ describe("the end of a call that moved away", () => {
     expect(chirp).toHaveBeenCalledOnce();
   });
 
-  it("says it once when the call_moved event follows the BYE", () => {
+  it("says it once, with the device's name, when the call_moved event follows the BYE", () => {
     const [call] = parseActiveCalls([{ ...wire, sip_call_id: "leg-1" }]);
     useCallMoveStore.setState({ calls: [call], devices: [{ registrationId: "r-ios", label: "Aria iOS", online: true }] });
     finishCall("c1", { sipCallId: "leg-1", reason: "moved" });
     useCallMoveStore.getState().applyEvent({ type: "call_moved", callId: call.id, fromRegistrationId: "r-mac", toRegistrationId: "r-ios" }, null);
-    expect(toasts()).toHaveLength(1);
+    vi.advanceTimersByTime(MOVED_LABEL_WAIT_MS);
+    expect(toasts()).toEqual(["callMove.movedTo:Aria iOS"]);
+    expect(shown()?.movedTo).toBe("Aria iOS");
     expect(chirp).toHaveBeenCalledOnce();
+  });
+
+  it("a later move of another call is still told", () => {
+    const [first] = parseActiveCalls([{ ...wire, sip_call_id: "leg-1" }]);
+    const [second] = parseActiveCalls([{ ...wire, id: "22222222-2222-4222-8222-222222222222", sip_call_id: "" }]);
+    useCallMoveStore.setState({
+      calls: [first, second],
+      devices: [
+        { registrationId: "r-ios", label: "Aria iOS", online: true },
+        { registrationId: "r-pix", label: "Pixel 9", online: true },
+      ],
+    });
+    finishCall("c1", { sipCallId: "leg-1", reason: "moved" });
+    useCallMoveStore.getState().applyEvent({ type: "call_moved", callId: first.id, fromRegistrationId: "r-mac", toRegistrationId: "r-ios" }, null);
+    vi.advanceTimersByTime(MOVED_LABEL_WAIT_MS);
+    useCallMoveStore.getState().applyEvent({ type: "call_moved", callId: second.id, fromRegistrationId: "r-mac", toRegistrationId: "r-pix" }, null);
+    expect(toasts()).toEqual(["callMove.movedTo:Aria iOS", "callMove.movedTo:Pixel 9"]);
+    expect(chirp).toHaveBeenCalledTimes(2);
   });
 
   it("an ordinary end says nothing about moving and plays no cue", () => {
@@ -141,6 +162,13 @@ describe("the call a pull brings here", () => {
     const filed = useAppStore.getState().callHistory.find((h) => h.id === localId);
     expect(filed?.remoteUri).toBe("sip:+13035550100@pbx.example");
     expect(filed?.remoteName).toBe("Ann");
+  });
+
+  it("an incoming call while a pull is in flight is declined, the fallback's move is not", () => {
+    useCallMoveStore.setState({ pulling: "11111111-1111-4111-8111-111111111111" });
+    const p = { accountId: "acct", callId: "in-1", state: "incoming", remoteUri: "sip:1002@x", remoteName: null, direction: "inbound" };
+    expect(declineIfBusy(p as never)).toBe(true);
+    expect(declineIfBusy({ ...p, callId: "in-2", moveId: "M-1", moveAutoAnswer: true } as never)).toBe(false);
   });
 
   it("a refused pull shows no call at all", async () => {

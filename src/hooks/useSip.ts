@@ -313,6 +313,8 @@ export function useAutoRegister() {
 
 /** How long an ended call stays on screen before it is removed. */
 const ENDED_DISPLAY_MS = 1200;
+/** How long "Moved to" waits for the `call_moved` event that names the device, when the BYE came first. */
+export const MOVED_LABEL_WAIT_MS = 400;
 
 
 /**
@@ -376,12 +378,23 @@ export function finishCall(
   }
   if (movedTo) {
     useCallMoveStore.getState().clearMovedTo();
-    // A `call_moved` arriving after the BYE says nothing more.
-    useCallMoveStore.getState().noteMovedSaid(sipCallId);
+    playHandoffChirp();
     // The call screen is gone once a call ends, so this is where "Moved to"
     // is said instead of "Call ended".
-    useToastStore.getState().show(i18n.t("callMove.movedTo", { device: movedTo }), "info");
-    playHandoffChirp();
+    const say = (device: string) => useToastStore.getState().show(i18n.t("callMove.movedTo", { device }), "info");
+    if (away) {
+      say(away);
+    } else {
+      // Only the BYE said so: the `call_moved` naming the device comes over
+      // the WebSocket and is often a moment behind. It is told once, with
+      // the device's name if that arrives in time.
+      useCallMoveStore.getState().noteMovedSaid(sipCallId);
+      setTimeout(() => {
+        const label = useCallMoveStore.getState().movedLabel;
+        if (label) useAppStore.getState().updateCall(callId, { movedTo: label });
+        say(label || movedTo);
+      }, MOVED_LABEL_WAIT_MS);
+    }
   }
   setTimeout(() => useAppStore.getState().removeCall(callId), ENDED_DISPLAY_MS);
 }
@@ -399,7 +412,10 @@ function hasLiveCall(): boolean {
  * did not happen instead. Returns whether the call was declined.
  */
 export function declineIfBusy(p: CallPayload): boolean {
-  if (!hasLiveCall()) return false;
+  // A "Move here" pull in flight is a call too, though not on screen yet;
+  // only the move INVITE its own fallback asked for gets through.
+  const pulling = useCallMoveStore.getState().pulling !== null && !p.moveAutoAnswer;
+  if (!hasLiveCall() && !pulling) return false;
   log.info("[useSipEvents] Second incoming call while busy; declining", p.callId);
   if (originateOf(p)) {
     notifyError(i18n.t("callFromDevice.busyHere"));
@@ -679,7 +695,7 @@ export function useSipEvents() {
         return;
       }
       // A call moved here connects: the same cue as on the device it left.
-      if (p.state === "connected" && call.moveId && !call.connectTime) playHandoffChirp();
+      if (p.state === "connected" && call.moveAuto && !call.connectTime) playHandoffChirp();
       store.updateCall(p.callId, {
         state: shownState(call, p.state),
         connectTime:
