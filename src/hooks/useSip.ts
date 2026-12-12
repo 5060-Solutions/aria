@@ -317,6 +317,14 @@ const ENDED_DISPLAY_MS = 1200;
 export const MOVED_LABEL_WAIT_MS = 400;
 
 
+/** The BYE's reason for a call moved or pulled here whose audio never connected here. */
+export const NO_MEDIA_REASON = "no_media";
+
+/** "The call stayed on <device>: audio didn't connect here", for a `no_media` end. */
+export function stayedText(device?: string): string {
+  return device ? i18n.t("callMove.stayedOn", { device }) : i18n.t("callMove.stayedElsewhere");
+}
+
 /**
  * Take a call out of service: file it in history, show it as ended briefly,
  * then remove it.
@@ -344,7 +352,11 @@ export function finishCall(
   const endTime = Date.now();
   // The leg the PBX had this device answer to place a call is plumbing: the
   // call it referred this device to is the one that is filed.
-  if (filedInHistory(call)) store.addCallHistory({
+  // A call moved or pulled here whose audio never connected (`X-Aria-Ended:
+  // no_media`) stayed on the device it came from: it is that device's call,
+  // not this one's, so it is not filed here.
+  const stayed = details.reason === NO_MEDIA_REASON;
+  if (!stayed && filedInHistory(call)) store.addCallHistory({
     id: call.id,
     accountId: call.accountId,
     // A pulled call is a call to `*11` as far as the backend knows.
@@ -375,6 +387,10 @@ export function finishCall(
   // The backend sends a code for the reasons it ends a call itself.
   if (details.reason === "encryption-required") {
     useToastStore.getState().show(i18n.t("call.endedEncryptionRequired"), "warning");
+  }
+  if (stayed) {
+    // Said instead of "Call ended": the call goes on on the other device.
+    useToastStore.getState().show(stayedText(call.moveFrom), "warning");
   }
   if (movedTo) {
     useCallMoveStore.getState().clearMovedTo();
@@ -503,6 +519,8 @@ export function pullCallEvent(p: CallPayload): boolean {
       signalingTls: p.signalingTls,
       hasEarlyMedia: false,
       pulled: true,
+      // Named if the PBX gives up on the pull because no audio arrived from here.
+      ...(pulled.device.label ? { moveFrom: pulled.device.label } : {}),
     });
     store.setCurrentView("dialer");
   }

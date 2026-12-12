@@ -512,12 +512,14 @@ async fn a_malformed_pull_id_is_refused_and_nothing_is_sent() {
 }
 
 /// The PBX's BYE after moving the call to another device carries
-/// `X-Aria-Ended: moved`; the ended event says so.
+/// `X-Aria-Ended: moved`, and `no_media` for a call moved here whose audio
+/// never connected; the ended event says so.
 #[tokio::test]
 async fn a_bye_for_a_moved_call_ends_it_with_reason_moved() {
     for (extra, reason) in [
         ("X-Aria-Ended: moved\r\n", Some("moved")),
         ("x-aria-ended:  Moved \r\n", Some("moved")),
+        ("X-Aria-Ended: no_media\r\n", Some("no_media")),
         ("", None),
     ] {
         let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;

@@ -674,6 +674,8 @@
     "movingFrom": "Moving call from {{device}}",
     "movedTo": "Moved to {{device}}",
     "anotherDevice": "another device",
+    "stayedOn": "The call stayed on {{device}}: audio didn't connect here",
+    "stayedElsewhere": "The call stayed on the other device: audio didn't connect here",
     "moveTo": "Move to...",
     "noOtherDevices": "None of your other devices is online.",
     "devicesList": "Your other devices",

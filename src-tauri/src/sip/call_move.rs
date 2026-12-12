@@ -167,6 +167,10 @@ pub const PULL_TARGET: &str = "*11";
 pub const ENDED_HEADER: &str = "X-Aria-Ended";
 /// The `reason` of the ended event for a call that moved to another device.
 pub const MOVED_REASON: &str = "moved";
+/// The `reason` of the ended event for a call moved or pulled here that the
+/// PBX ended because no audio arrived from this device in time: the call
+/// stayed on the device it came from.
+pub const NO_MEDIA_REASON: &str = "no_media";
 
 /// A call id to pull, as the PBX's API gives it: 1 to 128 characters of
 /// `[A-Za-z0-9_.:-]`. Nothing else goes into the header, so no CR, LF or
@@ -197,11 +201,14 @@ fn header_value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// Why a BYE ended the call, when the PBX said: `X-Aria-Ended: moved` means
-/// the call went on to another of the person's devices.
+/// the call went on to another of the person's devices; `no_media` means a
+/// call moved or pulled here never got audio from this device, so it stayed
+/// on the device it came from. Any other value is ignored.
 pub fn bye_reason(text: &str) -> Option<&'static str> {
-    header_value(text, ENDED_HEADER)
-        .filter(|v| v.eq_ignore_ascii_case(MOVED_REASON))
-        .map(|_| MOVED_REASON)
+    let value = header_value(text, ENDED_HEADER)?;
+    [MOVED_REASON, NO_MEDIA_REASON]
+        .into_iter()
+        .find(|r| value.eq_ignore_ascii_case(r))
 }
 
 #[cfg(test)]
@@ -428,6 +435,15 @@ mod tests {
         assert_eq!(bye_reason(&bye("X-Aria-Ended: moved\r\n")), Some("moved"));
         assert_eq!(bye_reason(&bye("x-aria-ended:  MOVED \r\n")), Some("moved"));
         assert_eq!(bye_reason(&bye("X-Aria-Ended: hangup\r\n")), None);
+        assert_eq!(
+            bye_reason(&bye("X-Aria-Ended: no_media\r\n")),
+            Some("no_media")
+        );
+        assert_eq!(
+            bye_reason(&bye("x-aria-ended: NO_MEDIA\r\n")),
+            Some("no_media")
+        );
+        assert_eq!(bye_reason(&bye("X-Aria-Ended: no_media_please\r\n")), None);
         assert_eq!(bye_reason(&bye("")), None);
         // Only the header section counts.
         let in_body = "BYE sip:a@b SIP/2.0\r\nContent-Length: 20\r\n\r\nX-Aria-Ended: moved\r\n";

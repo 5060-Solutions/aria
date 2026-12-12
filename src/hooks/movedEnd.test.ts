@@ -164,6 +164,38 @@ describe("the call a pull brings here", () => {
     expect(filed?.remoteName).toBe("Ann");
   });
 
+  it("a pull whose audio never connected says the call stayed on the old device, and is not filed", async () => {
+    const [call] = parseActiveCalls([wire]);
+    let localId = "";
+    invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "sip_pull_call") localId = (args as { callId: string }).callId;
+      return undefined;
+    });
+    useToastStore.setState({ current: null, queue: [] });
+    const mailbox = { accountId: "acct", apiUrl: "https://api.example.com", extension: "1001", domain: "t.example" };
+    const run = useCallMoveStore.getState().moveHere(mailbox, call);
+    await new Promise((r) => setTimeout(r, 0));
+    const payload = { accountId: "acct", callId: localId, remoteUri: "sip:*11@pbx.example", remoteName: null, direction: "outbound" };
+    pullCallEvent({ ...payload, state: "connected", sipCallId: "pull-leg" } as never);
+    await run;
+    expect(shown(localId)?.moveFrom).toBe("Aria iOS");
+    const before = useAppStore.getState().callHistory.length;
+    finishCall(localId, { sipCallId: "pull-leg", reason: "no_media" });
+    expect(toasts()).toEqual(["callMove.stayedOn:Aria iOS"]);
+    expect(toasts()).not.toContain("call.ended");
+    expect(shown(localId)?.movedTo).toBeUndefined();
+    expect(useAppStore.getState().callHistory.length).toBe(before);
+    expect(chirp).toHaveBeenCalledOnce();
+  });
+
+  it("a moved-in call whose audio never connected names the other device when it is not known", () => {
+    useToastStore.setState({ current: null, queue: [] });
+    useAppStore.getState().setActiveCall(live({ id: "m1", moveId: "m-1" }));
+    finishCall("m1", { reason: "no_media" });
+    expect(toasts()).toEqual(["callMove.stayedElsewhere"]);
+    expect(chirp).not.toHaveBeenCalled();
+  });
+
   it("an incoming call while a pull is in flight is declined, the fallback's move is not", () => {
     useCallMoveStore.setState({ pulling: "11111111-1111-4111-8111-111111111111" });
     const p = { accountId: "acct", callId: "in-1", state: "incoming", remoteUri: "sip:1002@x", remoteName: null, direction: "inbound" };

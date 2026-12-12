@@ -674,6 +674,8 @@
     "movingFrom": "Appel déplacé depuis {{device}}",
     "movedTo": "Déplacé vers {{device}}",
     "anotherDevice": "un autre appareil",
+    "stayedOn": "L'appel est resté sur {{device}} : l'audio ne s'est pas connecté ici",
+    "stayedElsewhere": "L'appel est resté sur l'autre appareil : l'audio ne s'est pas connecté ici",
     "moveTo": "Déplacer vers...",
     "noOtherDevices": "Aucun de vos autres appareils n'est en ligne.",
     "devicesList": "Vos autres appareils",

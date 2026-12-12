@@ -674,6 +674,8 @@
     "movingFrom": "Moviendo llamada desde {{device}}",
     "movedTo": "Movida a {{device}}",
     "anotherDevice": "otro dispositivo",
+    "stayedOn": "La llamada siguió en {{device}}: el audio no se conectó aquí",
+    "stayedElsewhere": "La llamada siguió en el otro dispositivo: el audio no se conectó aquí",
     "moveTo": "Mover a...",
     "noOtherDevices": "Ninguno de tus otros dispositivos está en línea.",
     "devicesList": "Tus otros dispositivos",
