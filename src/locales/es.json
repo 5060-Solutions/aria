@@ -427,7 +427,15 @@
       "wrongPayloadType": "El audio llega con un tipo de payload que esta llamada no reproduce.",
       "notDecoding": "El audio llega pero no se decodifica.",
       "farEndSilent": "El audio llega y se reproduce, pero es silencio: el otro extremo no envía sonido."
-    }
+    },
+    "quality": "Calidad",
+    "recentLoss": "Pérdida reciente",
+    "lastPacket": "Último paquete",
+    "packetRate": "Paquetes/s (TX / RX)",
+    "roundTrip": "Ida y vuelta",
+    "lossOut": "Pérdida saliente",
+    "micGaps": "Cortes del micrófono",
+    "computerLoad": "Carga del equipo"
   },
   "common": {
     "cancel": "Cancelar",
@@ -807,5 +815,64 @@
     "wrongType": "Elige una imagen JPEG, PNG o WebP.",
     "tooLarge": "Esa imagen ocupa más de 5 MB.",
     "failed": "No se pudo guardar tu foto: {{error}}"
+  },
+  "callStats": {
+    "title": "Calidad de la llamada",
+    "open": "Ver estadísticas de la llamada",
+    "waiting": "Esperando estadísticas de audio…",
+    "quality": {
+      "good": "Buena",
+      "fair": "Aceptable",
+      "poor": "Mala",
+      "unknown": "Aún sin calificar"
+    },
+    "qualityMos": "{{quality}} (MOS {{mos}})",
+    "row": {
+      "quality": "Calidad",
+      "codec": "Códec",
+      "encrypted": "Cifrada",
+      "lossIn": "Pérdida de paquetes entrante",
+      "lossOut": "Pérdida de paquetes saliente",
+      "jitter": "Jitter",
+      "packetRate": "Paquetes por segundo",
+      "lastPacket": "Último paquete recibido",
+      "micGaps": "Cortes del micrófono",
+      "deviceLoad": "Carga del equipo",
+      "roundTrip": "Ida y vuelta",
+      "mediaServer": "Servidor de medios",
+      "duration": "Duración de la llamada"
+    },
+    "codecValue": "{{codec}}, {{khz}} kHz",
+    "yes": "Sí",
+    "no": "No",
+    "lossInValue": "{{recent}} % reciente, {{whole}} % toda la llamada",
+    "lossOutValue": "{{percent}} %, según el otro lado",
+    "notMeasured": "No medido",
+    "ms": "{{value}} ms",
+    "packetRateValue": "{{sent}} enviados, {{received}} recibidos",
+    "measuring": "midiendo",
+    "micGapsValue": "{{gaps}} de {{frames}} tramas",
+    "msAgo": "hace {{value}} ms",
+    "secondsAgo": "hace {{value}} s",
+    "noneYet": "Ninguno aún",
+    "deviceBusy": "Sobrecargado",
+    "deviceNormal": "Normal",
+    "deviceLoadValue": "{{state}}, {{late}} envíos con retraso, CPU de la app {{cpu}} %",
+    "deviceLoadValueNoCpu": "{{state}}, {{late}} envíos con retraso, CPU de la app no medida",
+    "mediaServerValue": "{{address}} (puerto local {{port}})",
+    "footnote": "Medido en este equipo. La pérdida saliente y la ida y vuelta vienen de los informes del otro lado, cuando los envía.",
+    "copy": "Copiar estadísticas",
+    "copied": "Estadísticas copiadas",
+    "hint": {
+      "noAudio": "No llega audio del otro lado",
+      "highLoss": "Pérdida de paquetes alta: el audio puede cortarse",
+      "unsteady": "Conexión inestable: el audio puede sonar entrecortado",
+      "poorQuality": "Audio deficiente: parte del audio del otro lado se pierde o llega tarde",
+      "slowSend": "El audio se envía más lento que en tiempo real",
+      "micGaps": "El audio del micrófono se está cortando",
+      "audioPaused": "No llega audio del otro lado desde hace unos segundos. Puede que esté en silencio, silenciado o con la llamada en espera.",
+      "notEncrypted": "La llamada no está cifrada",
+      "heavyLoad": "Tu equipo está muy ocupado: el audio puede cortarse"
+    }
   }
 }

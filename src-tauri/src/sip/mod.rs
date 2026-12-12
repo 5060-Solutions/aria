@@ -4,6 +4,7 @@ pub mod caller_verification;
 // Not reached from the media path yet: rtp-engine has no hook to mix into
 // the outgoing audio. See the module docs.
 pub mod builder;
+pub mod call_health;
 pub mod call_move;
 pub mod codec;
 pub mod connection;
@@ -675,6 +676,30 @@ impl ManagerState {
     }
 }
 
+/// A call's health, when its media is running.
+fn health_of(call: &CallFSM) -> Option<call_health::CallHealth> {
+    let media = call.media()?;
+    let stats = media.stats();
+    Some(call_health::call_health(
+        call_health::CallFacts {
+            call_id: &call.id,
+            codec: media.codec(),
+            encrypted: call.srtp_active,
+            on_hold: call.is_held() || call.remote_hold,
+            remote_address: media
+                .learned_remote()
+                .unwrap_or_else(|| media.remote_addr())
+                .to_string(),
+            local_port: call.local_rtp_port,
+            duration_secs: call.connected_at().map(|t| t.elapsed().as_secs()),
+            ms_since_connect: call
+                .connected_at()
+                .map(|t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)),
+        },
+        &stats,
+    ))
+}
+
 /// Per-account status information
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -697,6 +722,8 @@ pub struct AccountStatus {
 #[serde(rename_all = "camelCase")]
 pub struct SystemStatus {
     pub accounts: Vec<AccountStatus>,
+    /// The round trip of a call in progress, from the far end's RTCP
+    /// reports; `None` when no call has one.
     pub latency_ms: Option<f64>,
     pub total_active_calls: usize,
 }
@@ -716,6 +743,8 @@ pub struct CallStatusInfo {
     pub srtp_active: bool,
     /// SIP Call-ID header, for matching the call to its trace.
     pub sip_call_id: String,
+    /// Loss, jitter, MOS, device load and the rest the stats panel shows.
+    pub health: Option<call_health::CallHealth>,
 }
 
 /// What an account is configured as, without anything secret.
@@ -3249,6 +3278,15 @@ impl SipManager {
         s.diagnostic_store.clear().await;
     }
 
+    /// The live health of call `call_id` (the frontend's call id): `None`
+    /// when there is no such call or its media has not started.
+    pub async fn get_call_health(&self, call_id: &str) -> Option<call_health::CallHealth> {
+        let s = self.state.read().await;
+        let live: Vec<&str> = s.all_active_calls().iter().map(|c| c.id.as_str()).collect();
+        call_health::retain_calls(&live);
+        s.find_call(call_id).and_then(|(_, call)| health_of(call))
+    }
+
     pub async fn get_rtp_stats(&self) -> Option<media::RtpStats> {
         let s = self.state.read().await;
         s.all_active_calls()
@@ -3661,6 +3699,7 @@ impl SipManager {
                             .media()
                             .map(|m| (Some(format!("{:?}", m.get_codec())), Some(m.get_stats())))
                             .unwrap_or((None, None));
+                        let health = health_of(c);
                         CallStatusInfo {
                             id: c.id.clone(),
                             account_id: account_id.clone(),
@@ -3672,6 +3711,7 @@ impl SipManager {
                             rtp_stats,
                             srtp_active: c.srtp_active,
                             sip_call_id: c.call_id_header.clone(),
+                            health,
                         }
                     })
                     .collect();
@@ -3693,10 +3733,16 @@ impl SipManager {
             .collect();
 
         let total_active_calls = s.all_active_calls().len();
+        let live: Vec<&str> = s.all_active_calls().iter().map(|c| c.id.as_str()).collect();
+        call_health::retain_calls(&live);
+        let call_rtt = accounts
+            .iter()
+            .flat_map(|a| &a.active_calls)
+            .find_map(|c| c.health.as_ref().and_then(|h| h.rtt_ms));
 
         SystemStatus {
             accounts,
-            latency_ms: s.last_latency_ms,
+            latency_ms: call_rtt.or(s.last_latency_ms),
             total_active_calls,
         }
     }

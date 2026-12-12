@@ -1,5 +1,7 @@
 /** Types shared by the Diagnostics window; they mirror the backend's JSON. */
 
+import type { CallHealth } from "../../utils/callHealth";
+
 export interface DiagnosticLog {
   timestamp: number;
   accountId: string;
@@ -49,6 +51,8 @@ export interface CallStatusInfo {
   durationSecs: number | null;
   codec: string | null;
   rtpStats: RtpStats | null;
+  /** Loss, jitter, MOS, computer load: what the call screen's stats panel shows. */
+  health: CallHealth | null;
 }
 
 export interface AccountStatus {
@@ -67,6 +71,7 @@ export interface AccountStatus {
 
 export interface SystemStatus {
   accounts: AccountStatus[];
+  /** A call's round trip from the far end's RTCP reports; null when none has one. */
   latencyMs: number | null;
   totalActiveCalls: number;
 }
