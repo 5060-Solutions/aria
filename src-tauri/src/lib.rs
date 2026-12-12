@@ -522,6 +522,7 @@ pub fn run() {
             commands::secure_store_set,
             commands::secure_store_remove,
             commands::get_registration_state,
+            commands::sip_registration_states,
             commands::get_connection_report,
             commands::probe_registration_health,
             commands::process_pending_resubscriptions,

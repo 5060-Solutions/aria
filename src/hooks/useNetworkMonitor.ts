@@ -1,15 +1,16 @@
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "../stores/appStore";
-import { isAuthFailure, registerAccounts } from "./useSip";
+import { isAuthFailure, registerAccounts, syncRegistrationStates } from "./useSip";
 import { log } from "../utils/log";
 
 /**
  * Monitors network state and app visibility to proactively detect
  * stale SIP registrations after sleep/hibernate/network changes.
  *
- * On wake or network recovery, immediately probes registration health
- * via an OPTIONS ping rather than waiting for the next keepalive cycle.
+ * On wake or network recovery, immediately asks the backend to check its
+ * connections (it re-registers on a fresh one after a sleep) and then reads
+ * back every account's real state for the status chips.
  */
 /**
  * Minimum time between re-registration attempts from here. Probes fire on every
@@ -34,7 +35,11 @@ export function useNetworkMonitor() {
           // After probing, re-subscribe to BLF/presence if we had any
           invoke("process_pending_resubscriptions").catch(() => {});
         })
-        .catch((e) => log.error("[NetworkMonitor] Probe failed:", e));
+        .catch((e) => log.error("[NetworkMonitor] Probe failed:", e))
+        // Whatever the probe found, the chips show what the backend has now.
+        .finally(() => {
+          syncRegistrationStates().catch((e) => log.error("[NetworkMonitor] State sync failed:", e));
+        });
 
       // Accounts that gave up — e.g. launched before the network was up — get
       // another go. Not "reconnecting" ones, which the backend is already
