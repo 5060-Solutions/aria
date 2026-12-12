@@ -427,7 +427,15 @@
       "wrongPayloadType": "Audio kommt mit einem Payload-Typ an, den dieser Anruf nicht abspielt.",
       "notDecoding": "Audio kommt an, lässt sich aber nicht dekodieren.",
       "farEndSilent": "Audio kommt an und wird abgespielt, ist aber stumm: Die Gegenseite sendet keinen Ton."
-    }
+    },
+    "quality": "Qualität",
+    "recentLoss": "Verlust zuletzt",
+    "lastPacket": "Letztes Paket",
+    "packetRate": "Pakete/s (TX / RX)",
+    "roundTrip": "Umlaufzeit",
+    "lossOut": "Verlust ausgehend",
+    "micGaps": "Mikrofonlücken",
+    "computerLoad": "Computerauslastung"
   },
   "common": {
     "cancel": "Abbrechen",
@@ -807,5 +815,64 @@
     "wrongType": "Wählen Sie ein JPEG-, PNG- oder WebP-Bild.",
     "tooLarge": "Dieses Bild ist größer als 5 MB.",
     "failed": "Ihr Foto konnte nicht gespeichert werden: {{error}}"
+  },
+  "callStats": {
+    "title": "Anrufqualität",
+    "open": "Anrufstatistik anzeigen",
+    "waiting": "Audiostatistik wird abgerufen…",
+    "quality": {
+      "good": "Gut",
+      "fair": "Mittel",
+      "poor": "Schlecht",
+      "unknown": "Noch nicht bewertet"
+    },
+    "qualityMos": "{{quality}} (MOS {{mos}})",
+    "row": {
+      "quality": "Qualität",
+      "codec": "Codec",
+      "encrypted": "Verschlüsselt",
+      "lossIn": "Paketverlust eingehend",
+      "lossOut": "Paketverlust ausgehend",
+      "jitter": "Jitter",
+      "packetRate": "Pakete pro Sekunde",
+      "lastPacket": "Letztes Paket empfangen",
+      "micGaps": "Mikrofonlücken",
+      "deviceLoad": "Computerauslastung",
+      "roundTrip": "Umlaufzeit",
+      "mediaServer": "Medienserver",
+      "duration": "Anrufdauer"
+    },
+    "codecValue": "{{codec}}, {{khz}} kHz",
+    "yes": "Ja",
+    "no": "Nein",
+    "lossInValue": "{{recent}} % zuletzt, {{whole}} % gesamter Anruf",
+    "lossOutValue": "{{percent}} %, von der Gegenseite gemeldet",
+    "notMeasured": "Nicht gemessen",
+    "ms": "{{value}} ms",
+    "packetRateValue": "{{sent}} gesendet, {{received}} empfangen",
+    "measuring": "wird gemessen",
+    "micGapsValue": "{{gaps}} von {{frames}} Frames",
+    "msAgo": "vor {{value}} ms",
+    "secondsAgo": "vor {{value}} s",
+    "noneYet": "Noch keines",
+    "deviceBusy": "Hoch",
+    "deviceNormal": "Normal",
+    "deviceLoadValue": "{{state}}, {{late}} verspätete Sendungen, App-CPU {{cpu}} %",
+    "deviceLoadValueNoCpu": "{{state}}, {{late}} verspätete Sendungen, App-CPU nicht gemessen",
+    "mediaServerValue": "{{address}} (lokaler Port {{port}})",
+    "footnote": "Auf diesem Computer gemessen. Paketverlust ausgehend und Umlaufzeit stammen aus den Berichten der Gegenseite, sofern sie welche sendet.",
+    "copy": "Statistik kopieren",
+    "copied": "Statistik kopiert",
+    "hint": {
+      "noAudio": "Von der Gegenseite kommt kein Audio an",
+      "highLoss": "Hoher Paketverlust: Audio kann aussetzen",
+      "unsteady": "Instabile Verbindung: Audio kann abgehackt klingen",
+      "poorQuality": "Schlechte Audioqualität: Ein Teil des Tons der Gegenseite geht verloren oder kommt verspätet an",
+      "slowSend": "Audio wird langsamer als in Echtzeit gesendet",
+      "micGaps": "Mikrofonaudio setzt aus",
+      "audioPaused": "Seit einigen Sekunden kommt kein Audio von der Gegenseite. Möglicherweise schweigt sie, ist stummgeschaltet oder hält den Anruf.",
+      "notEncrypted": "Anruf ist nicht verschlüsselt",
+      "heavyLoad": "Ihr Computer ist stark ausgelastet: Audio kann aussetzen"
+    }
   }
 }

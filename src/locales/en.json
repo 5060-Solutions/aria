@@ -427,7 +427,15 @@
       "wrongPayloadType": "Audio arrives on a payload type this call does not play.",
       "notDecoding": "Audio arrives but does not decode.",
       "farEndSilent": "Audio arrives and plays, but it is silence: the far end is sending no sound."
-    }
+    },
+    "quality": "Quality",
+    "recentLoss": "Recent loss",
+    "lastPacket": "Last packet",
+    "packetRate": "Packets/s (TX / RX)",
+    "roundTrip": "Round trip",
+    "lossOut": "Loss out",
+    "micGaps": "Mic gaps",
+    "computerLoad": "Computer load"
   },
   "common": {
     "cancel": "Cancel",
@@ -807,5 +815,64 @@
     "wrongType": "Choose a JPEG, PNG or WebP picture.",
     "tooLarge": "That picture is larger than 5 MB.",
     "failed": "Could not save your photo: {{error}}"
+  },
+  "callStats": {
+    "title": "Call quality",
+    "open": "Show call stats",
+    "waiting": "Waiting for audio stats…",
+    "quality": {
+      "good": "Good",
+      "fair": "Fair",
+      "poor": "Poor",
+      "unknown": "Not rated yet"
+    },
+    "qualityMos": "{{quality}} (MOS {{mos}})",
+    "row": {
+      "quality": "Quality",
+      "codec": "Codec",
+      "encrypted": "Encrypted",
+      "lossIn": "Packet loss in",
+      "lossOut": "Packet loss out",
+      "jitter": "Jitter",
+      "packetRate": "Packets per second",
+      "lastPacket": "Last packet received",
+      "micGaps": "Mic gaps",
+      "deviceLoad": "Computer load",
+      "roundTrip": "Round trip",
+      "mediaServer": "Media server",
+      "duration": "Call duration"
+    },
+    "codecValue": "{{codec}}, {{khz}} kHz",
+    "yes": "Yes",
+    "no": "No",
+    "lossInValue": "{{recent}}% recent, {{whole}}% whole call",
+    "lossOutValue": "{{percent}}%, reported by the other side",
+    "notMeasured": "Not measured",
+    "ms": "{{value}} ms",
+    "packetRateValue": "{{sent}} sent, {{received}} received",
+    "measuring": "measuring",
+    "micGapsValue": "{{gaps}} of {{frames}} frames",
+    "msAgo": "{{value}} ms ago",
+    "secondsAgo": "{{value}} s ago",
+    "noneYet": "None yet",
+    "deviceBusy": "Busy",
+    "deviceNormal": "Normal",
+    "deviceLoadValue": "{{state}}, {{late}} late sends, app CPU {{cpu}}%",
+    "deviceLoadValueNoCpu": "{{state}}, {{late}} late sends, app CPU not measured",
+    "mediaServerValue": "{{address}} (local port {{port}})",
+    "footnote": "Measured on this computer. Packet loss out and round trip come from the other side's reports, when it sends them.",
+    "copy": "Copy stats",
+    "copied": "Stats copied",
+    "hint": {
+      "noAudio": "No audio arriving from the other side",
+      "highLoss": "High packet loss: audio may cut out",
+      "unsteady": "Unsteady connection: audio may sound choppy",
+      "poorQuality": "Poor audio: some of the other side's audio is lost or arrives late",
+      "slowSend": "Sending audio slower than real time",
+      "micGaps": "Microphone audio is dropping out",
+      "audioPaused": "No audio from the other side for a few seconds. They may be silent, muted or holding the call.",
+      "notEncrypted": "Call is not encrypted",
+      "heavyLoad": "Your computer is busy: audio may break up"
+    }
   }
 }

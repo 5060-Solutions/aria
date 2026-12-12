@@ -21,6 +21,8 @@ import { callerDisplay } from "../../utils/callerDisplay";
 import { useDirectoryPeople, useDirectoryPhoto } from "../../hooks/useDirectory";
 import type { CountryCode } from "libphonenumber-js";
 import { mediaSecurity } from "../../utils/callSecurity";
+import { CallQualityIndicator } from "./CallQualityIndicator";
+import { useCallHealth } from "../../hooks/useCallHealth";
 
 const stateMessageKeys: Record<string, string> = {
   dialing: "call.calling",
@@ -167,6 +169,11 @@ export function CallScreen() {
   const people = useDirectoryPeople(activeCall?.accountId);
   const entry = activeCall ? callerDisplay(activeCall, contacts, defaultCountry, undefined, people).entry : null;
   const photo = useDirectoryPhoto(entry, 192, activeCall?.accountId);
+  // Read once a second while the call is up, for the quality indicator.
+  const health = useCallHealth(
+    activeCall?.id ?? null,
+    activeCall?.state === "connected" || activeCall?.state === "held",
+  );
 
   if (!activeCall) return null;
   const layout = callLayout(keypadOpen);
@@ -317,11 +324,14 @@ export function CallScreen() {
         </Typography>
 
         {isConnected && (
-          <EncryptionIndicator
-            srtpMode={accountSrtpMode}
-            srtpActive={activeCall.srtpActive}
-            signalingTls={activeCall.signalingTls}
-          />
+          <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", justifyContent: "center", flexShrink: 0 }}>
+            <EncryptionIndicator
+              srtpMode={accountSrtpMode}
+              srtpActive={activeCall.srtpActive}
+              signalingTls={activeCall.signalingTls}
+            />
+            <CallQualityIndicator reading={health} />
+          </Box>
         )}
 
         {/* Ringing and in the call alike: who is on the line still matters once answered. */}

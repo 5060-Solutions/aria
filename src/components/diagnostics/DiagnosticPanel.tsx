@@ -51,7 +51,7 @@ import { ActiveCallCard, ConnectionCard, type AccountActions } from "./StatusCar
 import { registrationColor } from "./registrationColor";
 import { MessageRow } from "./MessageRow";
 import { SipLadderDiagram } from "./SipLadder";
-import { logKey } from "./types";
+import { logKey, type AccountStatus } from "./types";
 
 const CATEGORIES: { key: MessageCategory; label: string }[] = [
   { key: "calls", label: "Calls" },
@@ -67,6 +67,15 @@ const CATEGORIES: { key: MessageCategory; label: string }[] = [
  * undocks it. It runs in its own webview, so everything it shows comes from
  * the backend (polled status, pushed trace), not the main window's store.
  */
+/**
+ * The account's media round trip, from its first call whose far end reports
+ * one over RTCP; null hides the figure. Per account, so one account's call
+ * does not show on another's card.
+ */
+function accountRtt(account: AccountStatus): number | null {
+  return account.activeCalls.find((c) => c.health?.rttMs != null)?.health?.rttMs ?? null;
+}
+
 export function DiagnosticPanel() {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -268,7 +277,7 @@ export function DiagnosticPanel() {
         <Collapse in={store.showStatus} sx={{ overflow: "auto", minHeight: 0 }}>
           {selected ? (
             <>
-              <ConnectionCard account={selected} latencyMs={store.status?.latencyMs ?? null} actions={actions} />
+              <ConnectionCard account={selected} latencyMs={accountRtt(selected)} actions={actions} />
               {selected.activeCalls.map((call) => (
                 <ActiveCallCard key={call.id} call={call} />
               ))}

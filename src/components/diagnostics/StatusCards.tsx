@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import type { AccountStatus, CallStatusInfo, RtpStats } from "./types";
 import { registrationColor } from "./registrationColor";
 import { rxVerdict } from "../../utils/rxVerdict";
+import { hints, oneDecimal, sinceLastPacket, whole, type CallHealth } from "../../utils/callHealth";
 
 function StatusDot({ color }: { color: string }) {
   return (
@@ -266,15 +267,22 @@ export function ConnectionCard({
               {t("diagnostics.uptime")}: {formatUptime(account.uptimeSecs)}
             </Typography>
           </Box>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-            <SwapVertIcon sx={{ fontSize: 12, color: latencyColor(latencyMs) }} />
-            <Typography
-              variant="caption"
-              sx={{ fontSize: "0.65rem", fontFamily: "monospace", color: latencyColor(latencyMs), fontWeight: 600 }}
+          {/* The round trip is only known from a call's RTCP reports. */}
+          {latencyMs != null && (
+            <Box
+              sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
+              title={t("diagnostics.roundTrip")}
+              data-testid="latency"
             >
-              {latencyMs != null ? `${latencyMs.toFixed(0)}ms` : "-"}
-            </Typography>
-          </Box>
+              <SwapVertIcon sx={{ fontSize: 12, color: latencyColor(latencyMs) }} />
+              <Typography
+                variant="caption"
+                sx={{ fontSize: "0.65rem", fontFamily: "monospace", color: latencyColor(latencyMs), fontWeight: 600 }}
+              >
+                {`${latencyMs.toFixed(0)}ms`}
+              </Typography>
+            </Box>
+          )}
         </Box>
         <Box sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
           {up ? (
@@ -313,6 +321,80 @@ export function ConnectionCard({
         </Box>
       </Box>
     </SectionCard>
+  );
+}
+
+/**
+ * The call screen's stats-panel figures for a call: quality, recent loss,
+ * the far end's view of our stream and the round trip when its RTCP reports
+ * give them, and whether the computer is keeping up.
+ */
+function HealthRows({ health }: { health: CallHealth }) {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language;
+  const since = sinceLastPacket(health.msSinceLastPacket, lang);
+  const quality =
+    health.quality === "unknown"
+      ? t("callStats.quality.unknown")
+      : health.mos != null
+        ? t("callStats.qualityMos", {
+            quality: t(`callStats.quality.${health.quality}`),
+            mos: oneDecimal(health.mos, lang),
+          })
+        : t(`callStats.quality.${health.quality}`);
+  const rate = (v: number | null) => (v != null ? whole(v, lang) : "-");
+  const state = health.heavyLoad ? t("callStats.deviceBusy") : t("callStats.deviceNormal");
+  const busy = hints(health).includes("heavyLoad");
+  return (
+    <>
+      <Divider sx={{ my: 0.75, opacity: 0.3 }} />
+      <StatRow label={t("diagnostics.quality")} value={quality} />
+      <StatRow label={t("diagnostics.recentLoss")} value={`${oneDecimal(health.recentLossPercent, lang)}%`} mono />
+      <StatRow
+        label={t("diagnostics.lastPacket")}
+        value={
+          since == null
+            ? t("callStats.noneYet")
+            : since.seconds
+              ? t("callStats.secondsAgo", { value: since.value })
+              : t("callStats.msAgo", { value: since.value })
+        }
+        mono
+      />
+      <StatRow
+        label={t("diagnostics.packetRate")}
+        value={`${rate(health.sentPerSecond)} / ${rate(health.receivedPerSecond)}`}
+        mono
+      />
+      {health.rttMs != null && (
+        <StatRow label={t("diagnostics.roundTrip")} value={`${oneDecimal(health.rttMs, lang)} ms`} mono />
+      )}
+      {health.remoteLossPercent != null && (
+        <StatRow label={t("diagnostics.lossOut")} value={`${oneDecimal(health.remoteLossPercent, lang)}%`} mono />
+      )}
+      <StatRow label={t("diagnostics.micGaps")} value={whole(health.micGaps, lang)} mono />
+      <StatRow
+        label={t("diagnostics.computerLoad")}
+        value={
+          health.cpuPercent != null
+            ? t("callStats.deviceLoadValue", {
+                state,
+                late: whole(health.lateSends, lang),
+                cpu: whole(health.cpuPercent, lang),
+              })
+            : t("callStats.deviceLoadValueNoCpu", { state, late: whole(health.lateSends, lang) })
+        }
+      />
+      {busy && (
+        <Typography
+          variant="caption"
+          role="status"
+          sx={{ display: "block", color: "warning.main", fontSize: "0.7rem", mt: 0.5 }}
+        >
+          {t("callStats.hint.heavyLoad")}
+        </Typography>
+      )}
+    </>
   );
 }
 
@@ -405,6 +487,7 @@ export function ActiveCallCard({ call }: { call: CallStatusInfo }) {
             />
           </Box>
           <StatRow label={t("diagnostics.lastRxSource")} value={stats.lastRxSource ?? "-"} mono />
+          {call.health && <HealthRows health={call.health} />}
           {verdict && (
             <Typography
               variant="caption"

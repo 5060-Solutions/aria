@@ -1053,6 +1053,16 @@ pub async fn get_rtp_stats(manager: State<'_, SipManager>) -> Result<serde_json:
     }
 }
 
+/// The live health of a call for the call screen's quality indicator and
+/// stats panel; `null` when the call has no media yet.
+#[tauri::command]
+pub async fn get_call_health(
+    manager: State<'_, SipManager>,
+    call_id: String,
+) -> Result<Option<sip::call_health::CallHealth>, String> {
+    Ok(manager.get_call_health(&call_id).await)
+}
+
 /// Get live audio levels for the active call (mic TX and speaker RX, RMS 0.0-1.0).
 /// Also returns levels from the audio test manager when a test is running.
 #[tauri::command]
