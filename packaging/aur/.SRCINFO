@@ -1,0 +1,19 @@
+pkgbase = aria-softphone-bin
+	pkgdesc = Aria SIP softphone (prebuilt release, free for personal use)
+	pkgver = 0.8.8
+	pkgrel = 1
+	url = https://aria-softphone.com/
+	arch = x86_64
+	license = LicenseRef-Proprietary
+	depends = webkit2gtk-4.1
+	depends = libayatana-appindicator
+	depends = gtk3
+	optdepends = polkit: privileged helper actions
+	provides = aria-softphone
+	conflicts = aria-softphone
+	options = !strip
+	options = !debug
+	source = aria-0.8.8-amd64.deb::https://github.com/5060-Solutions/aria/releases/download/v0.8.8/Aria_0.8.8_amd64.deb
+	sha256sums = ab158daf3e630be10ba86fc36d75450052fcff7b6aaf948163b6761b7c42b65e
+
+pkgname = aria-softphone-bin
