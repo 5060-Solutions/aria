@@ -296,6 +296,12 @@ export interface CallHistoryEntry {
    * someone else (the PBX's CANCEL said `Reason: SIP;cause=200`). Not missed.
    */
   answeredElsewhere?: boolean;
+  /**
+   * An inbound call this app turned away itself (486) because another call
+   * was live. Still missed, but the PBX cannot CANCEL a ring that was already
+   * refused, so whether it was answered elsewhere is unknown.
+   */
+  missedWhileBusy?: boolean;
   /** An inbound call the PBX rang back after a failed move (`X-Aria-Returning`). */
   returning?: boolean;
 }

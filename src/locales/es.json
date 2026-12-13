@@ -122,6 +122,7 @@
     "incomingCall": "Llamada entrante",
     "missed": "(perdida)",
     "answeredElsewhere": "Contestada en otro dispositivo",
+    "missedWhileBusy": "Perdida durante otra llamada",
     "direction": "Dirección",
     "dateTime": "Fecha y hora",
     "duration": "Duración",
