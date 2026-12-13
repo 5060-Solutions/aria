@@ -250,6 +250,7 @@ pub async fn handle_incoming_request(
                     trusted,
                 );
                 call.originate = originate_mark.clone();
+                let returning = crate::sip::call_move::is_returning(text, trusted);
 
                 let call_id_for_event = call.id.clone();
                 let remote_uri_for_event = call.remote_uri.clone();
@@ -290,6 +291,12 @@ pub async fn handle_incoming_request(
                 let event = match originate_mark.as_ref() {
                     Some(o) => event.with_originate(o),
                     None => event,
+                };
+                let event = if returning {
+                    log::info!("INVITE is a call coming back after a failed move");
+                    event.with_returning()
+                } else {
+                    event
                 };
                 let move_header = extract_header(text, crate::sip::call_move::HEADER);
                 if move_header.is_none() {

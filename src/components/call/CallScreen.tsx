@@ -23,6 +23,7 @@ import type { CountryCode } from "libphonenumber-js";
 import { mediaSecurity } from "../../utils/callSecurity";
 import { CallQualityIndicator } from "./CallQualityIndicator";
 import { useCallHealth } from "../../hooks/useCallHealth";
+import { returningLabelKey } from "../../utils/returningCall";
 
 const stateMessageKeys: Record<string, string> = {
   dialing: "call.calling",
@@ -182,6 +183,7 @@ export function CallScreen() {
   // A name when one is known, the number underneath; never the SIP host,
   // which belongs in Diagnostics, not in front of the person on the call.
   const who = callerDisplay(activeCall, contacts, defaultCountry, undefined, people);
+  const comingBack = returningLabelKey(activeCall);
   const cleaned = activeCall.remoteUri.replace(/^sips?:/i, "");
   const initials = callerInitials(who.secondary ? who.primary : null);
 
@@ -310,7 +312,9 @@ export function CallScreen() {
             fontWeight: isConnected ? 500 : 400,
           }}
         >
-          {activeCall.state === "incoming" && activeCall.moveId
+          {comingBack
+            ? t(comingBack)
+            : activeCall.state === "incoming" && activeCall.moveId
             ? activeCall.moveAuto
               ? t("callMove.moving")
               : t("callMove.movingFrom", { device: activeCall.moveFrom || t("callMove.anotherDevice") })

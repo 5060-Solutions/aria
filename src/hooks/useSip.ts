@@ -25,6 +25,10 @@ import { playHandoffChirp } from "../audio/handoffChirp";
 import { blfDiff, blfExtensions, isNotRegistered } from "../utils/blf";
 import { useVoicemailStore } from "../stores/voicemailStore";
 import { useCallMoveStore } from "../stores/callMoveStore";
+import { returningCallNotice } from "../utils/returningCall";
+import type { CountryCode } from "libphonenumber-js";
+import { notifyText } from "../utils/messageNotification";
+import { useDirectoryStore } from "../stores/directoryStore";
 
 interface ConnectionPayload {
   accountId: string;
@@ -78,6 +82,8 @@ interface CallPayload {
   /** On "incoming": the PBX is having this device place a call (`X-Aria-Originate`): its id and the number. */
   originateId?: string;
   originateTo?: string;
+  /** On "incoming": the PBX is ringing a call back after a move failed (`X-Aria-Returning: move`). */
+  returning?: boolean;
 }
 
 interface VoicemailPayload {
@@ -444,6 +450,24 @@ function hasLiveCall(): boolean {
 }
 
 /**
+ * The desktop notification for an incoming call the PBX is bringing back
+ * after a failed move: one per INVITE, so each emergency re-ring is shown
+ * too. Nothing for any other call.
+ */
+export function notifyIfReturning(p: CallPayload): void {
+  if (p.returning !== true) return;
+  const store = useAppStore.getState();
+  const notice = returningCallNotice(
+    p,
+    store.contacts,
+    store.defaultCountry as CountryCode,
+    (k) => i18n.t(k),
+    useDirectoryStore.getState().byAccount[p.accountId]?.people ?? [],
+  );
+  if (notice) void notifyText(notice.title, notice.body);
+}
+
+/**
  * An incoming call while another is live. An ordinary one is declined (486)
  * and filed as missed; a call the PBX has this device place (originate) is
  * declined too, but it is plumbing for a call the person asked for from
@@ -452,10 +476,13 @@ function hasLiveCall(): boolean {
  */
 export function declineIfBusy(p: CallPayload): boolean {
   // A "Move here" pull in flight is a call too, though not on screen yet;
-  // only the move INVITE its own fallback asked for gets through.
-  const pulling = useCallMoveStore.getState().pulling !== null && !p.moveAutoAnswer;
+  // only the move INVITE its own fallback asked for gets through, and a call
+  // the PBX brings back because a move failed (it may be the one pulled).
+  const pulling = useCallMoveStore.getState().pulling !== null && !p.moveAutoAnswer && p.returning !== true;
   if (!hasLiveCall() && !pulling) return false;
   log.info("[useSipEvents] Second incoming call while busy; declining", p.callId);
+  // Declined, but the person is still told their call came back.
+  notifyIfReturning(p);
   if (originateOf(p)) {
     notifyError(i18n.t("callFromDevice.busyHere"));
   } else {
@@ -686,11 +713,13 @@ export function useSipEvents() {
           moveId: move.moveId,
           moveAuto: move.auto,
           moveFrom: move.from,
+          ...(p.returning === true ? { returning: true } : {}),
           ...(originate
             ? originateCallFields(originate, store.accounts.find((a) => a.id === p.accountId)?.domain)
             : {}),
         });
         store.setCurrentView("dialer");
+        notifyIfReturning(p);
         if (originate) {
           void answerOriginateLeg(p.callId).catch((e) => {
             log.error("[originate] could not answer:", e);

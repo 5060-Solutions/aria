@@ -555,3 +555,70 @@ async fn a_bye_for_a_moved_call_ends_it_with_reason_moved() {
         assert_eq!(ended.reason.as_deref(), reason, "{extra:?}");
     }
 }
+
+#[tokio::test]
+async fn a_call_coming_back_after_a_failed_move_is_marked() {
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (mgr, mut rx, client) = registered_client(pbx, &seen).await;
+    trust_plain_transport(&mgr).await;
+
+    let h = "x-aria-returning: Move\r\n";
+    sock.send_to(invite_with(pbx, client, "ret-1@pbx", h).as_bytes(), client)
+        .await
+        .unwrap();
+    let e = next_event(&mut rx, "incoming").await;
+    assert_eq!(e.returning, Some(true));
+    // It rings as an ordinary incoming call from the far party.
+    assert_eq!(e.direction, "inbound");
+    assert_eq!(e.originate_id, None);
+    assert_eq!(e.move_id, None);
+}
+
+#[tokio::test]
+async fn an_ordinary_call_is_not_marked_returning() {
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (mgr, mut rx, client) = registered_client(pbx, &seen).await;
+    trust_plain_transport(&mgr).await;
+
+    sock.send_to(invite_with(pbx, client, "ret-2@pbx", "").as_bytes(), client)
+        .await
+        .unwrap();
+    let e = next_event(&mut rx, "incoming").await;
+    assert_eq!(e.returning, None);
+}
+
+#[tokio::test]
+async fn returning_from_an_untrusted_source_is_ignored() {
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (_mgr, mut rx, client) = registered_client(pbx, &seen).await;
+
+    let h = "X-Aria-Returning: move\r\n";
+    sock.send_to(invite_with(pbx, client, "ret-3@pbx", h).as_bytes(), client)
+        .await
+        .unwrap();
+    let e = next_event(&mut rx, "incoming").await;
+    assert_eq!(e.returning, None);
+}
+
+#[tokio::test]
+async fn each_returning_invite_for_the_same_caller_rings() {
+    // An emergency call is rung back every 30 s until answered: each INVITE
+    // is a new call and must ring, none dropped as a repeat.
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (mgr, mut rx, client) = registered_client(pbx, &seen).await;
+    trust_plain_transport(&mgr).await;
+
+    let h = "X-Aria-Returning: move\r\n";
+    sock.send_to(invite_with(pbx, client, "ret-4a@pbx", h).as_bytes(), client)
+        .await
+        .unwrap();
+    let first = next_event(&mut rx, "incoming").await;
+    sock.send_to(invite_with(pbx, client, "ret-4b@pbx", h).as_bytes(), client)
+        .await
+        .unwrap();
+    let second = next_event(&mut rx, "incoming").await;
+    assert_eq!(first.returning, Some(true));
+    assert_eq!(second.returning, Some(true));
+    assert_ne!(first.call_id, second.call_id);
+    assert_eq!(first.remote_uri, second.remote_uri);
+}
