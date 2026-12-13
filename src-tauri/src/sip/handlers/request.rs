@@ -494,6 +494,17 @@ pub async fn handle_incoming_request(
                 let to_tag = call.to_tag.clone().unwrap_or_default();
                 let remote_uri = call.remote_uri.clone();
                 let _ = call.process(CallFSMEvent::Cancel);
+                // Answered on another device, or a returning call's round
+                // ended: the frontend files these differently from a call
+                // the caller gave up on (RFC 3326 `Reason`).
+                let cancel_reason = crate::sip::cancel_reason::cancel_reason(text);
+                if let Some(r) = cancel_reason {
+                    log::info!(
+                        "CANCEL for call {} gives reason {}",
+                        call_internal_id,
+                        r.as_str()
+                    );
+                }
 
                 let transport = s.get_account(account_id).and_then(|a| a.transport.clone());
                 drop(s);
@@ -511,16 +522,18 @@ pub async fn handle_incoming_request(
                     .await;
                 }
 
-                let _ = event_tx.send(SipEvent::CallStateChanged(
-                    CallEvent::new(
-                        account_id,
-                        &call_internal_id,
-                        "ended",
-                        &remote_uri,
-                        "inbound",
-                    )
-                    .with_sip_call_id(&call_id),
-                ));
+                let mut ended = CallEvent::new(
+                    account_id,
+                    &call_internal_id,
+                    "ended",
+                    &remote_uri,
+                    "inbound",
+                )
+                .with_sip_call_id(&call_id);
+                if let Some(r) = cancel_reason {
+                    ended = ended.with_reason(r.as_str());
+                }
+                let _ = event_tx.send(SipEvent::CallStateChanged(ended));
             }
         }
         "SUBSCRIBE" => {

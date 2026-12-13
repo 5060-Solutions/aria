@@ -6,6 +6,7 @@ pub mod caller_verification;
 pub mod builder;
 pub mod call_health;
 pub mod call_move;
+pub mod cancel_reason;
 pub mod codec;
 pub mod connection;
 #[allow(dead_code)]
@@ -257,7 +258,9 @@ pub struct CallEventPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub move_auto_answer: Option<bool>,
     /// Why the call ended, when it ended for a reason the user should see
-    /// (a required-encryption call the far end answered in the clear).
+    /// (a required-encryption call the far end answered in the clear), or
+    /// why a CANCEL stopped an incoming call (`answered_elsewhere`,
+    /// `round_ended`; see `cancel_reason`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// On an incoming call that carried `X-Aria-Caller-Verification` or a

@@ -1137,6 +1137,66 @@ async fn a_cancelled_incoming_call_stops_ringing_and_a_resent_invite_is_not_answ
         .any(|l| l.contains(" 200 ")));
 }
 
+/// Ring an incoming call, CANCEL it with `extra` headers, and return the
+/// "ended" event's reason.
+async fn cancel_reason_reported(call_id: &str, extra: &str) -> Option<String> {
+    let (pbx, seen, sock) = start_pbx_with_socket(InviteReply::Busy).await;
+    let (_mgr, mut rx, client) = registered_client(pbx, &seen).await;
+
+    let invite = incoming_invite(pbx, client, call_id, "INVITE");
+    sock.send_to(invite.as_bytes(), client).await.unwrap();
+    wait_for_call_state(&mut rx, "incoming").await;
+
+    let cancel = incoming_invite(pbx, client, call_id, "CANCEL").replacen(
+        "Content-Type:",
+        &format!("{extra}Content-Type:"),
+        1,
+    );
+    sock.send_to(cancel.as_bytes(), client).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let event = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .expect("no ended event within 5s")
+            .expect("event channel open");
+        if let super::SipEvent::CallStateChanged(e) = event {
+            if e.state == "ended" {
+                return e.reason;
+            }
+        }
+    }
+}
+
+/// The PBX CANCELs every other device once one answers and says so (RFC
+/// 3326): the "ended" event carries it, so the app does not file a missed
+/// call. A returning call's round that timed out is told apart too, and a
+/// CANCEL with no reason (the caller gave up) carries none.
+#[tokio::test]
+async fn a_cancel_reason_reaches_the_ended_event() {
+    assert_eq!(
+        cancel_reason_reported(
+            "harness-cancel-elsewhere@pbx",
+            "Reason: SIP;cause=200;text=\"Call completed elsewhere\"\r\n",
+        )
+        .await
+        .as_deref(),
+        Some("answered_elsewhere")
+    );
+    assert_eq!(
+        cancel_reason_reported(
+            "harness-cancel-round@pbx",
+            "Reason: Q.850;cause=16, SIP;cause=480;text=\"Returning call round ended\"\r\n",
+        )
+        .await
+        .as_deref(),
+        Some("round_ended")
+    );
+    assert_eq!(
+        cancel_reason_reported("harness-cancel-plain@pbx", "").await,
+        None
+    );
+}
+
 /// Answer an incoming call from a PBX started with `opts`, on fast timers
 /// (T1 = 50 ms, so Timer H is 3.2 s). Returns what the test needs to follow it.
 async fn answer_incoming(

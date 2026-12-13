@@ -1,7 +1,7 @@
 import type { CountryCode } from "libphonenumber-js";
-import type { ActiveCall, Contact } from "../types/sip";
+import type { ActiveCall, CallHistoryEntry, Contact } from "../types/sip";
 import type { DirectoryPerson } from "./directory";
-import { callerDisplay } from "./callerDisplay";
+import { callerDisplay, uriUser } from "./callerDisplay";
 
 /**
  * A call the PBX rings back to the person after a move failed and the device
@@ -33,4 +33,34 @@ export function returningCallNotice(
   if (p.returning !== true) return null;
   const who = callerDisplay(p, contacts, defaultCountry, undefined, people);
   return { title: t(RETURNING_LABEL_KEY), body: who.secondary ? `${who.primary}\n${who.secondary}` : who.primary };
+}
+
+/**
+ * How long one missed returning call stands for the rounds that follow it.
+ * The PBX rings a returning call in 30 s rounds and CANCELs each one that
+ * times out (`Reason: SIP;cause=480`); without this every round was a row.
+ */
+export const RETURNING_MISS_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Whether a missed returning call from this far party is already in history
+ * from the last ten minutes, so another round of the same call is not filed
+ * again.
+ */
+export function repeatReturningMiss(
+  history: ReadonlyArray<Pick<CallHistoryEntry, "accountId" | "remoteUri" | "startTime" | "missed" | "returning">>,
+  call: { accountId: string; remoteUri: string },
+  now: number,
+): boolean {
+  const who = uriUser(call.remoteUri);
+  // A withheld caller is nobody in particular: two of them are not one call.
+  if (!who || /^anonymous$/i.test(who)) return false;
+  return history.some(
+    (e) =>
+      e.returning === true &&
+      e.missed &&
+      e.accountId === call.accountId &&
+      uriUser(e.remoteUri) === who &&
+      now - e.startTime < RETURNING_MISS_WINDOW_MS,
+  );
 }
