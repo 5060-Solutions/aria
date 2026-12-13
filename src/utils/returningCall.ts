@@ -43,9 +43,9 @@ export function returningCallNotice(
 export const RETURNING_MISS_WINDOW_MS = 10 * 60 * 1000;
 
 /**
- * Whether a missed returning call from this far party is already in history
- * from the last ten minutes, so another round of the same call is not filed
- * again.
+ * Whether this far party's latest call in history (newest first) is a
+ * missed returning call from the last ten minutes, so another round of the
+ * same call is not filed again. The window runs from that first missed round.
  */
 export function repeatReturningMiss(
   history: ReadonlyArray<Pick<CallHistoryEntry, "accountId" | "remoteUri" | "startTime" | "missed" | "returning">>,
@@ -55,12 +55,13 @@ export function repeatReturningMiss(
   const who = uriUser(call.remoteUri);
   // A withheld caller is nobody in particular: two of them are not one call.
   if (!who || /^anonymous$/i.test(who)) return false;
-  return history.some(
-    (e) =>
-      e.returning === true &&
-      e.missed &&
-      e.accountId === call.accountId &&
-      uriUser(e.remoteUri) === who &&
-      now - e.startTime < RETURNING_MISS_WINDOW_MS,
+  // Only the party's latest call counts: once a round was answered (here or
+  // elsewhere), the next time the call comes back unanswered is a new miss.
+  const latest = history.find((e) => e.accountId === call.accountId && uriUser(e.remoteUri) === who);
+  return (
+    latest !== undefined &&
+    latest.returning === true &&
+    latest.missed &&
+    now - latest.startTime < RETURNING_MISS_WINDOW_MS
   );
 }

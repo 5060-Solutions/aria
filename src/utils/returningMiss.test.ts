@@ -28,4 +28,8 @@ describe("repeatReturningMiss", () => {
     const anon = { accountId: "a", remoteUri: "sip:anonymous@anonymous.invalid" };
     expect(repeatReturningMiss([row({ remoteUri: "sip:anonymous@anonymous.invalid" })], anon, 2_000)).toBe(false);
   });
+  it("does not fold once a later call from the party was answered", () => {
+    const answered = row({ missed: false, startTime: 1_500 });
+    expect(repeatReturningMiss([answered, row()], call, 2_000)).toBe(false);
+  });
 });
