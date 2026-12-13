@@ -95,6 +95,7 @@ function getNumberInfo(uri: string, defaultCountry: CountryCode) {
 
 function CallIcon_({ entry }: { entry: CallHistoryEntry }) {
   if (entry.missed) return <CallMissedIcon sx={{ color: "error.main", fontSize: 18 }} />;
+  if (entry.answeredElsewhere) return <CallReceivedIcon sx={{ color: "text.secondary", fontSize: 18 }} />;
   if (entry.direction === "outbound")
     return <CallMadeIcon sx={{ color: "primary.main", fontSize: 18 }} />;
   return <CallReceivedIcon sx={{ color: "primary.main", fontSize: 18 }} />;
@@ -260,9 +261,14 @@ export function CallHistory() {
                       sx={{ display: "flex", gap: 1, fontSize: "0.8rem" }}
                     >
                       <span>{formatTime(entry.startTime)}</span>
-                      {!entry.missed && (
+                      {!entry.missed && !entry.answeredElsewhere && (
                         <span>
                           &middot; {formatDuration(entry.duration)}
+                        </span>
+                      )}
+                      {entry.answeredElsewhere && (
+                        <span>
+                          &middot; {t("history.answeredElsewhere")}
                         </span>
                       )}
                       {entry.missed && (
@@ -379,6 +385,7 @@ export function CallHistory() {
                     <Typography variant="body2" sx={{ fontWeight: 500 }}>
                       {selectedEntry.direction === "outbound" ? t("history.outgoing") : t("history.incomingCall")}
                       {selectedEntry.missed && ` ${t("history.missed")}`}
+                      {selectedEntry.answeredElsewhere && ` · ${t("history.answeredElsewhere")}`}
                     </Typography>
                     <Typography variant="caption" sx={{ color: "text.secondary" }}>
                       {t("history.direction")}
@@ -398,7 +405,7 @@ export function CallHistory() {
                   </Box>
                 </Box>
 
-                {!selectedEntry.missed && (
+                {!selectedEntry.missed && !selectedEntry.answeredElsewhere && (
                   <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
                     <TimerIcon sx={{ color: "text.secondary" }} />
                     <Box>

@@ -121,6 +121,7 @@
     "outgoing": "Outgoing call",
     "incomingCall": "Incoming call",
     "missed": "(missed)",
+    "answeredElsewhere": "Answered elsewhere",
     "direction": "Direction",
     "dateTime": "Date & Time",
     "duration": "Duration",

@@ -291,6 +291,13 @@ export interface CallHistoryEntry {
   sipCallId?: string;
   /** The caller's verification badge, for an inbound call that carried it. */
   callerTrust?: CallerTrust;
+  /**
+   * An inbound call that rang here and was answered on another device or by
+   * someone else (the PBX's CANCEL said `Reason: SIP;cause=200`). Not missed.
+   */
+  answeredElsewhere?: boolean;
+  /** An inbound call the PBX rang back after a failed move (`X-Aria-Returning`). */
+  returning?: boolean;
 }
 
 export type ContactSource = "local" | "google" | "system";

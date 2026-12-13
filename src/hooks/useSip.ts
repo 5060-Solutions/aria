@@ -25,7 +25,7 @@ import { playHandoffChirp } from "../audio/handoffChirp";
 import { blfDiff, blfExtensions, isNotRegistered } from "../utils/blf";
 import { useVoicemailStore } from "../stores/voicemailStore";
 import { useCallMoveStore } from "../stores/callMoveStore";
-import { returningCallNotice } from "../utils/returningCall";
+import { repeatReturningMiss, returningCallNotice } from "../utils/returningCall";
 import type { CountryCode } from "libphonenumber-js";
 import { notifyText } from "../utils/messageNotification";
 import { useDirectoryStore } from "../stores/directoryStore";
@@ -349,6 +349,11 @@ export const MOVED_LABEL_WAIT_MS = 400;
 /** The BYE's reason for a call moved or pulled here whose audio never connected here. */
 export const NO_MEDIA_REASON = "no_media";
 
+/** The CANCEL's reason when another device or person answered the call (RFC 3326 `cause=200`). */
+export const ANSWERED_ELSEWHERE_REASON = "answered_elsewhere";
+/** The CANCEL's reason when one 30 s round of a returning call timed out (`cause=480`). */
+export const ROUND_ENDED_REASON = "round_ended";
+
 /** "The call stayed on <device>: audio didn't connect here", for a `no_media` end. */
 export function stayedText(device?: string): string {
   return device ? i18n.t("callMove.stayedOn", { device }) : i18n.t("callMove.stayedElsewhere");
@@ -385,7 +390,17 @@ export function finishCall(
   // no_media`) stayed on the device it came from: it is that device's call,
   // not this one's, so it is not filed here.
   const stayed = details.reason === NO_MEDIA_REASON;
-  if (!stayed && filedInHistory(call)) store.addCallHistory({
+  // Rang here, then the PBX CANCELled it because another device or person
+  // answered: filed, but not as missed.
+  const unanswered = call.direction === "inbound" && !call.connectTime;
+  const answeredElsewhere = unanswered && details.reason === ANSWERED_ELSEWHERE_REASON;
+  // A returning call rings in rounds; one missed row stands for them all.
+  const repeatRound =
+    unanswered &&
+    call.returning === true &&
+    !answeredElsewhere &&
+    repeatReturningMiss(store.callHistory, call, endTime);
+  if (!stayed && !repeatRound && filedInHistory(call)) store.addCallHistory({
     id: call.id,
     accountId: call.accountId,
     // A pulled call is a call to `*11` as far as the backend knows.
@@ -398,7 +413,9 @@ export function finishCall(
     // Only an inbound call that never connected was missed. An outbound call
     // that failed or was cancelled while ringing is not, and used to be filed
     // with the red "missed" marker all the same.
-    missed: call.direction === "inbound" && !call.connectTime,
+    missed: unanswered && !answeredElsewhere,
+    ...(answeredElsewhere ? { answeredElsewhere: true } : {}),
+    ...(call.returning === true ? { returning: true } : {}),
     // The backend attaches the path on every ended event, however the call
     // ended, because it is the one that finishes the recording.
     recordingPath: details.recordingPath ?? call.recordingPath,
@@ -440,6 +457,14 @@ export function finishCall(
         say(label || movedTo);
       }, MOVED_LABEL_WAIT_MS);
     }
+  }
+  // Answered elsewhere, or a round of a returning call that rings again: the
+  // ringing card just goes, with no "Call ended".
+  const quiet =
+    unanswered && (answeredElsewhere || details.reason === ROUND_ENDED_REASON);
+  if (quiet) {
+    store.removeCall(callId);
+    return;
   }
   setTimeout(() => useAppStore.getState().removeCall(callId), ENDED_DISPLAY_MS);
 }
@@ -483,19 +508,24 @@ export function declineIfBusy(p: CallPayload): boolean {
   log.info("[useSipEvents] Second incoming call while busy; declining", p.callId);
   // Declined, but the person is still told their call came back.
   notifyIfReturning(p);
+  const store = useAppStore.getState();
+  const now = Date.now();
   if (originateOf(p)) {
     notifyError(i18n.t("callFromDevice.busyHere"));
+  } else if (p.returning === true && repeatReturningMiss(store.callHistory, p, now)) {
+    // Another round of a returning call already filed as missed.
   } else {
-    useAppStore.getState().addCallHistory({
+    store.addCallHistory({
       id: p.callId,
       accountId: p.accountId,
       remoteUri: p.remoteUri,
       remoteName: p.remoteName ?? undefined,
       direction: "inbound",
-      startTime: Date.now(),
+      startTime: now,
       duration: 0,
       missed: true,
       sipCallId: p.sipCallId,
+      ...(p.returning === true ? { returning: true } : {}),
     });
   }
   void sipHangup(p.callId).catch(() => {});
