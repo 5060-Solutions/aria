@@ -70,7 +70,7 @@ fn sip_cause(text: &str) -> Option<u16> {
 /// Every value of every `Reason` header, in order, split at commas outside
 /// quotes. Only the header section is read, never the body.
 fn reason_values(text: &str) -> impl Iterator<Item = &str> {
-    text.split("\r\n")
+    text.lines()
         .skip(1)
         .take_while(|l| !l.is_empty())
         .filter_map(|line| {
@@ -226,6 +226,12 @@ mod tests {
         let text =
             "CANCEL sip:100@pbx SIP/2.0\r\nCall-ID: c-2@pbx\r\n\r\nReason: SIP;cause=200\r\n";
         assert_eq!(cancel_reason(text), None);
+    }
+
+    #[test]
+    fn bare_line_feeds_are_read_too() {
+        let text = "CANCEL sip:100@pbx SIP/2.0\nCall-ID: c-3@pbx\nReason: SIP;cause=200\n\n";
+        assert_eq!(cancel_reason(text), Some(CancelReason::AnsweredElsewhere));
     }
 
     #[test]

@@ -390,7 +390,7 @@ export function finishCall(
   // no_media`) stayed on the device it came from: it is that device's call,
   // not this one's, so it is not filed here.
   const stayed = details.reason === NO_MEDIA_REASON;
-  // Rang here, then the PBX CANCELled it because another device or person
+  // Rang here, then the PBX sent CANCEL because another device or person
   // answered: filed, but not as missed.
   const unanswered = call.direction === "inbound" && !call.connectTime;
   const answeredElsewhere = unanswered && details.reason === ANSWERED_ELSEWHERE_REASON;
@@ -461,7 +461,8 @@ export function finishCall(
   // Answered elsewhere, or a round of a returning call that rings again: the
   // ringing card just goes, with no "Call ended".
   const quiet =
-    unanswered && (answeredElsewhere || details.reason === ROUND_ENDED_REASON);
+    unanswered &&
+    (answeredElsewhere || (details.reason === ROUND_ENDED_REASON && call.returning === true));
   if (quiet) {
     store.removeCall(callId);
     return;

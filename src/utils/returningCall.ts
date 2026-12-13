@@ -53,6 +53,8 @@ export function repeatReturningMiss(
   now: number,
 ): boolean {
   const who = uriUser(call.remoteUri);
+  // A withheld caller is nobody in particular: two of them are not one call.
+  if (!who || /^anonymous$/i.test(who)) return false;
   return history.some(
     (e) =>
       e.returning === true &&

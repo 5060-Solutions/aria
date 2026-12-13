@@ -114,12 +114,33 @@ describe("a ringing call the PBX cancels", () => {
     expect(history()[0]).toMatchObject({ missed: false, answeredElsewhere: true });
   });
 
-  it("an ordinary call with a round-ended cause is still missed", () => {
+  it("an ordinary call with a round-ended cause is still missed, and shown ended", () => {
     useAppStore.getState().setActiveCall(ringing());
     finishCall("c1", { reason: ROUND_ENDED_REASON });
+    expect(shown()?.state).toBe("ended");
     useAppStore.getState().setActiveCall(ringing({ id: "c2" }));
     finishCall("c2", { reason: ROUND_ENDED_REASON });
     expect(history().map((e) => e.missed)).toEqual([true, true]);
+  });
+
+  it("quietly removing a ringing call leaves the held call in charge", () => {
+    useAppStore.getState().setActiveCall(ringing({ id: "held", state: "held", connectTime: 1, held: true }));
+    useAppStore.getState().setActiveCall(ringing());
+    finishCall("c1", { reason: ANSWERED_ELSEWHERE_REASON });
+    expect(shown()).toBeUndefined();
+    expect(useAppStore.getState().activeCalls.map((c) => c.id)).toEqual(["held"]);
+    expect(useAppStore.getState().activeCall?.id).toBe("held");
+  });
+
+  it("a round after one declined while busy is not filed again", () => {
+    useAppStore.getState().setActiveCall(ringing({ id: "live", state: "connected", connectTime: 1 }));
+    const p = { callId: "r1", accountId: "acct", remoteUri: "sip:+13035550100@pbx", remoteName: null, state: "incoming", direction: "inbound", returning: true } as never;
+    expect(declineIfBusy(p)).toBe(true);
+    useAppStore.getState().removeCall("live");
+    vi.advanceTimersByTime(30_000);
+    useAppStore.getState().setActiveCall(ringing({ id: "c2", returning: true }));
+    finishCall("c2", { reason: ROUND_ENDED_REASON });
+    expect(history().map((e) => e.id)).toEqual(["r1"]);
   });
 
   it("returning rounds declined while busy are filed once", () => {

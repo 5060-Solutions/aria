@@ -24,4 +24,8 @@ describe("repeatReturningMiss", () => {
     expect(repeatReturningMiss([row({ remoteUri: "sip:1002@pbx" })], call, 2_000)).toBe(false);
     expect(repeatReturningMiss([row({ accountId: "b" })], call, 2_000)).toBe(false);
   });
+  it("never folds withheld callers together", () => {
+    const anon = { accountId: "a", remoteUri: "sip:anonymous@anonymous.invalid" };
+    expect(repeatReturningMiss([row({ remoteUri: "sip:anonymous@anonymous.invalid" })], anon, 2_000)).toBe(false);
+  });
 });
