@@ -24,7 +24,7 @@ import { movedAway, pulledRemoteUri, startedAtMs } from "../utils/callMove";
 import { playHandoffChirp } from "../audio/handoffChirp";
 import { blfDiff, blfExtensions, isNotRegistered } from "../utils/blf";
 import { useVoicemailStore } from "../stores/voicemailStore";
-import { useCallMoveStore } from "../stores/callMoveStore";
+import { MOVE_FAILURE_TAG, useCallMoveStore } from "../stores/callMoveStore";
 import { repeatReturningMiss, returningCallNotice } from "../utils/returningCall";
 import type { CountryCode } from "libphonenumber-js";
 import { notifyText } from "../utils/messageNotification";
@@ -612,6 +612,77 @@ export function pullCallEvent(p: CallPayload): boolean {
   return true;
 }
 
+/**
+ * A new incoming call: declined when busy, else put on screen (answered at
+ * once when it is a move this app asked for or a call it places for another
+ * device).
+ */
+export function showIncomingCall(p: CallPayload): void {
+  // Busy: one call at a time in the UI. Decline it so the backend sends
+  // 486 and the caller stops ringing, and file the missed call — a
+  // second incoming call used to be dropped silently, so the caller
+  // rang into nothing and no history row was written.
+  if (declineIfBusy(p)) return;
+  const store = useAppStore.getState();
+  const move = incomingMove(p);
+  // The PBX has this device place a call for another of the user's
+  // devices: answered at once, shown as outgoing.
+  const originate = originateOf(p);
+  store.setActiveCall({
+    id: p.callId,
+    accountId: p.accountId,
+    remoteUri: p.remoteUri,
+    remoteName: p.remoteName ?? undefined,
+    state: "incoming",
+    direction: "inbound",
+    startTime: move.startTime ?? Date.now(),
+    // The original call's start, taken as the connect time once this
+    // leg connects; a move that never connects is still a missed call.
+    moveStartTime: move.startTime,
+    muted: false,
+    held: false,
+    recording: false,
+    sipCallId: p.sipCallId,
+    hasEarlyMedia: false,
+    callerTrust: shownCallerTrust(
+      p.callerResult,
+      p.callerAttest,
+      store.accounts.find((a) => a.id === p.accountId)?.showCallerVerification === true,
+    ),
+    attestation: p.callerAttest,
+    moveId: move.moveId,
+    moveAuto: move.auto,
+    moveFrom: move.from,
+    ...(p.returning === true ? { returning: true } : {}),
+    ...(originate
+      ? originateCallFields(originate, store.accounts.find((a) => a.id === p.accountId)?.domain)
+      : {}),
+  });
+  store.setCurrentView("dialer");
+  if (p.returning === true) {
+    // The call is back because a move failed: it says so itself, and a
+    // failure toast left up would cover its Answer and Decline.
+    useToastStore.getState().clearTag(MOVE_FAILURE_TAG);
+  }
+  notifyIfReturning(p);
+  if (originate) {
+    void answerOriginateLeg(p.callId).catch((e) => {
+      log.error("[originate] could not answer:", e);
+      store.updateCall(p.callId, ringInstead(p.remoteUri, p.remoteName ?? undefined));
+    });
+    return;
+  }
+  if (move.auto) {
+    // A move this app asked for: pick it up now, with no ring. If that
+    // fails, the call rings like any other so the person can still
+    // answer or decline it by hand.
+    void sipAnswer(p.callId).catch((e) => {
+      log.error("[callMove] could not answer the move:", e);
+      store.updateCall(p.callId, { moveAuto: false });
+    });
+  }
+}
+
 export function useSipEvents() {
   const activeCall = useAppStore((s) => s.activeCall);
 
@@ -713,63 +784,7 @@ export function useSipEvents() {
       }
 
       if (p.state === "incoming") {
-        // Busy: one call at a time in the UI. Decline it so the backend sends
-        // 486 and the caller stops ringing, and file the missed call — a
-        // second incoming call used to be dropped silently, so the caller
-        // rang into nothing and no history row was written.
-        if (declineIfBusy(p)) return;
-        const move = incomingMove(p);
-        // The PBX has this device place a call for another of the user's
-        // devices: answered at once, shown as outgoing.
-        const originate = originateOf(p);
-        store.setActiveCall({
-          id: p.callId,
-          accountId: p.accountId,
-          remoteUri: p.remoteUri,
-          remoteName: p.remoteName ?? undefined,
-          state: "incoming",
-          direction: "inbound",
-          startTime: move.startTime ?? Date.now(),
-          // The original call's start, taken as the connect time once this
-          // leg connects; a move that never connects is still a missed call.
-          moveStartTime: move.startTime,
-          muted: false,
-          held: false,
-          recording: false,
-          sipCallId: p.sipCallId,
-          hasEarlyMedia: false,
-          callerTrust: shownCallerTrust(
-            p.callerResult,
-            p.callerAttest,
-            store.accounts.find((a) => a.id === p.accountId)?.showCallerVerification === true,
-          ),
-          attestation: p.callerAttest,
-          moveId: move.moveId,
-          moveAuto: move.auto,
-          moveFrom: move.from,
-          ...(p.returning === true ? { returning: true } : {}),
-          ...(originate
-            ? originateCallFields(originate, store.accounts.find((a) => a.id === p.accountId)?.domain)
-            : {}),
-        });
-        store.setCurrentView("dialer");
-        notifyIfReturning(p);
-        if (originate) {
-          void answerOriginateLeg(p.callId).catch((e) => {
-            log.error("[originate] could not answer:", e);
-            store.updateCall(p.callId, ringInstead(p.remoteUri, p.remoteName ?? undefined));
-          });
-          return;
-        }
-        if (move.auto) {
-          // A move this app asked for: pick it up now, with no ring. If that
-          // fails, the call rings like any other so the person can still
-          // answer or decline it by hand.
-          void sipAnswer(p.callId).catch((e) => {
-            log.error("[callMove] could not answer the move:", e);
-            store.updateCall(p.callId, { moveAuto: false });
-          });
-        }
+        showIncomingCall(p);
         return;
       }
 
