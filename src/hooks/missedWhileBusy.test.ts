@@ -77,6 +77,21 @@ describe("a ring turned away because another call is live", () => {
     expect(history()[0].missedWhileBusy).toBeUndefined();
   });
 
+  it("a ring turned away while another call only rings in is a plain missed call", () => {
+    // Two callers at once (another account, a hunt group): the person was on
+    // no call, so "while on another call" would be untrue.
+    useAppStore.getState().setActiveCall(ringing({ id: "first" }));
+    expect(declineIfBusy(incoming("in-5", { remoteUri: "sip:+13035550199@pbx", accountId: "other" }))).toBe(true);
+    expect(history()[0]).toMatchObject({ id: "in-5", missed: true });
+    expect(history()[0].missedWhileBusy).toBeUndefined();
+  });
+
+  it("a ring turned away while placing a call is missed while on another call", () => {
+    useAppStore.getState().setActiveCall(ringing({ id: "out", state: "ringing", direction: "outbound" }));
+    expect(declineIfBusy(incoming("in-6"))).toBe(true);
+    expect(history()[0]).toMatchObject({ id: "in-6", missed: true, missedWhileBusy: true });
+  });
+
   it("a ring with no other call live is not turned away", () => {
     expect(declineIfBusy(incoming("in-4"))).toBe(false);
     expect(history()).toHaveLength(0);

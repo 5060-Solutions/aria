@@ -511,6 +511,10 @@ export function declineIfBusy(p: CallPayload): boolean {
   notifyIfReturning(p);
   const store = useAppStore.getState();
   const now = Date.now();
+  // On another call: one that is up, being placed, or being pulled here. A
+  // call that only rings in (two callers at once) is not one the person is on.
+  const onAnotherCall =
+    pulling || store.activeCalls.some((c) => c.state !== "ended" && c.state !== "incoming");
   if (originateOf(p)) {
     notifyError(i18n.t("callFromDevice.busyHere"));
   } else if (p.returning === true && repeatReturningMiss(store.callHistory, p, now)) {
@@ -527,7 +531,7 @@ export function declineIfBusy(p: CallPayload): boolean {
       missed: true,
       // Refused here with 486, so the PBX can no longer say whether another
       // device answered it: labeled for what is known.
-      missedWhileBusy: true,
+      ...(onAnotherCall ? { missedWhileBusy: true } : {}),
       sipCallId: p.sipCallId,
       ...(p.returning === true ? { returning: true } : {}),
     });
