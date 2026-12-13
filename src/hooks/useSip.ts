@@ -525,6 +525,9 @@ export function declineIfBusy(p: CallPayload): boolean {
       startTime: now,
       duration: 0,
       missed: true,
+      // Refused here with 486, so the PBX can no longer say whether another
+      // device answered it: labeled for what is known.
+      missedWhileBusy: true,
       sipCallId: p.sipCallId,
       ...(p.returning === true ? { returning: true } : {}),
     });

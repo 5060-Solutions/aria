@@ -45,6 +45,7 @@ import type { DirectoryPerson } from "../../utils/directory";
 import type { CallHistoryEntry } from "../../types/sip";
 import { parsePhoneNumber, type CountryCode } from "libphonenumber-js";
 import { formatDisplayNumber } from "../../utils/phoneFormat";
+import { missedLabelKey } from "../../utils/historyOutcome";
 
 function formatDuration(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -273,7 +274,7 @@ export function CallHistory() {
                       )}
                       {entry.missed && (
                         <span style={{ color: theme.palette.error.main }}>
-                          &middot; {t("history.missed")}
+                          &middot; {t(missedLabelKey(entry) ?? "history.missed")}
                         </span>
                       )}
                       {accounts.length > 1 && entry.accountId && (
@@ -384,7 +385,10 @@ export function CallHistory() {
                   <Box>
                     <Typography variant="body2" sx={{ fontWeight: 500 }}>
                       {selectedEntry.direction === "outbound" ? t("history.outgoing") : t("history.incomingCall")}
-                      {selectedEntry.missed && ` ${t("history.missed")}`}
+                      {selectedEntry.missed &&
+                        (selectedEntry.missedWhileBusy
+                          ? ` · ${t("history.missedWhileBusy")}`
+                          : ` ${t("history.missed")}`)}
                       {selectedEntry.answeredElsewhere && ` · ${t("history.answeredElsewhere")}`}
                     </Typography>
                     <Typography variant="caption" sx={{ color: "text.secondary" }}>
