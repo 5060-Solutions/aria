@@ -112,6 +112,7 @@ impl CallEventPayload {
             originate_id: None,
             originate_to: None,
             sip_status: None,
+            returning: None,
         }
     }
 
@@ -143,6 +144,7 @@ impl CallEventPayload {
             originate_id: None,
             originate_to: None,
             sip_status: None,
+            returning: None,
         }
     }
 
@@ -198,6 +200,13 @@ impl CallEventPayload {
     pub fn with_originate(mut self, o: &originate::Originate) -> Self {
         self.originate_id = Some(o.call_id.clone());
         self.originate_to = Some(o.to.clone());
+        self
+    }
+
+    /// Mark an incoming call as one the PBX is bringing back after a failed
+    /// move (`X-Aria-Returning: move`): it rings as usual, labeled.
+    pub fn with_returning(mut self) -> Self {
+        self.returning = Some(true);
         self
     }
 
@@ -270,6 +279,10 @@ pub struct CallEventPayload {
     /// status (a pull's 404, 491, 488...), so the app can act on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sip_status: Option<u16>,
+    /// On "incoming": the PBX is ringing a call back to the person after a
+    /// move failed (`X-Aria-Returning: move`). See `call_move::is_returning`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub returning: Option<bool>,
 }
 
 /// Protocol timers.

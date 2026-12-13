@@ -211,9 +211,89 @@ pub fn bye_reason(text: &str) -> Option<&'static str> {
         .find(|r| value.eq_ignore_ascii_case(r))
 }
 
+/// The header the PBX puts on the INVITE that rings a call back to the
+/// person's devices after a move failed and the device it was on is gone:
+/// `X-Aria-Returning: move`. It rings like any incoming call, from the far
+/// party; the app only says the call is coming back. An emergency call is
+/// rung again every 30 s until answered, so the same caller can arrive more
+/// than once, each time as a new call.
+pub const RETURNING_HEADER: &str = "X-Aria-Returning";
+/// The one value of [`RETURNING_HEADER`] this app knows.
+pub const RETURNING_MOVE: &str = "move";
+
+/// Whether an INVITE is a call the PBX is bringing back after a failed move.
+/// Believed only from the registrar over TLS (`trusted`), like the PBX's other
+/// marks: from anyone else the header is nothing. Header name and value are
+/// matched case-insensitively; parameters after `;` are ignored.
+pub fn is_returning(text: &str, trusted: bool) -> bool {
+    trusted
+        && header_value(text, RETURNING_HEADER).is_some_and(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case(RETURNING_MOVE)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn invite_with(extra: &str) -> String {
+        format!(
+            "INVITE sip:100@pbx SIP/2.0\r\nCall-ID: r-1@pbx\r\n{extra}Content-Length: 0\r\n\r\n"
+        )
+    }
+
+    #[test]
+    fn a_returning_invite_is_recognized() {
+        assert!(is_returning(
+            &invite_with("X-Aria-Returning: move\r\n"),
+            true
+        ));
+    }
+
+    #[test]
+    fn an_invite_without_the_returning_header_is_ordinary() {
+        assert!(!is_returning(&invite_with(""), true));
+    }
+
+    #[test]
+    fn the_returning_header_is_matched_case_insensitively() {
+        assert!(is_returning(
+            &invite_with("x-aria-returning: MOVE\r\n"),
+            true
+        ));
+        assert!(is_returning(
+            &invite_with("X-ARIA-RETURNING:Move;x=1\r\n"),
+            true
+        ));
+    }
+
+    #[test]
+    fn another_returning_value_is_ignored() {
+        assert!(!is_returning(
+            &invite_with("X-Aria-Returning: transfer\r\n"),
+            true
+        ));
+        assert!(!is_returning(&invite_with("X-Aria-Returning:\r\n"), true));
+    }
+
+    #[test]
+    fn the_returning_header_from_an_untrusted_source_is_ignored() {
+        assert!(!is_returning(
+            &invite_with("X-Aria-Returning: move\r\n"),
+            false
+        ));
+    }
+
+    #[test]
+    fn the_returning_header_in_a_body_is_not_read() {
+        let text =
+            "INVITE sip:100@pbx SIP/2.0\r\nCall-ID: r-2@pbx\r\n\r\nX-Aria-Returning: move\r\n";
+        assert!(!is_returning(text, true));
+    }
 
     const ID: &str = "6f1c1d3e-0a4b-4c55-9f0e-2d3b8a7c9e10";
     const A: &str = "acct-a";

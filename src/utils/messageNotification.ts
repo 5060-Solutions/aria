@@ -2,7 +2,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { log } from "./log";
 
 /**
- * A desktop notification for a new inbound text. The permission is asked for
+ * A desktop notification: a new inbound text, or a call coming back. The permission is asked for
  * the first time one is shown, not at launch; a refusal is remembered by the
  * OS and the notification is skipped silently (the badge still counts it).
  */
@@ -12,6 +12,6 @@ export async function notifyText(title: string, body: string): Promise<void> {
     if (!granted) granted = (await requestPermission()) === "granted";
     if (granted) sendNotification({ title, body });
   } catch (e) {
-    log.warn("[messaging] notification failed:", e);
+    log.warn("[notification] failed:", e);
   }
 }

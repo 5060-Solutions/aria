@@ -269,6 +269,12 @@ export interface ActiveCall {
    */
   originateId?: string;
   originateTo?: string;
+  /**
+   * Set on an incoming call the PBX is ringing back to the person after a
+   * move failed and the device it was on is gone (`X-Aria-Returning: move`).
+   * It rings as usual; the call screen says it is coming back.
+   */
+  returning?: boolean;
 }
 
 export interface CallHistoryEntry {

@@ -203,6 +203,12 @@ describe("the call a pull brings here", () => {
     expect(declineIfBusy({ ...p, callId: "in-2", moveId: "M-1", moveAutoAnswer: true } as never)).toBe(false);
   });
 
+  it("a call coming back after a failed move rings while a pull is in flight", () => {
+    useCallMoveStore.setState({ pulling: "11111111-1111-4111-8111-111111111111" });
+    const p = { accountId: "acct", callId: "ret-1", state: "incoming", remoteUri: "sip:1002@x", remoteName: null, direction: "inbound", returning: true };
+    expect(declineIfBusy(p as never)).toBe(false);
+  });
+
   it("a refused pull shows no call at all", async () => {
     const [call] = parseActiveCalls([wire]);
     let localId = "";
