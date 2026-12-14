@@ -4,6 +4,7 @@ mod at_rest;
 mod audio_test;
 mod ble;
 mod calendar_file;
+mod call_notification;
 mod captions;
 mod commands;
 mod desktop_context;
@@ -248,6 +249,7 @@ pub fn run() {
         .manage(messaging::MessagingLive::default())
         .manage(std::sync::Arc::new(directory::DirectoryState::default()))
         .manage(headset::HeadsetControl::default())
+        .manage(call_notification::CallNotifications::default())
         .manage(std::sync::Arc::new({
             let (scanner, advertiser) = ble::platform();
             ble::BleState::new(scanner, advertiser).with_activity(ble::platform_activity())
@@ -489,6 +491,8 @@ pub fn run() {
             app_lock::app_lock_availability,
             app_lock::app_lock_unlock,
             focus::os_focus_state,
+            call_notification::show_call_notification,
+            call_notification::dismiss_call_notification,
             focus::os_focus_request_access,
             commands::pbx_me_extension_id,
             headset::headset_set_enabled,
