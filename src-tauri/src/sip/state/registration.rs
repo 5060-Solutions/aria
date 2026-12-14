@@ -342,6 +342,25 @@ impl RegistrationFSM {
         }
     }
 
+    /// Try a failed registration again: Error → Reconnecting, so the
+    /// reconnect loop takes the account through the whole path from DNS.
+    pub fn retry_after_error(&mut self) {
+        match &self.state {
+            RegistrationState::Error { .. } => {
+                self.state = RegistrationState::Reconnecting {
+                    since: Instant::now(),
+                    attempt: 0,
+                };
+            }
+            _ => {
+                log::warn!(
+                    "retry_after_error called in unexpected state: {}",
+                    self.state.name()
+                );
+            }
+        }
+    }
+
     /// Increment reconnection attempt counter
     pub fn reconnect_attempt(&mut self) {
         if let RegistrationState::Reconnecting { attempt, .. } = &mut self.state {
