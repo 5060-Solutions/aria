@@ -1,0 +1,87 @@
+name: Rebuild desktop downloads
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+    secrets:
+      ARIA_WEBSITE_DEPLOY_HOOK:
+        required: true
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  website:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Trigger and verify the Cloudflare build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DEPLOY_HOOK: ${{ secrets.ARIA_WEBSITE_DEPLOY_HOOK }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOY_HOOK" =~ ^https://api\.cloudflare\.com/client/v4/workers/builds/deploy_hooks/[a-fA-F0-9-]+$ ]]; then
+            echo "::error::ARIA_WEBSITE_DEPLOY_HOOK is missing or invalid."
+            exit 1
+          fi
+
+          latest=""
+          for _ in {1..12}; do
+            latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
+            if [[ -n "$latest" && ( -z "$RELEASE_TAG" || "$latest" == "$RELEASE_TAG" ) ]]; then
+              break
+            fi
+            sleep 5
+          done
+          tag="${RELEASE_TAG:-$latest}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$tag" != "$latest" ]]; then
+            echo "::error::Expected a published stable Aria release marked Latest."
+            exit 1
+          fi
+
+          if ! response="$(curl --silent --fail --max-time 30 -X POST "$DEPLOY_HOOK")" ||
+            ! build_id="$(jq -er 'select(.success == true and .result.worker == "aria-website" and .result.branch == "main") | .result.build_uuid | select(test("^[a-fA-F0-9-]+$"))' <<< "$response")"; then
+            echo "::error::Cloudflare did not accept the Aria website build request."
+            exit 1
+          fi
+          echo "Cloudflare accepted main build $build_id for $tag."
+
+          export ARIA_EXPECTED_TAG="$tag"
+          python3 - <<'PY'
+          import concurrent.futures
+          import os
+          import re
+          import subprocess
+          import time
+
+          tag = os.environ["ARIA_EXPECTED_TAG"]
+          paths = [f"{prefix}{page}" for prefix in ("", "/de", "/es", "/fr")
+                   for page in ("/", "/apps/")]
+          link = re.compile(r'href="https://github\.com/5060-Solutions/aria/releases/download/([^/]+)/[^"]+"')
+
+          def check(path):
+              url = f"https://aria-softphone.com{path}?aria_release_check={time.time_ns()}"
+              try:
+                  html = subprocess.check_output(["curl", "-fsSL", "--max-time", "10", url], text=True)
+              except subprocess.CalledProcessError:
+                  return False
+              versions = link.findall(html)
+              return len(versions) == (3 if path.endswith("/apps/") else 7) and set(versions) == {tag}
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+              deadline = time.monotonic() + 450
+              while time.monotonic() < deadline:
+                  if all(list(pool.map(check, paths))):
+                      print(f"Verified all 40 desktop links across four languages for {tag}.")
+                      break
+                  time.sleep(15)
+              else:
+                  raise SystemExit(f"The live site did not converge to {tag}; inspect Cloudflare build history.")
+          PY
