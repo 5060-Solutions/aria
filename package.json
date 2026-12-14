@@ -30,7 +30,7 @@
     "country-flag-icons": "^1.6.20",
     "framer-motion": "^14.14.0",
     "html5-qrcode": "^2.3.9",
-    "i18next": "^27.2.11",
+    "i18next": "^27.2.12",
     "libphonenumber-js": "^1.13.18",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
