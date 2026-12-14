@@ -438,6 +438,9 @@ pub(crate) struct Watchdog {
     last: Option<(std::time::Instant, std::time::SystemTime)>,
     /// Per account in Registering: the CSeq it was at and since when.
     registering: HashMap<String, (u32, std::time::Instant)>,
+    /// Accounts that had a call up through a sleep or stall: refreshed then,
+    /// and connected afresh once their last call ends.
+    after_call: std::collections::HashSet<String>,
 }
 
 /// Manager state with multi-account support
@@ -961,11 +964,16 @@ impl SipManager {
     /// - An account in Registering whose REGISTER has had Timer F and more to
     ///   resolve has nothing left running that will finish it, and is
     ///   reconnected. It used to stay "Connecting…" until the app restarted.
+    /// - An account with a call up is never connected afresh: that replaced
+    ///   the connection under the call, which then had nowhere to send its BYE
+    ///   or re-INVITE. It is refreshed on the connection it has instead (as
+    ///   "Re-register" does), and after a sleep it is connected afresh once
+    ///   its last call ends.
     pub(crate) async fn check_connections(
         state: &Arc<RwLock<ManagerState>>,
         event_tx: &mpsc::UnboundedSender<SipEvent>,
     ) {
-        let (gap, stranded, stale) = {
+        let (gap, stranded, stale, refresh) = {
             let mut s = state.write().await;
             let now = std::time::Instant::now();
             #[cfg(test)]
@@ -985,43 +993,93 @@ impl SipManager {
                 });
             let limit = timing.timer_f + timing.stuck_slack;
             let mut watching = std::mem::take(&mut s.watchdog.registering);
+            let after_call = std::mem::take(&mut s.watchdog.after_call);
             let mut still = HashMap::new();
+            let mut still_after_call = std::collections::HashSet::new();
             let mut stranded = Vec::new();
             let mut stale = Vec::new();
+            let mut refresh = Vec::new();
             for (id, a) in &s.accounts {
                 if a.unregistering || emergency_call_active(a) {
                     continue;
                 }
                 let status = a.registration.status();
+                let busy = a.calls.iter().any(|c| !c.is_ended());
+                let mut refresh_it = false;
                 if status == RegistrationState::Registering {
                     let cseq = a.registration.current_cseq();
                     match watching.remove(id) {
                         Some((seen, since)) if seen == cseq => {
                             if now.saturating_duration_since(since) > limit {
-                                stranded.push((id.clone(), a.timer_generation));
-                                continue;
+                                if busy {
+                                    // Sent again on the call's connection; the
+                                    // new CSeq is watched from the next round.
+                                    refresh_it = true;
+                                } else {
+                                    stranded.push((id.clone(), a.timer_generation));
+                                    continue;
+                                }
+                            } else {
+                                still.insert(id.clone(), (seen, since));
                             }
-                            still.insert(id.clone(), (seen, since));
                         }
                         _ => {
                             still.insert(id.clone(), (cseq, now));
                         }
                     }
                 }
-                let busy = a.calls.iter().any(|c| !c.is_ended());
-                if gap.is_some()
-                    && !busy
-                    && matches!(
-                        status,
-                        RegistrationState::Registered | RegistrationState::Registering
-                    )
-                {
-                    stale.push((id.clone(), a.timer_generation));
+                let live = matches!(
+                    status,
+                    RegistrationState::Registered | RegistrationState::Registering
+                );
+                if live && (gap.is_some() || after_call.contains(id)) {
+                    if busy {
+                        // Refreshed once, at the sleep; connected afresh
+                        // when the call is over.
+                        refresh_it |= gap.is_some();
+                        still_after_call.insert(id.clone());
+                    } else {
+                        stale.push((id.clone(), a.timer_generation));
+                    }
+                }
+                if refresh_it {
+                    refresh.push((id.clone(), a.timer_generation));
                 }
             }
             s.watchdog.registering = still;
-            (gap, stranded, stale)
+            s.watchdog.after_call = still_after_call;
+            (gap, stranded, stale, refresh)
         };
+        for (id, generation) in refresh {
+            let send = {
+                let mut s = state.write().await;
+                if !Self::account_current(&s, &id, generation) {
+                    false
+                } else if let Some(a) = s.accounts.get_mut(&id) {
+                    if a.registration.status() == RegistrationState::Registered {
+                        // A refresh, as the refresh timer sends one: the chip
+                        // stays on registered while it is in flight.
+                        a.refreshing = true;
+                        a.on_register_timeout = RegisterTimeoutPolicy::Reconnect;
+                        a.registration.begin_re_registration();
+                    }
+                    true
+                } else {
+                    false
+                }
+            };
+            if !send {
+                continue;
+            }
+            log::warn!(
+                "Refreshing the registration for {id} on its current connection: a call is up"
+            );
+            if let Err(e) = send_register(state, event_tx, &id, None).await {
+                // Left for the call: the watchdog looks again next round, and
+                // connects afresh once the call is over.
+                log::warn!("Refresh for {id} could not be sent while a call is up: {e}");
+            }
+        }
         if let Some(gap) = gap {
             log::warn!(
                 "{} s went by between watchdog rounds (the computer slept or the app was \
