@@ -46,12 +46,21 @@ jobs:
             exit 1
           fi
 
-          if ! response="$(curl --silent --fail --max-time 30 -X POST "$DEPLOY_HOOK")" ||
-            ! build_id="$(jq -er 'select(.success == true and .result.worker == "aria-website" and .result.branch == "main") | .result.build_uuid | select(test("^[a-fA-F0-9-]+$"))' <<< "$response")"; then
-            echo "::error::Cloudflare did not accept the Aria website build request."
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          if ! http_status="$(curl --silent --max-time 30 -X POST "$DEPLOY_HOOK" --output "$response_file" --write-out '%{http_code}')" ||
+            [[ ! "$http_status" =~ ^2[0-9][0-9]$ ]]; then
+            echo "::error::Cloudflare did not accept the Aria website build request (HTTP ${http_status:-unknown})."
             exit 1
           fi
-          echo "Cloudflare accepted main build $build_id for $tag."
+          if jq -e 'type == "object" and .success == false' "$response_file" >/dev/null 2>&1; then
+            echo "::error::Cloudflare returned a build error despite the successful HTTP status."
+            exit 1
+          fi
+          # This hook is bound to aria-website/main in Cloudflare. The
+          # successful response does not always include worker/branch echoes.
+          build_id="$(jq -r '(.result.build_uuid // .build_uuid // empty) | select(type == "string") | select(test("^[a-fA-F0-9-]{36}$"))' "$response_file" 2>/dev/null || true)"
+          echo "Cloudflare accepted the website rebuild for $tag${build_id:+ (build $build_id)}."
 
           export ARIA_EXPECTED_TAG="$tag"
           python3 - <<'PY'
