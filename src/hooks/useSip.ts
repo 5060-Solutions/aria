@@ -28,6 +28,7 @@ import { MOVE_FAILURE_TAG, useCallMoveStore } from "../stores/callMoveStore";
 import { repeatReturningMiss, returningCallNotice } from "../utils/returningCall";
 import type { CountryCode } from "libphonenumber-js";
 import { notifyText } from "../utils/messageNotification";
+import { dismissStoppedRinging, notifyRingingCall } from "../utils/callNotification";
 import { useDirectoryStore } from "../stores/directoryStore";
 
 interface ConnectionPayload {
@@ -478,9 +479,12 @@ function hasLiveCall(): boolean {
 /**
  * The desktop notification for an incoming call the PBX is bringing back
  * after a failed move: one per INVITE, so each emergency re-ring is shown
- * too. Nothing for any other call.
+ * too. Nothing for any other call. A call that rings here is the
+ * notification's own and takes it away once it stops ringing (see
+ * `watchRingingNotifications`); one declined at once because another call is
+ * live never rings, so its notice stays as the word that the call came back.
  */
-export function notifyIfReturning(p: CallPayload): void {
+export function notifyIfReturning(p: CallPayload, ringsHere = true): void {
   if (p.returning !== true) return;
   const store = useAppStore.getState();
   const notice = returningCallNotice(
@@ -490,7 +494,20 @@ export function notifyIfReturning(p: CallPayload): void {
     (k) => i18n.t(k),
     useDirectoryStore.getState().byAccount[p.accountId]?.people ?? [],
   );
-  if (notice) void notifyText(notice.title, notice.body);
+  if (!notice) return;
+  if (ringsHere) notifyRingingCall(p.callId, notice.title, notice.body);
+  else void notifyText(notice.title, notice.body);
+}
+
+/**
+ * Takes a ringing call's notification away once the call stops ringing:
+ * answered here or elsewhere, hung up, missed, declined, or moved all leave
+ * it no longer incoming, or gone. Returns the unsubscribe.
+ */
+export function watchRingingNotifications(): () => void {
+  return useAppStore.subscribe((s, prev) => {
+    if (s.activeCalls !== prev.activeCalls) dismissStoppedRinging(s.activeCalls);
+  });
 }
 
 /**
@@ -508,7 +525,7 @@ export function declineIfBusy(p: CallPayload): boolean {
   if (!hasLiveCall() && !pulling) return false;
   log.info("[useSipEvents] Second incoming call while busy; declining", p.callId);
   // Declined, but the person is still told their call came back.
-  notifyIfReturning(p);
+  notifyIfReturning(p, false);
   const store = useAppStore.getState();
   const now = Date.now();
   // On another call: one that is up, being placed, or being pulled here. A
@@ -734,6 +751,8 @@ export function useSipEvents() {
     // Keep presence subscriptions in step with the contact list: a contact
     // added while registered used to get no dot until a restart, and a
     // deleted one stayed subscribed.
+    const unwatchRinging = watchRingingNotifications();
+
     const unsubscribeContacts = useAppStore.subscribe((s, prev) => {
       if (s.contacts === prev.contacts) return;
       const { add, remove } = blfDiff(prev.contacts, s.contacts);
@@ -870,6 +889,7 @@ export function useSipEvents() {
     });
 
     return () => {
+      unwatchRinging();
       unsubscribeContacts();
       unlistenReg.then((fn_) => fn_());
       unlistenConnection.then((fn_) => fn_());
