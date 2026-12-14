@@ -12,6 +12,7 @@ mod diagnostics_window;
 mod directory;
 mod focus;
 mod headset;
+mod log_file;
 #[cfg(test)]
 mod macos_packaging;
 mod mcp;
@@ -158,8 +159,11 @@ fn seal_existing_recordings(dir: std::path::PathBuf) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // To stderr, and to a rotating file once setup() knows where the app's
+    // log directory is (see `log_file`).
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .format_timestamp_millis()
+        .target(env_logger::Target::Pipe(Box::new(log_file::Tee)))
         .init();
 
     #[cfg(target_os = "linux")]
@@ -261,6 +265,20 @@ pub fn run() {
             app_data_root().map(|d| d.join("pbx_bindings.json")),
         )))
         .setup(move |app| {
+            // Keep the log in a file too, so a failure after hours of running
+            // leaves a record (on macOS ~/Library/Logs/com.5060solutions.aria).
+            match app.path().app_log_dir() {
+                Ok(dir) => match log_file::start(&dir) {
+                    Ok(path) => log::info!(
+                        "Aria {} logging to {}",
+                        app.package_info().version,
+                        path.display()
+                    ),
+                    Err(e) => log::warn!("No log file in {}: {e}", dir.display()),
+                },
+                Err(e) => log::warn!("No log directory: {e}"),
+            }
+
             // Start the manager's sweeper and timers. setup() itself runs on
             // the main thread from the event loop's Ready handler, with no
             // Tokio runtime in context (Tauri does not enter one), so the
