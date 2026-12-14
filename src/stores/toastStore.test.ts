@@ -35,6 +35,17 @@ describe("toastStore", () => {
     notifyError("Hold failed");
     expect(state().current?.id).not.toBe(first);
   });
+
+  it("takes down the toasts of one tag, shown or waiting, and brings on the next", () => {
+    state().show("Move failed", "error", "move");
+    notifyError("Transfer failed");
+    state().show("Pull failed", "error", "move");
+    state().clearTag("move");
+    expect(state().current?.message).toBe("Transfer failed");
+    expect(state().queue).toHaveLength(0);
+    state().clearTag("move");
+    expect(state().current?.message).toBe("Transfer failed");
+  });
 });
 
 describe("errorText", () => {

@@ -45,6 +45,25 @@ import {
   withSipInstance,
 } from "../utils/callMove";
 
+/** The tag of a toast saying a move or a "Move here" failed. */
+export const MOVE_FAILURE_TAG = "callMove.failure";
+
+/**
+ * Say a move failed. When the move failed, the PBX may ring the call back
+ * here (`X-Aria-Returning`): that call says what happened and must stay in
+ * reach, so the failure is not put over it, ringing or answered. The call's
+ * arrival takes down a failure already shown (`showIncomingCall`).
+ */
+function moveFailed(message: string): void {
+  // Ringing, or already answered: either way it is the outcome of the move.
+  const cameBack = useAppStore.getState().activeCalls.some((c) => c.returning === true && c.state !== "ended");
+  if (cameBack) {
+    log.info("[callMove] failure not shown over the call coming back:", message);
+    return;
+  }
+  useToastStore.getState().show(message, "error", MOVE_FAILURE_TAG);
+}
+
 /** This device's registration id is re-read after this long, and before every move. */
 export const CURRENT_TTL_MS = 60_000;
 
@@ -256,7 +275,7 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
       return true;
     } catch (e) {
       log.warn("[callMove] move refused:", e);
-      notifyError(i18n.t(moveFailureKey(statusOf(e))));
+      moveFailed(i18n.t(moveFailureKey(statusOf(e))));
       return false;
     } finally {
       set({ requesting: false });
@@ -290,12 +309,12 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
           // listed is simply gone.
           await get().refreshCalls(mailbox);
           if (!get().calls.some((c) => c.id === call.id)) {
-            notifyError(i18n.t("callMove.errNotFound"));
+            moveFailed(i18n.t("callMove.errNotFound"));
             return false;
           }
           return await get().moveHereByApi(mailbox, call);
         }
-        notifyError(i18n.t(next.key));
+        moveFailed(i18n.t(next.key));
         return false;
       }
     } finally {
@@ -307,7 +326,7 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
     if (get().requesting) return false;
     const own = await get().ensureCurrent(mailbox, true);
     if (!own) {
-      notifyError(i18n.t("callMove.errDevice"));
+      moveFailed(i18n.t("callMove.errDevice"));
       return false;
     }
     return get().move(mailbox, call, own);
@@ -426,7 +445,7 @@ export const useCallMoveStore = create<CallMoveState>((set, get) => ({
     get().clearPending();
     if (outcome.kind === "failed" || outcome.kind === "timeout") {
       const key = outcome.detail ? "callMove.failed" : "callMove.failedNoDetail";
-      notifyError(i18n.t(key, { detail: outcome.detail }));
+      moveFailed(i18n.t(key, { detail: outcome.detail }));
     }
   },
 

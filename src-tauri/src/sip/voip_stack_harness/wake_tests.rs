@@ -207,3 +207,170 @@ async fn a_refresh_in_flight_reads_back_as_registered() {
         .expect("the account is reported");
     assert_eq!(mine.state, super::super::RegistrationState::Registered);
 }
+
+/// Put a call in progress on the account: it is only a dialog in the state,
+/// which is all the watchdog looks at.
+async fn call_up(mgr: &SipManager, account_id: &str) {
+    let mut s = mgr.state.write().await;
+    s.accounts
+        .get_mut(account_id)
+        .unwrap()
+        .calls
+        .push(super::super::state::CallFSM::new_outbound(
+            account_id,
+            "sip:200@harness.lan",
+            "call-wd".into(),
+            "tag-wd".into(),
+            40000,
+            "z9hG4bK-wd".into(),
+            "sip:ghostbook@harness.lan".into(),
+        ));
+}
+
+/// Whether any event so far moved the account to reconnecting.
+fn went_reconnecting(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<super::super::SipEvent>,
+) -> bool {
+    let mut seen = false;
+    while let Ok(e) = rx.try_recv() {
+        if let super::super::SipEvent::RegistrationChanged(r) = e {
+            seen |= r.state == super::super::RegistrationState::Reconnecting;
+        }
+    }
+    seen
+}
+
+/// A registration stranded while a call is up is refreshed on the connection
+/// the call runs on. Reconnecting replaced that connection under the call,
+/// which then had nowhere to send its BYE or re-INVITE.
+#[tokio::test]
+async fn a_stranded_registration_with_a_call_up_is_refreshed_not_reconnected() {
+    let (pbx, seen, _) = start_pbx_with_options(PbxOptions::default()).await;
+    let (mgr, mut rx) = manager_with(fast_timing());
+    let cfg = account(pbx, None, PASSWORD);
+    register(&mgr, cfg.clone()).await.expect("registered");
+    call_up(&mgr, &cfg.id).await;
+    let before = accepted(&seen);
+    let old_client = seen.lock().unwrap().client;
+    while rx.try_recv().is_ok() {}
+
+    mgr.state
+        .write()
+        .await
+        .accounts
+        .get_mut(&cfg.id)
+        .unwrap()
+        .registration
+        .begin_re_registration();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while accepted(&seen) == before {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the stranded registration was never sent again"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        wait_state(
+            &mgr,
+            &cfg.id,
+            super::super::RegistrationState::Registered,
+            Duration::from_secs(3)
+        )
+        .await,
+        "registered again"
+    );
+    assert_eq!(
+        seen.lock().unwrap().client,
+        old_client,
+        "refreshed on the call's connection, not a new one"
+    );
+    assert!(
+        !went_reconnecting(&mut rx),
+        "never reconnected under the call"
+    );
+    let s = mgr.state.read().await;
+    assert_eq!(
+        s.accounts.get(&cfg.id).unwrap().calls.len(),
+        1,
+        "the call survived"
+    );
+}
+
+/// An account with a call up through a sleep is refreshed at once on the
+/// call's connection, and gets the fresh connection a sleep calls for as
+/// soon as the call ends. It used to be skipped, and never looked at again.
+#[tokio::test]
+async fn an_account_busy_through_a_sleep_is_reconnected_once_its_call_ends() {
+    let (pbx, seen, _) = start_pbx_with_options(PbxOptions::default()).await;
+    let (mgr, mut rx) = manager_with(fast_timing());
+    let cfg = account(pbx, None, PASSWORD);
+    register(&mgr, cfg.clone()).await.expect("registered");
+    call_up(&mgr, &cfg.id).await;
+    let before = accepted(&seen);
+    let old_client = seen.lock().unwrap().client;
+    while rx.try_recv().is_ok() {}
+
+    mgr.state.write().await.wall_skew += Duration::from_secs(3600);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while accepted(&seen) == before {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no refresh after waking with a call up"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // A few watchdog rounds with the call still up.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        seen.lock().unwrap().client,
+        old_client,
+        "the call's connection is kept while the call is up"
+    );
+    assert!(
+        !went_reconnecting(&mut rx),
+        "never reconnected under the call"
+    );
+    assert_eq!(
+        mgr.state
+            .read()
+            .await
+            .accounts
+            .get(&cfg.id)
+            .unwrap()
+            .calls
+            .len(),
+        1,
+        "the call survived"
+    );
+
+    // The call ends: now the account gets its fresh connection.
+    mgr.state
+        .write()
+        .await
+        .accounts
+        .get_mut(&cfg.id)
+        .unwrap()
+        .calls
+        .clear();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while seen.lock().unwrap().client == old_client {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "not reconnected after the call ended"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        wait_state(
+            &mgr,
+            &cfg.id,
+            super::super::RegistrationState::Registered,
+            Duration::from_secs(3)
+        )
+        .await,
+        "registered on the new connection"
+    );
+}
