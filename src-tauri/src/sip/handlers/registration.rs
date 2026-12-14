@@ -67,7 +67,15 @@ async fn fail_registration(
         } else {
             account.refreshing = false;
             let result = account.registration.registration_failed(status, reason);
-            (false, matches!(result, RegistrationTransitionResult::Ok))
+            let transitioned = matches!(result, RegistrationTransitionResult::Ok);
+            if transitioned {
+                // A rejected login is retried far less often (see
+                // `error_retry_delay`), so a PBX that bans an address after
+                // failed logins is not tripped.
+                account.error_retry.auth = matches!(status, 401 | 403 | 407);
+                account.error_retry.due = None;
+            }
+            (false, transitioned)
         }
     };
     if unregistering {
@@ -141,6 +149,9 @@ pub async fn handle_register_response(
                     let result = account.registration.registration_success(public);
                     let ok = matches!(result, RegistrationTransitionResult::Ok);
                     if ok {
+                        // Registered: the next failure starts the retry
+                        // backoff from the beginning.
+                        account.error_retry = Default::default();
                         if let Some(addr) = public {
                             account.public_addr = Some(addr);
                         }

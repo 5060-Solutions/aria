@@ -37,6 +37,9 @@ mod telnyx_tests;
 /// come back by itself, and the chip must say what is true.
 mod wake_tests;
 
+/// A failed registration comes back by itself once the server or DNS does.
+mod error_recovery_tests;
+
 const REALM: &str = "voip_stack";
 const USER: &str = "ghostbook";
 const PASSWORD: &str = "correct-horse";
@@ -76,6 +79,8 @@ struct Seen {
     methods: Vec<String>,
     /// Every request the PBX lost on purpose (see `PbxOptions::drop_once`).
     dropped: Vec<String>,
+    /// When each REGISTER arrived, whatever the answer.
+    register_times: Vec<std::time::Instant>,
 }
 
 /// How the fake PBX answers an INVITE.
@@ -155,6 +160,9 @@ struct PbxOptions {
     mwi_replies: ScriptedReplies,
     /// While set, message-summary SUBSCRIBEs are recorded and not answered.
     ignore_mwi: Arc<AtomicBool>,
+    /// While set, every REGISTER is refused with this status. Shared, so a
+    /// test can make the server fail and then recover.
+    register_status: Arc<Mutex<Option<u16>>>,
 }
 
 impl Default for PbxOptions {
@@ -175,6 +183,7 @@ impl Default for PbxOptions {
             drop_first_copy_of: Vec::new(),
             mwi_replies: Arc::new(Mutex::new(Vec::new())),
             ignore_mwi: Arc::new(AtomicBool::new(false)),
+            register_status: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -296,6 +305,10 @@ fn fast_timing() -> super::Timing {
         no_answer: Duration::from_secs(30),
         watchdog_tick: Duration::from_millis(100),
         stuck_slack: Duration::from_millis(300),
+        error_retry: Duration::from_millis(300),
+        error_retry_max: Duration::from_millis(1200),
+        auth_retry: Duration::from_millis(1500),
+        auth_retry_max: Duration::from_secs(6),
     }
 }
 
@@ -444,10 +457,12 @@ async fn start_pbx_with_options(
             }
             if method == "REGISTER" {
                 let cseq = header(&msg, "CSeq").map(str::to_owned);
-                rec.lock()
-                    .unwrap()
-                    .register_contacts
-                    .push(header(&msg, "Contact").unwrap_or_default().to_owned());
+                {
+                    let mut s = rec.lock().unwrap();
+                    s.register_contacts
+                        .push(header(&msg, "Contact").unwrap_or_default().to_owned());
+                    s.register_times.push(std::time::Instant::now());
+                }
                 if opts.drop_next_register.swap(false, Ordering::SeqCst) {
                     dropping_cseq = cseq.clone();
                 }
@@ -530,6 +545,10 @@ async fn start_pbx_with_options(
                         "OK",
                         &[format!("Expires: {}", opts.subscribe_expires)],
                     )
+                }
+                "REGISTER" if opts.register_status.lock().unwrap().is_some() => {
+                    let code = opts.register_status.lock().unwrap().unwrap_or(500);
+                    respond(&msg, code, "Scripted", &[])
                 }
                 "REGISTER" if opts.register_503.is_some() => {
                     rec.lock().unwrap().register_unauth += 1;

@@ -321,6 +321,18 @@ pub(crate) struct Timing {
     /// How long past Timer F a REGISTER may stay unresolved before the
     /// watchdog takes it as stranded and reconnects.
     pub stuck_slack: std::time::Duration,
+    /// How long the watchdog waits before it tries again with an account
+    /// whose registration failed. Doubled on each failure in a row, up to
+    /// `error_retry_max`.
+    pub error_retry: std::time::Duration,
+    /// The longest wait between those tries.
+    pub error_retry_max: std::time::Duration,
+    /// As `error_retry`, when the server rejected the credentials (401, 403,
+    /// 407). Longer, so a wrong password is not tried often enough to get the
+    /// address banned by the PBX.
+    pub auth_retry: std::time::Duration,
+    /// The longest wait between tries after a rejected login.
+    pub auth_retry_max: std::time::Duration,
 }
 
 impl Default for Timing {
@@ -337,8 +349,27 @@ impl Default for Timing {
             no_answer: std::time::Duration::from_secs(180),
             watchdog_tick: std::time::Duration::from_secs(5),
             stuck_slack: std::time::Duration::from_secs(30),
+            error_retry: std::time::Duration::from_secs(30),
+            error_retry_max: std::time::Duration::from_secs(5 * 60),
+            auth_retry: std::time::Duration::from_secs(2 * 60),
+            auth_retry_max: std::time::Duration::from_secs(15 * 60),
         }
     }
+}
+
+/// How long the watchdog waits before trying an account in Error again,
+/// after `failures` such tries in a row have failed.
+///
+/// The wait doubles with each failure, from `error_retry` up to
+/// `error_retry_max`; a rejected login uses `auth_retry` and `auth_retry_max`.
+pub(crate) fn error_retry_delay(timing: &Timing, failures: u32, auth: bool) -> std::time::Duration {
+    let (base, max) = if auth {
+        (timing.auth_retry, timing.auth_retry_max)
+    } else {
+        (timing.error_retry, timing.error_retry_max)
+    };
+    let factor = 1u32.checked_shl(failures).unwrap_or(u32::MAX);
+    base.saturating_mul(factor).min(max)
 }
 
 #[derive(Clone)]
@@ -969,11 +1000,17 @@ impl SipManager {
     ///   or re-INVITE. It is refreshed on the connection it has instead (as
     ///   "Re-register" does), and after a sleep it is connected afresh once
     ///   its last call ends.
+    /// - An enabled account in Error is tried again after a backoff (see
+    ///   [`error_retry_delay`]), through the same reconnect a dead transport
+    ///   gets. Nothing else retried it, so one failed attempt (a lone server's
+    ///   500 to a reconnect, a DNS failure at launch) left it failed until the
+    ///   app was restarted. After a sleep it is tried at once, unless its
+    ///   login was rejected.
     pub(crate) async fn check_connections(
         state: &Arc<RwLock<ManagerState>>,
         event_tx: &mpsc::UnboundedSender<SipEvent>,
     ) {
-        let (gap, stranded, stale, refresh) = {
+        let (gap, stranded, stale, refresh, failed) = {
             let mut s = state.write().await;
             let now = std::time::Instant::now();
             #[cfg(test)]
@@ -999,12 +1036,38 @@ impl SipManager {
             let mut stranded = Vec::new();
             let mut stale = Vec::new();
             let mut refresh = Vec::new();
-            for (id, a) in &s.accounts {
+            let mut failed = Vec::new();
+            for (id, a) in s.accounts.iter_mut() {
                 if a.unregistering || emergency_call_active(a) {
                     continue;
                 }
                 let status = a.registration.status();
                 let busy = a.calls.iter().any(|c| !c.is_ended());
+                if status == RegistrationState::Error && a.config.enabled && !busy {
+                    let retry = &mut a.error_retry;
+                    if gap.is_some() && !retry.auth {
+                        // Back from a sleep: the network may well be too.
+                        retry.due = Some(now);
+                    }
+                    match retry.due {
+                        None => {
+                            let wait = error_retry_delay(&timing, retry.failures, retry.auth);
+                            log::info!(
+                                "Account {id} is in error ({}); trying again in {} s",
+                                a.registration.error_reason().unwrap_or("unknown"),
+                                wait.as_secs()
+                            );
+                            retry.due = Some(now + wait);
+                        }
+                        Some(due) if now >= due => {
+                            retry.due = None;
+                            retry.failures = retry.failures.saturating_add(1);
+                            failed.push((id.clone(), a.timer_generation));
+                        }
+                        Some(_) => {}
+                    }
+                    continue;
+                }
                 let mut refresh_it = false;
                 if status == RegistrationState::Registering {
                     let cseq = a.registration.current_cseq();
@@ -1048,7 +1111,7 @@ impl SipManager {
             }
             s.watchdog.registering = still;
             s.watchdog.after_call = still_after_call;
-            (gap, stranded, stale, refresh)
+            (gap, stranded, stale, refresh, failed)
         };
         for (id, generation) in refresh {
             let send = {
@@ -1107,6 +1170,15 @@ impl SipManager {
                 );
             }
             Self::handle_transport_death(state.clone(), event_tx.clone(), id, true).await;
+        }
+        for (id, generation) in failed {
+            let unchanged = {
+                let s = state.read().await;
+                Self::account_current(&s, &id, generation)
+            };
+            if unchanged {
+                Self::start_over(state.clone(), event_tx.clone(), id, true, true).await;
+            }
         }
     }
 
@@ -1317,26 +1389,39 @@ impl SipManager {
                 // the panel and the retry loop all see the same thing. A
                 // brand-new account has no state yet; the caller records
                 // the error from the returned message.
-                let marked = {
+                //
+                // A brand-new account is kept too, in Error, so the watchdog
+                // can retry it. It used to be left out, and an account whose
+                // first lookup failed (launched at login before the network
+                // was up, or just after a wake) was only retried by the
+                // frontend's short loop; once that gave up, nothing did.
+                {
                     let mut s = self.state.write().await;
-                    match s.accounts.get_mut(&account_id) {
-                        Some(a) => {
-                            a.registration.start_registration(account.clone());
-                            a.registration.registration_failed(0, &e);
-                            a.transport = None;
-                            a.failover = failover;
-                            true
-                        }
-                        None => false,
+                    if s.active_account_id.is_none() {
+                        s.active_account_id = Some(account_id.clone());
                     }
-                };
-                if marked {
-                    self.emit_registration_event(
-                        &account_id,
-                        RegistrationState::Error,
-                        Some(e.clone()),
-                    );
+                    let a = s
+                        .accounts
+                        .entry(account_id.clone())
+                        .or_insert_with(|| AccountState::new(account.clone()));
+                    // The configured transport: `Auto` is left to DNS on
+                    // the retry.
+                    a.config = account.clone();
+                    a.configured_transport = account.transport.clone();
+                    a.registration.start_registration(account.clone());
+                    a.registration.registration_failed(0, &e);
+                    a.transport = None;
+                    a.failover = failover;
+                    a.unregistering = false;
+                    // An attempt of its own: the retry backoff starts over.
+                    a.error_retry = Default::default();
+                    a.timer_generation += 1;
                 }
+                self.emit_registration_event(
+                    &account_id,
+                    RegistrationState::Error,
+                    Some(e.clone()),
+                );
                 return Err(e);
             }
         };
@@ -1383,6 +1468,9 @@ impl SipManager {
             account_state.unregistering = false;
             account_state.requested_expires = state::DEFAULT_REGISTER_EXPIRES;
             account_state.on_register_timeout = RegisterTimeoutPolicy::Error;
+            // An attempt of its own (at launch, or the user's): the retry
+            // backoff starts over.
+            account_state.error_retry = Default::default();
             account_state.timer_generation += 1;
             account_state.timer_generation
         };
@@ -1407,6 +1495,7 @@ impl SipManager {
                 if let Some(a) = s.accounts.get_mut(&account_id) {
                     a.registration.registration_failed(0, &e);
                     a.transport = None;
+                    a.error_retry.auth = false;
                 }
             }
             self.emit_registration_event(&account_id, RegistrationState::Error, Some(e.clone()));
@@ -4216,22 +4305,52 @@ impl SipManager {
         account_id: String,
         keep_calls: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        Self::start_over(state, event_tx, account_id, keep_calls, false)
+    }
+
+    /// Move the account to Reconnecting and start the reconnect loop: what a
+    /// dead transport gets, and, with `retry_error`, what the watchdog gives
+    /// an account in Error when its retry is due. Only the watchdog may pick
+    /// an account up from Error, so its backoff holds: a transport that dies
+    /// under a failed account does not retry it early.
+    fn start_over(
+        state: Arc<RwLock<ManagerState>>,
+        event_tx: mpsc::UnboundedSender<SipEvent>,
+        account_id: String,
+        keep_calls: bool,
+        retry_error: bool,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
         Box::pin(async move {
-            let ended_calls = {
+            let (ended_calls, was_error) = {
                 let mut s = state.write().await;
                 let account = match s.accounts.get_mut(&account_id) {
                     Some(a) => a,
                     None => return, // Account removed (user unregistered) — do nothing
                 };
 
+                let status = account.registration.status();
+                let was_error = status == RegistrationState::Error;
                 let was_active = matches!(
-                    account.registration.status(),
+                    status,
                     RegistrationState::Registered | RegistrationState::Registering
-                );
+                ) || (retry_error && was_error);
 
                 if !was_active || account.unregistering {
                     // Already in error/unregistered/reconnecting — don't double-trigger
                     return;
+                }
+
+                if was_error {
+                    log::warn!(
+                        "Retrying account {} after its registration failed ({}); retry {}",
+                        account_id,
+                        account.registration.error_reason().unwrap_or("unknown"),
+                        account.error_retry.failures
+                    );
+                    // Walk the server list from the top, as a retry the user
+                    // asks for does, rather than waiting out the round that
+                    // failed.
+                    account.failover.restart();
                 }
 
                 // An emergency call outlives its transport: its dialog is kept, and
@@ -4247,7 +4366,11 @@ impl SipManager {
                 };
 
                 // Transition to reconnecting
-                account.registration.transport_lost();
+                if was_error {
+                    account.registration.retry_after_error();
+                } else {
+                    account.registration.transport_lost();
+                }
                 account.refreshing = false;
                 // The old transport's loops are obsolete; the reconnect starts new ones.
                 account.timer_generation += 1;
@@ -4291,7 +4414,7 @@ impl SipManager {
                 account.realm_fallback = None;
                 account.realm_fallback_exhausted = false;
 
-                ended_calls
+                (ended_calls, was_error)
             };
 
             for (mut event, media) in ended_calls {
@@ -4305,7 +4428,11 @@ impl SipManager {
             let _ = event_tx.send(SipEvent::RegistrationChanged(RegistrationEvent {
                 account_id: account_id.clone(),
                 state: RegistrationState::Reconnecting,
-                error: Some("Connection lost — reconnecting...".into()),
+                error: Some(if was_error {
+                    "Registration failed — retrying...".into()
+                } else {
+                    "Connection lost — reconnecting...".into()
+                }),
             }));
             with_report(&state, &event_tx, &account_id, |r| {
                 // Keep what went wrong (a refresh that got no reply, say) so the
@@ -4883,6 +5010,11 @@ async fn resolve_and_connect(
     }
 
     if failover.needs_resolve(std::time::Instant::now()) {
+        log::info!(
+            "Resolving {target_host} (port {target_port:?}, transport {}) for account {}",
+            account.transport.param_static_or_auto(),
+            account.id
+        );
         report.running(StepKind::Resolve);
         save_report(state, event_tx, report).await;
         let started = tokio::time::Instant::now();
@@ -4926,6 +5058,10 @@ async fn resolve_and_connect(
                 log::warn!("DNS refresh for {target_host} failed ({e}); keeping the list we have");
             }
             Err(e) => {
+                log::warn!(
+                    "Resolving {target_host} for account {} failed: {e}",
+                    account.id
+                );
                 report.failed(
                     StepKind::Resolve,
                     connection::classify_resolve(&e),
@@ -5496,6 +5632,8 @@ async fn register_timed_out(
                 };
                 account.registration.registration_timeout();
                 account.transport = None;
+                account.error_retry.auth = false;
+                account.error_retry.due = None;
                 account.registration.error_reason().map(str::to_owned)
             };
             let _ = event_tx.send(SipEvent::RegistrationChanged(RegistrationEvent {

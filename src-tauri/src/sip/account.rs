@@ -115,7 +115,7 @@ pub struct AccountConfig {
     /// registrar nor the domain — typically an outbound proxy's host. Set by
     /// setup links; `None` for accounts set up by hand.
     pub tls_server_name: Option<String>,
-    #[allow(dead_code)]
+    /// Off: the user disabled the account. The watchdog never retries it.
     pub enabled: bool,
     /// Whether to automatically record calls for this account
     pub auto_record: bool,

@@ -159,8 +159,15 @@ impl SystemResolver {
     async fn resolver(&self) -> Result<Arc<hickory_resolver::TokioResolver>, String> {
         use hickory_resolver::TokioResolver;
 
-        let (config, opts) = (self.source)()
+        let (config, mut opts) = (self.source)()
             .map_err(|e| format!("no usable system DNS configuration for SRV lookups: {e}"))?;
+        // A negative answer is never reused. A home router that answers
+        // NXDOMAIN for a moment (its uplink is not back yet after a wake)
+        // would otherwise hide the records for as long as the zone's SOA
+        // allows, half an hour for a typical zone, and only a restart (a new
+        // cache) brought them back. The server list keeps its own TTL, so
+        // this costs a lookup per refresh at most.
+        opts.negative_max_ttl = Some(Duration::ZERO);
         let fingerprint = format!("{config:?}");
         let mut cached = self.cached.lock().await;
         if let Some((known, resolver)) = cached.as_ref() {
@@ -245,17 +252,64 @@ impl DnsResolver for SystemResolver {
     }
 
     /// A and AAAA through the operating system's resolver (`getaddrinfo`), so
-    /// split-DNS, VPN and hosts-file configuration apply.
+    /// split-DNS, VPN and hosts-file configuration apply. When that fails,
+    /// the configured nameservers are asked directly: the OS lookup failing
+    /// in a long-running process while a fresh one resolves the same name
+    /// left the app disconnected until it was restarted.
     fn ips<'a>(&'a self, host: &'a str) -> BoxFut<'a, Result<IpAnswer, String>> {
         Box::pin(async move {
-            match tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((host, 0))).await {
-                Err(_) => Err(format!("DNS lookup timed out for {host}")),
-                Ok(Err(e)) => Err(format!("DNS resolve failed for {host}: {e}")),
-                Ok(Ok(addrs)) => Ok(IpAnswer {
-                    ips: addrs.map(|a| a.ip()).collect(),
-                    // The OS does not report one.
-                    ttl: MIN_TTL,
-                }),
+            let os_error = match tokio::time::timeout(
+                LOOKUP_TIMEOUT,
+                tokio::net::lookup_host((host, 0)),
+            )
+            .await
+            {
+                Err(_) => format!("DNS lookup timed out for {host}"),
+                Ok(Err(e)) => format!("DNS resolve failed for {host}: {e}"),
+                Ok(Ok(addrs)) => {
+                    let ips: Vec<IpAddr> = addrs.map(|a| a.ip()).collect();
+                    if !ips.is_empty() {
+                        return Ok(IpAnswer {
+                            ips,
+                            // The OS does not report one.
+                            ttl: MIN_TTL,
+                        });
+                    }
+                    format!("DNS resolve found no address for {host}")
+                }
+            };
+            log::warn!("A/AAAA {host} through the system resolver failed ({os_error}); asking the nameservers directly");
+            let resolver = match self.resolver().await {
+                Ok(r) => r,
+                Err(e) => {
+                    log::warn!("A/AAAA {host}: {e}");
+                    return Err(os_error);
+                }
+            };
+            match tokio::time::timeout(LOOKUP_TIMEOUT, resolver.lookup_ip(host)).await {
+                Ok(Ok(lookup)) => {
+                    let ips: Vec<IpAddr> = lookup.iter().collect();
+                    if ips.is_empty() {
+                        return Err(os_error);
+                    }
+                    log::info!("A/AAAA {host} from the nameservers: {ips:?}");
+                    Ok(IpAnswer {
+                        ips,
+                        ttl: ttl_of(lookup.valid_until()),
+                    })
+                }
+                Ok(Err(e)) => {
+                    if !e.is_no_records_found() {
+                        self.forget().await;
+                    }
+                    log::warn!("A/AAAA {host} from the nameservers failed: {e}");
+                    Err(os_error)
+                }
+                Err(_) => {
+                    self.forget().await;
+                    log::warn!("A/AAAA {host} from the nameservers timed out");
+                    Err(os_error)
+                }
             }
         })
     }
@@ -438,13 +492,23 @@ pub async fn resolve(
             let answer = match dns.srv(&name).await {
                 Ok(a) => a,
                 Err(e) => {
-                    log::debug!("SRV {name}: {e}");
+                    log::warn!("DNS SRV {name} failed: {e}");
                     continue;
                 }
             };
             if answer.records.is_empty() {
+                log::info!("DNS SRV {name}: no records");
                 continue;
             }
+            log::info!(
+                "DNS SRV {name}: {}",
+                answer
+                    .records
+                    .iter()
+                    .map(|r| format!("{} {} {} {}", r.priority, r.weight, r.port, r.target))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
             ttl = ttl.min(answer.ttl);
             let mut records = answer.records;
             // A target of "." means the service is decidedly not available.
@@ -466,7 +530,7 @@ pub async fn resolve(
                         a.ips
                     }
                     Err(e) => {
-                        log::debug!("SRV target {}: {e}", r.target);
+                        log::warn!("DNS A/AAAA {} (SRV target of {name}) failed: {e}", r.target);
                         continue;
                     }
                 };
@@ -505,7 +569,10 @@ pub async fn resolve(
         });
     }
 
-    let answer = dns.ips(host).await?;
+    let answer = dns.ips(host).await.inspect_err(|e| {
+        log::warn!("DNS A/AAAA {host} failed: {e}");
+    })?;
+    log::info!("DNS A/AAAA {host}: {:?}", answer.ips);
     let p = port.unwrap_or_else(|| default_port(&fb));
     let targets: Vec<Target> = v4_first(answer.ips)
         .into_iter()
@@ -1580,6 +1647,172 @@ mod system_resolver_tests {
             .await
             .is_err());
         assert_eq!(resolver.builds(), 2, "rebuilt after the failure");
+    }
+
+    /// What the DNS stub answers a query with.
+    enum Reply {
+        /// NXDOMAIN, with the zone's SOA saying to cache that for `ttl` s.
+        NxDomain { ttl: u32 },
+        /// SRV records: (priority, weight, port, target).
+        Srv(Vec<(u16, u16, u16, &'static str)>),
+        /// A records.
+        A(Vec<[u8; 4]>),
+        /// NOERROR with no answer.
+        NoData,
+    }
+
+    /// Append `name` in DNS wire form.
+    fn put_name(out: &mut Vec<u8>, name: &str) {
+        for label in name.trim_end_matches('.').split('.') {
+            out.push(label.len() as u8);
+            out.extend_from_slice(label.as_bytes());
+        }
+        out.push(0);
+    }
+
+    /// A nameserver on loopback that answers each query with
+    /// `answer(name, type, how many queries came before)`. Returns its
+    /// address and how many queries it has had.
+    async fn dns_stub(
+        answer: impl Fn(&str, u16, usize) -> Reply + Send + 'static,
+    ) -> (std::net::SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = sock.local_addr().unwrap();
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let queries = count.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 1500];
+            while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+                let q = &buf[..n];
+                // The question: labels from byte 12, then type and class.
+                let mut i = 12;
+                let mut labels = Vec::new();
+                while i < q.len() && q[i] != 0 {
+                    let len = q[i] as usize;
+                    labels.push(String::from_utf8_lossy(&q[i + 1..i + 1 + len]).into_owned());
+                    i += 1 + len;
+                }
+                let qtype = u16::from_be_bytes([q[i + 1], q[i + 2]]);
+                let question = &q[12..i + 5];
+                let name = labels.join(".");
+                let seen = queries.fetch_add(1, Ordering::SeqCst);
+                let reply = answer(&name, qtype, seen);
+                let (rcode, answers, authority): (u8, Vec<Vec<u8>>, Vec<Vec<u8>>) = match reply {
+                    Reply::NxDomain { ttl } => {
+                        let mut soa = vec![0xc0, 0x0c, 0, 6, 0, 1];
+                        soa.extend_from_slice(&ttl.to_be_bytes());
+                        let mut rdata = Vec::new();
+                        put_name(&mut rdata, "ns.aria-dns-test.net");
+                        put_name(&mut rdata, "admin.aria-dns-test.net");
+                        for v in [1u32, 10000, 2400, 604800, ttl] {
+                            rdata.extend_from_slice(&v.to_be_bytes());
+                        }
+                        soa.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+                        soa.extend_from_slice(&rdata);
+                        (3, vec![], vec![soa])
+                    }
+                    Reply::NoData => (0, vec![], vec![]),
+                    Reply::Srv(records) => (
+                        0,
+                        records
+                            .into_iter()
+                            .map(|(priority, weight, port, target)| {
+                                let mut rr = vec![0xc0, 0x0c, 0, 33, 0, 1, 0, 0, 0, 60];
+                                let mut rdata = Vec::new();
+                                for v in [priority, weight, port] {
+                                    rdata.extend_from_slice(&v.to_be_bytes());
+                                }
+                                put_name(&mut rdata, target);
+                                rr.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+                                rr.extend_from_slice(&rdata);
+                                rr
+                            })
+                            .collect(),
+                        vec![],
+                    ),
+                    Reply::A(ips) => (
+                        0,
+                        ips.into_iter()
+                            .map(|ip| {
+                                let mut rr = vec![0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4];
+                                rr.extend_from_slice(&ip);
+                                rr
+                            })
+                            .collect(),
+                        vec![],
+                    ),
+                };
+                let mut out = vec![q[0], q[1], 0x81, 0x80 | rcode, 0, 1];
+                out.extend_from_slice(&(answers.len() as u16).to_be_bytes());
+                out.extend_from_slice(&(authority.len() as u16).to_be_bytes());
+                out.extend_from_slice(&[0, 0]);
+                out.extend_from_slice(question);
+                for rr in answers.iter().chain(&authority) {
+                    out.extend_from_slice(rr);
+                }
+                let _ = sock.send_to(&out, from).await;
+            }
+        });
+        (addr, count)
+    }
+
+    /// A configuration naming the stub at `addr`.
+    fn stub_conf(addr: std::net::SocketAddr) -> (ResolverConfig, ResolverOpts) {
+        use hickory_resolver::config::ConnectionConfig;
+        let mut udp = ConnectionConfig::udp();
+        udp.port = addr.port();
+        let mut config = ResolverConfig::default();
+        config.add_name_server(NameServerConfig::new(addr.ip(), true, vec![udp]));
+        let mut opts = ResolverOpts::default();
+        opts.timeout = Duration::from_millis(500);
+        opts.attempts = 1;
+        (config, opts)
+    }
+
+    /// A router that answers NXDOMAIN for a moment (the uplink is not back
+    /// yet after a wake) must not leave the SRV records unseen for the half
+    /// hour the zone's SOA allows a negative answer to be kept. The lookup
+    /// after the records are back finds them.
+    #[tokio::test]
+    async fn a_negative_srv_answer_is_not_kept_once_the_records_are_back() {
+        let (addr, _) = dns_stub(|_, _, seen| {
+            if seen == 0 {
+                Reply::NxDomain { ttl: 1800 }
+            } else {
+                Reply::Srv(vec![(10, 50, 5061, "node1.aria-dns-test.net")])
+            }
+        })
+        .await;
+        let resolver = SystemResolver::with_config_source(move || Ok(stub_conf(addr)));
+        let name = "_sips._tcp.sip.aria-dns-test.net";
+        assert!(resolver.srv(name).await.unwrap().records.is_empty());
+        let again = resolver.srv(name).await.unwrap();
+        assert_eq!(
+            again.records.len(),
+            1,
+            "the NXDOMAIN from a moment ago was answered from the cache"
+        );
+    }
+
+    /// A name the operating system's resolver cannot answer is asked of the
+    /// configured nameservers directly. The OS lookup failing in a process
+    /// that has run for a long time, while a fresh process resolves the same
+    /// name, is how the app could stay disconnected until it was restarted.
+    #[tokio::test]
+    async fn an_address_the_os_cannot_resolve_is_asked_of_the_nameservers() {
+        let (addr, queries) = dns_stub(|_, qtype, _| match qtype {
+            1 => Reply::A(vec![[127, 0, 0, 9]]),
+            _ => Reply::NoData,
+        })
+        .await;
+        let resolver = SystemResolver::with_config_source(move || Ok(stub_conf(addr)));
+        // Not a name the OS can resolve: the domain does not exist.
+        let answer = resolver
+            .ips("node1.aria-dns-test.net")
+            .await
+            .expect("the nameservers were asked when the OS lookup failed");
+        assert_eq!(answer.ips, vec![IpAddr::from([127, 0, 0, 9])]);
+        assert!(queries.load(Ordering::SeqCst) >= 1);
     }
 
     /// An unreadable configuration fails this lookup, not every later one.

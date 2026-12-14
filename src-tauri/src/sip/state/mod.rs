@@ -113,6 +113,27 @@ pub struct AccountState {
     pub last_heard: Option<Instant>,
     /// The registrar's `Flow-Timer` (RFC 5626 §11), in seconds.
     pub flow_timer: Option<u32>,
+    /// When the watchdog next tries the account again while it is in Error.
+    pub error_retry: ErrorRetry,
+}
+
+/// The watchdog's schedule for an account whose registration failed.
+///
+/// Nothing else retries such an account: the reconnect loop only runs while
+/// the account is reconnecting, and the frontend's retry loop gives up after
+/// a few tries. An account that failed once used to stay failed until the
+/// app was restarted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ErrorRetry {
+    /// Retries in a row that ended in Error again. Reset when the account
+    /// registers, and by an attempt the user starts.
+    pub failures: u32,
+    /// When the next retry is due. `None` until the watchdog has seen the
+    /// failure, and again once the retry has started.
+    pub due: Option<Instant>,
+    /// The failure was the server rejecting the credentials (401, 403, 407),
+    /// which is retried far less often.
+    pub auth: bool,
 }
 
 /// What a REGISTER that never gets a final response means for the account.
@@ -150,6 +171,7 @@ impl AccountState {
             target: None,
             last_heard: None,
             flow_timer: None,
+            error_retry: ErrorRetry::default(),
             config,
             registration: RegistrationFSM::new(),
             transport: None,
