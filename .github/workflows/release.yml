@@ -10,7 +10,34 @@ permissions:
   contents: write
 
 jobs:
+  # The update window shows releaseBody (through latest.json), so the notes
+  # must exist before the builds run rather than being edited in afterward.
+  notes:
+    runs-on: ubuntu-latest
+    outputs:
+      body: ${{ steps.notes.outputs.body }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test the notes formatter
+        run: node --test scripts/release-notes.test.mjs
+
+      - name: Build release notes from merged pull requests
+        id: notes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          body=$(node scripts/release-notes.mjs "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY") \
+            || body='- Bug fixes and stability improvements'
+          printf '%s\n' "$body"
+          {
+            echo 'body<<ARIA_NOTES_EOF'
+            printf '%s\n' "$body"
+            echo 'ARIA_NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: notes
     strategy:
       fail-fast: false
       matrix:
@@ -153,7 +180,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Aria ${{ github.ref_name }}'
-          releaseBody: 'See the assets below to download and install Aria.'
+          releaseBody: ${{ needs.notes.outputs.body }}
           # Draft: every matrix job publishes to the same release, and
           # tauri-action writes the latest.json the auto-updater reads. A
           # job failing after others succeeded would otherwise point every
@@ -180,7 +207,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Aria ${{ github.ref_name }}'
-          releaseBody: 'See the assets below to download and install Aria.'
+          releaseBody: ${{ needs.notes.outputs.body }}
           # Draft: every matrix job publishes to the same release, and
           # tauri-action writes the latest.json the auto-updater reads. A
           # job failing after others succeeded would otherwise point every
@@ -230,6 +257,7 @@ jobs:
           if ($files.Count -lt 2 -or $bad -gt 0) { exit 1 }
 
   build-macos-universal:
+    needs: notes
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -311,7 +339,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Aria ${{ github.ref_name }}'
-          releaseBody: 'See the assets below to download and install Aria.'
+          releaseBody: ${{ needs.notes.outputs.body }}
           # Draft: every matrix job publishes to the same release, and
           # tauri-action writes the latest.json the auto-updater reads. A
           # job failing after others succeeded would otherwise point every
@@ -338,7 +366,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Aria ${{ github.ref_name }}'
-          releaseBody: 'See the assets below to download and install Aria.'
+          releaseBody: ${{ needs.notes.outputs.body }}
           # Draft: every matrix job publishes to the same release, and
           # tauri-action writes the latest.json the auto-updater reads. A
           # job failing after others succeeded would otherwise point every
