@@ -211,6 +211,21 @@ pub(crate) fn checked_target(uri: &str) -> Result<&str, String> {
     if uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("Address contains invalid characters".to_string());
     }
+    if uri.contains('@') {
+        if crate::sip::dial_target::parse(uri).is_none() {
+            return Err("Invalid SIP address".into());
+        }
+    } else if let Some((scheme, number)) = uri.split_once(':') {
+        // Keep legacy hostless numeric contacts, never a partial address.
+        if !scheme.eq_ignore_ascii_case("sip")
+            || number.is_empty()
+            || !number
+                .bytes()
+                .all(|c| c.is_ascii_digit() || b"+*#".contains(&c))
+        {
+            return Err("Invalid SIP address".into());
+        }
+    }
     Ok(uri)
 }
 
@@ -2007,6 +2022,44 @@ mod tests {
             line,
             "\"abc\",\"sip:1001@pbx\",\"'=cmd|' /C calc'!A0\",\"inbound\",1,2,false,\"\""
         );
+    }
+
+    #[test]
+    fn validates_addressed_sip_targets_before_sending() {
+        for valid in [
+            "sip:Alice.Sales+2@pbx.example:5070",
+            "sips:someone@pbx.example",
+            "sip:101@[2001:db8::1]:5080",
+            "alice@host",
+            "sip:*123%23@host",
+            "sip:101@host;user=phone",
+            "sip:abc@host;transport=tcp",
+        ] {
+            assert_eq!(checked_target(valid), Ok(valid));
+        }
+        for invalid in [
+            "sip:alice",
+            "sips:1001",
+            "sips:alice@host;transport=udp",
+            "sip:@pbx",
+            "sip:a@",
+            "sip:alice@@host",
+            "sip:a@host:0",
+            "sip:a@host:65536",
+            "sip:a@host:abc",
+            "mailto:a@host",
+            "sip:user:secret@host",
+            "sip:user@host?Subject=test",
+            "sip:a%0D%0A@host",
+            "sip:a%00@host",
+            "sip:a%zz@host",
+            "sip:user@host;method=BYE",
+            "sip:user@host>",
+            "sip:a@host..org",
+            "sip:a@[wrong]",
+        ] {
+            assert!(checked_target(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

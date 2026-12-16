@@ -4,6 +4,7 @@
  * state and timers are in callFromDeviceStore.
  */
 import type { Device } from "./callMove";
+import { sipAddress } from "./dialTarget";
 import { isEmergencyNumber } from "./sipUri";
 
 /** How often the call's status is read. */
@@ -22,8 +23,15 @@ export function placeableDevices(devices: Device[], ownRegistrationId: string | 
  * The number to hand the PBX for a dial target: the user part of a
  * `sip:`/`sips:`/`tel:` URI, or the text itself, without spaces.
  */
-export function destinationOf(target: string): string {
+export function destinationOf(target: string, ownDomain?: string): string {
   const bare = target.trim().replace(/^(sips?|tel):/i, "");
+  // The originate API takes only a number. Stripping a foreign host could
+  // call someone else on this PBX who happens to have the same extension.
+  if (ownDomain !== undefined && bare.includes("@")) {
+    const [user, host] = bare.split("@");
+    if (!sipAddress(target) || /^sips:/i.test(target.trim())) return "";
+    if (!/^(?:[+*0-9]|%23)+$/.test(user) || host.toLowerCase() !== ownDomain.toLowerCase()) return "";
+  }
   return (bare.split(/[@;>?]/)[0] ?? "").replace(/\s+/g, "");
 }
 

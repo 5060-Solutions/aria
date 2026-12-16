@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callerDisplay, contactLine, dialerMatches } from "./callerDisplay";
+import { callerDisplay, contactForAddress, contactLine, dialerMatches } from "./callerDisplay";
 import type { Contact } from "../types/sip";
 
 const contacts: Contact[] = [
@@ -9,6 +9,25 @@ const contacts: Contact[] = [
 ];
 
 describe("callerDisplay", () => {
+  it("keeps a dialed address separate from the same extension on a different PBX", () => {
+    const call = { direction: "outbound", remoteUri: "sip:1002@other.example" };
+    const who = callerDisplay(call, contacts, "US", undefined, [], "test.ariaroute.com");
+    expect(who).toEqual({ primary: "1002@other.example", secondary: null, withheld: false });
+    const same = callerDisplay({ ...call, remoteUri: contacts[0].uri }, contacts, "US", undefined, [], "TEST.ariaroute.com");
+    expect(same.primary).toBe("Pat Lee");
+    const saved = { ...contacts[0], name: "External", uri: "sip:1002@OTHER.example" };
+    expect(callerDisplay(call, [saved], "US", undefined, [], "test.ariaroute.com"))
+      .toEqual({ primary: "External", secondary: "1002@other.example", withheld: false });
+  });
+
+  it("matches full addresses by case-sensitive user and case-insensitive host", () => {
+    const saved = { ...contacts[0], uri: "sip:Sales2@Example.Org:5080" };
+    expect(contactForAddress("Sales2@example.org:5080", [saved])).toBe(saved);
+    expect(contactForAddress("sales2@example.org:5080", [saved])).toBeNull();
+    expect(contactForAddress("Sales2@example.org", [saved])).toBeNull();
+    expect(contactForAddress("Sales2@other.org:5080", [saved])).toBeNull();
+  });
+
   it("shows a formatted number, never the host, for an unknown caller", () => {
     expect(callerDisplay({ remoteUri: "sip:+12128402440@192.81.23.4" }, [], "US")).toEqual({
       primary: "(212) 840-2440",
@@ -65,6 +84,11 @@ describe("callerDisplay", () => {
 });
 
 describe("dialerMatches", () => {
+  it("does not suggest contacts for a SIP address or a partial SIP address", () => {
+    expect(dialerMatches("1002@", contacts)).toEqual([]);
+    expect(dialerMatches("1002@1.2.3.4", [{ ...contacts[0], uri: "sip:10021234@pbx" }])).toEqual([]);
+  });
+
   it("matches contacts by name, case-insensitively, once letters are typed", () => {
     expect(dialerMatches("sa", contacts).map((c) => c.id)).toEqual(["c2"]);
     expect(dialerMatches("ACME", contacts).map((c) => c.id)).toEqual(["c3"]);
@@ -89,6 +113,7 @@ describe("contactLine", () => {
     expect(contactLine({ uri: "sip:+12128402440@test.ariaroute.com" }, "test.ariaroute.com", "US")).toBe("(212) 840-2440");
     expect(contactLine({ uri: "sip:1002@test.ariaroute.com" }, "test.ariaroute.com", "US")).toBe("1002");
     expect(contactLine({ uri: "sip:1002" }, "test.ariaroute.com", "US")).toBe("1002");
+    expect(contactLine({ uri: "", phone: "1002" }, "test.ariaroute.com", "US")).toBe("1002");
   });
 
   it("keeps a foreign host, since that is what makes the address reachable", () => {

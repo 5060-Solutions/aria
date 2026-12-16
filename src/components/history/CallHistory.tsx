@@ -82,7 +82,7 @@ function getFlagEmoji(countryCode: string): string {
 }
 
 function getNumberInfo(uri: string, defaultCountry: CountryCode) {
-  const number = uri.replace(/^sip:/, "").split("@")[0];
+  const number = uri.replace(/^sips?:/i, "").split("@")[0];
   // Extensions, star codes and names stay as they are; a valid number reads
   // nationally for the default country and internationally otherwise.
   const formatted = formatDisplayNumber(number, defaultCountry);
@@ -149,13 +149,11 @@ export function CallHistory() {
 
   const handleCallBack = async (uri: string, name?: string) => {
     if (!activeAccountId || !activeAccount) {
-      const number = uri.replace(/^sip:/, "").split("@")[0];
-      setDialInput(number);
+      setDialInput(uri.replace(/^sip:/i, ""));
       setCurrentView("dialer");
       return;
     }
 
-    const numberInfo = getNumberInfo(uri, defaultCountry);
     const fullUri = dialUri(uri, activeAccount, defaultCountry);
 
     const { placeCall } = await import("../../hooks/useSip");
@@ -164,7 +162,7 @@ export function CallHistory() {
     await placeCall({
       uri: fullUri,
       accountId: activeAccountId,
-      remoteName: name || numberInfo.formatted,
+      remoteName: name,
     }).catch(() => {});
   };
 
@@ -181,9 +179,10 @@ export function CallHistory() {
             defaultCountry,
             t("history.unknownCaller"),
             directories[selectedEntry.accountId]?.people ?? [],
+            accounts.find((a) => a.id === selectedEntry.accountId)?.domain,
           )
         : null,
-    [selectedEntry, contacts, defaultCountry, t, directories],
+    [selectedEntry, contacts, defaultCountry, t, directories, accounts],
   );
 
   return (
@@ -211,7 +210,10 @@ export function CallHistory() {
         <List sx={{ flex: 1, overflow: "auto", px: 1 }}>
           {callHistory.map((entry) => {
             const numberInfo = getNumberInfo(entry.remoteUri, defaultCountry);
-            const who = callerDisplay(entry, contacts, defaultCountry, t("history.unknownCaller"), peopleOf(entry.accountId));
+            const who = callerDisplay(
+              entry, contacts, defaultCountry, t("history.unknownCaller"), peopleOf(entry.accountId),
+              accounts.find((a) => a.id === entry.accountId)?.domain,
+            );
             const trust = parseCallerTrust(entry.callerTrust);
             return (
               <ListItemButton

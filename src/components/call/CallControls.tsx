@@ -27,6 +27,7 @@ import PhoneForwardedIcon from "@mui/icons-material/PhoneForwarded";
 import DevicesIcon from "@mui/icons-material/Devices";
 import { MoveToDialog } from "./MoveToDialog";
 import { useMoveMailbox } from "../../hooks/useCallMove";
+import { dialTargetError } from "../../utils/dialTarget";
 import { dialUri } from "../../utils/sipUri";
 import { log } from "../../utils/log";
 import { errorText, notifyError } from "../../stores/toastStore";
@@ -295,8 +296,11 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
     }
   };
 
+  const currentTransport = accounts.find((a) => a.id === activeCall.accountId)?.transport;
+  const addCallError = dialTargetError(newCallUri, currentTransport);
+  const transferError = dialTargetError(transferUri, currentTransport);
   const handleAddCall = async () => {
-    if (!newCallUri.trim()) return;
+    if (!newCallUri.trim() || addCallError) return;
 
     try {
       await sipHold(activeCall.id, true).catch((e) => {
@@ -320,7 +324,7 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
   };
 
   const handleTransfer = async () => {
-    if (!transferUri.trim()) return;
+    if (!transferUri.trim() || transferError) return;
     setTransferring(true);
     const account = accounts.find((a) => a.id === activeCall.accountId);
     try {
@@ -670,6 +674,8 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
             fullWidth
             variant="outlined"
             value={newCallUri}
+            error={!!addCallError}
+            helperText={addCallError && t(addCallError)}
             onChange={(e) => setNewCallUri(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -681,7 +687,7 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
             <Button onClick={() => setAddCallDialogOpen(false)}>
               {t("common.cancel", "Cancel")}
             </Button>
-            <Button variant="contained" onClick={handleAddCall} disabled={!newCallUri.trim()}>
+            <Button variant="contained" onClick={handleAddCall} disabled={!!addCallError || !newCallUri.trim()}>
               {t("call.dial")}
             </Button>
           </Box>
@@ -709,6 +715,8 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
             fullWidth
             variant="outlined"
             value={transferUri}
+            error={!!transferError}
+            helperText={transferError && t(transferError)}
             onChange={(e) => setTransferUri(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") handleTransfer();
@@ -721,7 +729,7 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
             <Button
               variant="contained"
               onClick={handleTransfer}
-              disabled={!transferUri.trim() || transferring}
+              disabled={!!transferError || !transferUri.trim() || transferring}
             >
               {t("call.transfer", "Transfer")}
             </Button>

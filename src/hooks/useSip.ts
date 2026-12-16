@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { dialTargetError } from "../utils/dialTarget";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useAppStore, getAccountWithPassword } from "../stores/appStore";
@@ -919,6 +920,12 @@ export async function placeCall(
   { asAdditionalCall = false }: { asAdditionalCall?: boolean } = {},
 ): Promise<string> {
   const store = useAppStore.getState();
+  const problem = dialTargetError(call.uri, store.accounts.find((a) => a.id === call.accountId)?.transport);
+  if (problem) {
+    const message = i18n.t(problem);
+    notifyError(message);
+    throw new Error(message);
+  }
   // Already on a call: this is a call-waiting swap, not a second live call.
   // Hold the current one and add the new one. Placing it straight used to
   // leave both connected, both sending mic audio.

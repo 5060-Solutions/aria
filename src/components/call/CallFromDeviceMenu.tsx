@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CircularProgress, IconButton, ListItemText, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
 import PhoneForwardedIcon from "@mui/icons-material/PhoneForwarded";
 import { useTranslation } from "react-i18next";
+import { useAppStore } from "../../stores/appStore";
 import { useCallMoveStore } from "../../stores/callMoveStore";
 import { useCallFromDeviceStore } from "../../stores/callFromDeviceStore";
 import { useMoveMailbox } from "../../hooks/useCallMove";
@@ -21,7 +22,8 @@ export function CallFromDeviceMenu({ target, size = "small" }: { target: string;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const destination = destinationOf(target);
+  const ownDomain = useAppStore((s) => s.accounts.find((a) => a.id === s.activeAccountId)?.domain ?? "");
+  const destination = destinationOf(target, ownDomain);
 
   // An emergency number is dialed on the phone itself, never through the PBX.
   if (!mailbox || !offerable(destination)) return null;

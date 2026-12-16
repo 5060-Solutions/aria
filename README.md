@@ -290,11 +290,12 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
     </td>
     <td width="44%">
       <ul>
-        <li>Dial by name or number; contacts with favorites and live presence</li>
+        <li>Dial by name, number or SIP address. Type or paste <code>alice@example.org</code> or <code>sip:alice@example.org</code> and press Enter.</li>
+        <li>Contacts with favorites and live presence</li>
         <li>Hold, swap and merge into a three-way conference</li>
         <li>Transfer to another number or extension</li>
         <li>Several accounts, switch in one click</li>
-        <li>Click <code>tel:</code> and <code>sip:</code> links anywhere to dial</li>
+        <li>Open <code>tel:</code>, <code>sip:</code> and <code>sips:</code> links to fill the dialer</li>
         <li>Keyboard-driven: ⌘D, ⌘↵, ⌘K, ⌘M, ⌘H, ⌘R</li>
         <li>Light and dark; English, Spanish, German and French</li>
         <li>Signed builds with updates that never restart mid-call</li>
@@ -303,6 +304,8 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
     </td>
   </tr>
 </table>
+
+Your active SIP provider routes calls to other domains and may restrict which addresses you can reach. An explicit SIP address bypasses phone number prefixes and country codes. Use <code>sips:</code> when the account is connected over TLS.
 
 ### Diagnostics for whoever looks after your phones
 

@@ -12,6 +12,7 @@ pub mod connection;
 #[allow(dead_code)]
 pub mod consent_tone;
 pub mod diagnostics;
+pub(crate) mod dial_target;
 pub(crate) mod emergency;
 mod handlers;
 #[allow(dead_code)]
@@ -2384,6 +2385,8 @@ impl SipManager {
         call_id_override: Option<String>,
         pull_id: Option<String>,
     ) -> Result<String, String> {
+        transport.check_target(uri.as_bytes())?;
+
         let call_id = builder::generate_call_id();
         let from_tag = builder::generate_tag();
 
@@ -3209,6 +3212,8 @@ impl SipManager {
 
             (info, la, sa, tp, aid, transport)
         };
+
+        transport.check_target(target_uri.as_bytes())?;
 
         let (request_target, remote_uri, sip_call_id, cseq, from_tag, to_tag, route_set, local_uri) =
             call_info;

@@ -61,7 +61,9 @@
   },
   "dialer": {
     "searchCountry": "Buscar país...",
-    "enterNumber": "Número o nombre",
+    "enterNumber": "Número, nombre o dirección SIP",
+    "invalidSipAddress": "Usa una dirección SIP como alice@example.com",
+    "sipsRequiresTls": "SIPS requiere una conexión TLS",
     "selectAccount": "Seleccionar cuenta",
     "clearAll": "Borrar",
     "backspace": "Borrar último dígito",

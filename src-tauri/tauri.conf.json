@@ -95,6 +95,7 @@
         "schemes": [
           "tel",
           "sip",
+          "sips",
           "aria"
         ]
       }

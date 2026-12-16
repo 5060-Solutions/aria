@@ -114,7 +114,7 @@ function MainApp() {
     });
   }, []);
 
-  // Handle tel:, sip: and aria://provision deep links
+  // Handle tel:, sip:, sips: and aria://provision deep links
   useEffect(() => {
     const handle = (urls: string[]) => {
       for (const url of urls) {
@@ -138,7 +138,7 @@ function MainApp() {
         if (target === null) continue;
         setDialInput(target);
         setCurrentView("dialer");
-        log.info("[DeepLink] Received link, setting dialer to:", target);
+        log.info("[DeepLink] Filled the dialer");
       }
     };
 

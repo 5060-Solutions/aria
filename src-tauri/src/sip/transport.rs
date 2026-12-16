@@ -66,7 +66,24 @@ pub enum SipTransport {
 }
 
 impl SipTransport {
+    /// Registration can fail over after a call starts. Check the actual
+    /// connection, including on the authenticated INVITE and retransmits.
+    pub(super) fn check_target(&self, target: &[u8]) -> Result<(), String> {
+        if target
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"sips:"))
+            && !matches!(self, Self::Tls(_))
+        {
+            return Err("SIPS requires an account connected over TLS".into());
+        }
+        Ok(())
+    }
+
     pub async fn send_to(&self, data: &[u8], addr: SocketAddr) -> Result<(), String> {
+        // The second token is the Request-URI (or a numeric response code).
+        if let Some(target) = data.split(|&b| b == b' ').nth(1) {
+            self.check_target(target)?;
+        }
         // Log outbound SIP message to diagnostics before sending
         if let Some(diag) = self.diagnostic_sender() {
             if let Ok(text) = std::str::from_utf8(data) {

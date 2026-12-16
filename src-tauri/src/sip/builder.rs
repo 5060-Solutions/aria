@@ -126,6 +126,11 @@ pub(crate) fn quoted_display_name(name: &str) -> String {
 /// Falls back to treating the whole string as a domain if parsing fails.
 fn parse_uri(s: &str) -> rsip::Uri {
     use std::convert::TryFrom;
+    if let Some(uri) = super::dial_target::parse(s) {
+        return uri;
+    }
+    // In-dialog targets from the peer may have parameters outside the
+    // dialer's subset. Keep the normal parser for those.
     rsip::Uri::try_from(s).unwrap_or_else(|_| rsip::Uri {
         scheme: Some(rsip::Scheme::Sip),
         host_with_port: rsip::Domain::from(s).into(),
@@ -1738,6 +1743,18 @@ pub fn build_simple_response(request: &str, code: u16, reason: &str) -> Option<S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn addressed_request_uri_preserves_user_host_port_and_params() {
+        for target in [
+            "sip:Alice.Sales+2@outside.example:5070",
+            "sips:sales_desk@voice.example:5061",
+            "sip:*123%23@[2001:db8::1234]:5070;transport=tcp;user=phone",
+            "sip:alice@[::1]",
+        ] {
+            assert_eq!(parse_uri(target).to_string(), target);
+        }
+    }
+
     #[test]
     fn the_user_agent_names_the_os_and_the_computer() {
         let v = env!("CARGO_PKG_VERSION");

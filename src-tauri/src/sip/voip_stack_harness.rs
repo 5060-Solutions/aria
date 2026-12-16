@@ -1477,6 +1477,50 @@ fn via_branch(msg: &str) -> String {
         .unwrap_or_default()
 }
 
+#[tokio::test]
+async fn secure_sip_address_is_never_downgraded_to_udp() {
+    let (pbx, seen) = start_pbx_with(InviteReply::ChallengeThenAnswer).await;
+    let (mgr, _rx) = manager();
+    register(&mgr, account(pbx, None, PASSWORD))
+        .await
+        .expect("registered");
+    let err = mgr
+        .make_call("sips:alice@outside.example")
+        .await
+        .unwrap_err();
+    assert!(err.contains("TLS"));
+    assert!(seen.lock().unwrap().invites.is_empty());
+}
+
+/// The registered proxy stays the next hop. The foreign address must
+/// survive the initial INVITE, its 407 challenge and authenticated retry.
+#[tokio::test]
+async fn direct_sip_address_reaches_the_registered_proxy_intact() {
+    let (pbx, seen) = start_pbx_with(InviteReply::ChallengeThenAnswer).await;
+    let (mgr, mut rx) = manager();
+    register(&mgr, account(pbx, None, PASSWORD))
+        .await
+        .expect("registered");
+    let target = "sip:Alice.Sales+2@outside.example:5070";
+    let call_id = mgr.make_call(target).await.expect("call placed");
+    let states = call_states_until(&mut rx, &call_id, "connected", Duration::from_secs(8)).await;
+    assert!(states.contains(&"connected".to_owned()), "{states:?}");
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(s.invites.len(), 2);
+        for invite in &s.invites {
+            assert_eq!(
+                invite.lines().next().unwrap(),
+                format!("INVITE {target} SIP/2.0")
+            );
+            assert_eq!(header(invite, "To").unwrap(), format!("<{target}>"));
+        }
+        let auth = header(&s.invites[1], "Proxy-Authorization").unwrap();
+        assert!(auth.contains(&format!("uri=\"{target}\"")));
+    }
+    mgr.hangup(&call_id).await.expect("hung up");
+}
+
 /// A PBX that challenges INVITEs retransmits its 407 until the ACK matches the
 /// INVITE transaction, which needs the INVITE's Via branch (RFC 3261
 /// §17.1.1.3). The challenge ACK used a fresh branch, so the PBX kept resending

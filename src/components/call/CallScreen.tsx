@@ -168,21 +168,19 @@ export function CallScreen() {
   // The company directory's photo for the caller, when no personal contact
   // has the number.
   const people = useDirectoryPeople(activeCall?.accountId);
-  const entry = activeCall ? callerDisplay(activeCall, contacts, defaultCountry, undefined, people).entry : null;
-  const photo = useDirectoryPhoto(entry, 192, activeCall?.accountId);
+  const ownDomain = accounts.find((a) => a.id === activeCall?.accountId)?.domain;
+  const who = activeCall ? callerDisplay(activeCall, contacts, defaultCountry, undefined, people, ownDomain) : null;
+  const photo = useDirectoryPhoto(who?.entry, 192, activeCall?.accountId);
   // Read once a second while the call is up, for the quality indicator.
   const health = useCallHealth(
     activeCall?.id ?? null,
     activeCall?.state === "connected" || activeCall?.state === "held",
   );
 
-  if (!activeCall) return null;
+  if (!activeCall || !who) return null;
   const layout = callLayout(keypadOpen);
   const sentDigits = digitsFor(sent, activeCall.id);
 
-  // A name when one is known, the number underneath; never the SIP host,
-  // which belongs in Diagnostics, not in front of the person on the call.
-  const who = callerDisplay(activeCall, contacts, defaultCountry, undefined, people);
   const comingBack = returningLabelKey(activeCall);
   const cleaned = activeCall.remoteUri.replace(/^sips?:/i, "");
   const initials = callerInitials(who.secondary ? who.primary : null);

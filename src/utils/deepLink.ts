@@ -1,27 +1,21 @@
-/**
- * The dial target a `tel:` or `sip:` deep link asks for, or null if the link
- * is not one we handle or is malformed.
- *
- * Decoding can throw on a bad percent sequence, which used to abort handling
- * of every link in the batch. Line breaks and other control characters are
- * stripped: decoded into the dialer and then dialled, they would be written
- * into the INVITE's headers. The backend rejects them too; this just keeps
- * them out of the input field.
- */
+import { pastedNumber, sipAddress } from "./dialTarget";
+
+/** Prefill a single dialable destination. Opening a link never places a call. */
 export function deepLinkTarget(url: string): string | null {
-  const scheme = url.startsWith("tel:") ? "tel:" : url.startsWith("sip:") ? "sip:" : null;
+  const scheme = url.match(/^(tel|sips?):/i)?.[0].toLowerCase();
   if (!scheme) return null;
-  let target: string;
+  const raw = url.slice(scheme.length);
+  if (scheme !== "tel:") {
+    // Decode a link-escaped separator, leaving escapes in the SIP user intact.
+    const address = sipAddress(scheme + (raw.includes("@") ? raw : raw.replace(/%40/i, "@")));
+    if (address) return address.replace(/^sip:/, "");
+    if (scheme === "sips:") return null;
+  }
   try {
-    target = decodeURIComponent(url.slice(scheme.length));
+    const number = decodeURIComponent(raw);
+    if (/[@:\r\n]/.test(number)) return null;
+    return pastedNumber(number);
   } catch {
     return null;
   }
-  target = Array.from(target)
-    .filter((c) => {
-      const code = c.charCodeAt(0);
-      return code > 0x20 && code !== 0x7f && !/\s/.test(c);
-    })
-    .join("");
-  return target.length > 0 ? target : null;
 }
