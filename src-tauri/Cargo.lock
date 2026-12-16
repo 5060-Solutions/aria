@@ -188,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "aria"
-version = "0.8.12"
+version = "0.8.13"
 dependencies = [
  "aes-gcm",
  "aria-ai-core",
@@ -4920,9 +4920,9 @@ dependencies = [
 
 [[package]]
 name = "rtp-engine"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb8cbbabc6ba380320af3e6217075b67bbe1fbf8a3a4a8f6bb8883a610295c43"
+checksum = "e16b9afa7ad5ccbd141cf77f50974b02eebc115c1b2d49fee811fc8e4e25b2cf"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",
