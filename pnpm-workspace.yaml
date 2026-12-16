@@ -3,7 +3,6 @@
 # CI and local dev agree — an earlier pnpm 9/11 split is what made a previous
 # version of this file fail CI with "packages field missing or empty".
 #
-# esbuild fetches its platform binary; sharp builds/links libvips bindings.
+# sharp builds/links libvips bindings.
 allowBuilds:
-  esbuild: true
   sharp: true
