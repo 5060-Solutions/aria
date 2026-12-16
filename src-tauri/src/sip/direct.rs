@@ -3,8 +3,8 @@
 use super::{
     account::{default_codec_preferences, CodecPreference, SrtpMode},
     builder::{extract_header, extract_via_branch},
-    dial_target, emergency, finish_call_media, open_transport_for, srv, AccountConfig,
-    AccountState, CallEvent, ManagerState, SipEvent, SipManager, TransportType,
+    dial_target, finish_call_media, open_transport_for, srv, AccountConfig, AccountState,
+    CallEvent, ManagerState, SipEvent, SipManager, TransportType,
 };
 use tokio::sync::oneshot;
 
@@ -31,30 +31,7 @@ struct Destination {
 impl Destination {
     fn parse(uri: &str) -> Result<Self, String> {
         let parsed = dial_target::parse(uri).ok_or("A full SIP address is required")?;
-        let user = parsed.user().ok_or("Missing SIP user")?;
-        // An escaped digit must not get an emergency or feature code past
-        // this check. The parser already verified each percent escape.
-        let mut digits = String::new();
-        let mut chars = user.bytes();
-        while let Some(byte) = chars.next() {
-            let ch = if byte == b'%' {
-                let hi = (chars.next().unwrap() as char).to_digit(16).unwrap();
-                let lo = (chars.next().unwrap() as char).to_digit(16).unwrap();
-                (hi * 16 + lo) as u8 as char
-            } else {
-                byte as char
-            };
-            if matches!(ch, '*' | '#') {
-                return Err("Feature codes require the provider".into());
-            }
-            if !"+().- ".contains(ch) {
-                digits.push(ch);
-            }
-        }
-        if emergency::is_emergency(&digits) {
-            return Err("Emergency calls require the provider".into());
-        }
-
+        dial_target::validate_peer(&parsed)?;
         let secure = parsed.scheme == Some(rsip::Scheme::Sips);
         let transport = if secure {
             TransportType::Tls
@@ -161,6 +138,17 @@ impl SipManager {
         call_id: &str,
         identity: Option<Identity>,
     ) -> Result<String, String> {
+        self.make_direct_call_with_media(uri, call_id, identity, false)
+            .await
+    }
+
+    pub(crate) async fn make_direct_call_with_media(
+        &self,
+        uri: &str,
+        call_id: &str,
+        identity: Option<Identity>,
+        video: bool,
+    ) -> Result<String, String> {
         let id = uuid::Uuid::parse_str(call_id)
             .map_err(|_| "Call id must be a UUID")?
             .to_string();
@@ -238,6 +226,7 @@ impl SipManager {
                     None,
                     Some(id.clone()),
                     None,
+                    video,
                 )
                 .await?;
             let state = self.state.clone();
@@ -309,6 +298,7 @@ pub(super) fn accepts(state: &ManagerState, account: &str, text: &str) -> bool {
             return false;
         };
         return match (fields.next(), fields.next()) {
+            (Some("INVITE"), None) if call.video.changes.matches_local(text) => true,
             (Some("INVITE" | "CANCEL"), None) => {
                 sequence == call.invite_cseq && extract_via_branch(text) == call.last_invite_branch
             }
@@ -326,6 +316,7 @@ pub(super) fn accepts(state: &ManagerState, account: &str, text: &str) -> bool {
     }
     match text.split_whitespace().next() {
         Some("ACK" | "BYE") => true,
+        Some("CANCEL") => call.video.changes.remote_pending(),
         Some("INVITE") => {
             (call.is_connected() || call.is_held()) && extract_header(text, "Replaces").is_none()
         }

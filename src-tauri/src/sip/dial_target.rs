@@ -105,3 +105,37 @@ pub(crate) fn parse(target: &str) -> Option<rsip::Uri> {
         ..Default::default()
     })
 }
+
+/// Camera calls and the direct route are never emergency routes or
+/// feature-code handlers. Only operate on a previously parsed destination.
+pub(super) fn validate_peer(parsed: &rsip::Uri) -> Result<(), String> {
+    let user = parsed.user().ok_or("Missing SIP user")?;
+    // An escaped digit must not get an emergency or feature code past
+    // this check. The parser already verified each percent escape.
+    let mut digits = String::new();
+    let mut chars = user.bytes();
+    while let Some(byte) = chars.next() {
+        let ch = if byte == b'%' {
+            let hi = (chars.next().unwrap() as char).to_digit(16).unwrap();
+            let lo = (chars.next().unwrap() as char).to_digit(16).unwrap();
+            (hi * 16 + lo) as u8 as char
+        } else {
+            byte as char
+        };
+        if matches!(ch, '*' | '#') {
+            return Err("Feature codes require the provider".into());
+        }
+        if !"+().- ".contains(ch) {
+            digits.push(ch);
+        }
+    }
+    if super::emergency::is_emergency(&digits) {
+        return Err("Emergency calls require the provider".into());
+    }
+
+    Ok(())
+}
+
+pub(crate) fn video_target(uri: &str) -> bool {
+    parse(uri).is_some_and(|peer| validate_peer(&peer).is_ok())
+}

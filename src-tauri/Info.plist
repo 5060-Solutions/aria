@@ -5,7 +5,7 @@
     <key>NSMicrophoneUsageDescription</key>
     <string>Aria needs microphone access to make and receive phone calls.</string>
     <key>NSCameraUsageDescription</key>
-    <string>Aria uses the camera to scan QR codes for account provisioning.</string>
+    <string>Aria uses the camera when you preview and share video in a call or scan a QR code to set up an account.</string>
     <key>NSFocusStatusUsageDescription</key>
     <string>Aria reads whether a Focus is on, only when you turn on Match OS Focus, so it can switch Do Not Disturb on your account to match. Nothing is sent anywhere else.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>

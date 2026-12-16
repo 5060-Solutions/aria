@@ -65,6 +65,21 @@ describe("direct SIP call routing", () => {
     expect(useAppStore.getState().callHistory[0]).toMatchObject({ id, directSip: true, remoteUri: uri });
   });
 
+  it.each([".secret..987654", "%2Esecret%2E%2E987654", "..987654"])(
+    "sends the meeting destination intact and omits secrets from Recents (%s)",
+    async (credentials) => {
+      const uri = "sips:123456789" + credentials + "@meet.example:5061";
+      useAppStore.getState().setDirectSipEnabled(true);
+      const id = await placeCall({ ...destination, uri, remoteName: uri }, { direct: true });
+      expect(signaling()[0][1]).toMatchObject({ uri });
+      finishCall(id);
+      const [entry] = useAppStore.getState().callHistory;
+      expect(entry.remoteUri).toBe("sips:123456789@meet.example:5061");
+      expect(entry.remoteName).toBeUndefined();
+      expect(JSON.stringify(entry)).not.toContain("987654");
+    },
+  );
+
   it("explains an incompatible audio answer once without retrying", async () => {
     useToastStore.setState({ current: null, queue: [] });
     useAppStore.getState().setDirectSipEnabled(true);

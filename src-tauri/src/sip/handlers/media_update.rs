@@ -120,6 +120,7 @@ pub(crate) async fn answer_reinvite(
     call_id: &str,
     account_id: &str,
     text: &str,
+    accept_video: bool,
 ) -> Option<String> {
     let offer = builder::request_body(text);
     let ctx = {
@@ -140,7 +141,7 @@ pub(crate) async fn answer_reinvite(
             codecs: account.config.codecs.clone(),
             srtp_mode: account.config.srtp_mode,
             media_ip: media_ip.to_string(),
-            our_tag: call.to_tag.clone().unwrap_or_default(),
+            our_tag: call.dialog_tags().0,
             local_port: call.local_rtp_port,
             local_srtp_key: call.local_srtp_key.clone(),
             srtp_active: call.srtp_active,
@@ -158,6 +159,10 @@ pub(crate) async fn answer_reinvite(
     } = ctx;
 
     if !builder::has_media_sections(offer) {
+        // Until a fresh video agreement, the offer below is voice only.
+        let mut state = state.write().await;
+        state.find_call_mut(call_id)?.1.video.disable();
+        drop(state);
         // No offer: ours goes in the 200 and the answer comes in the ACK,
         // which nothing here reads yet. As before.
         let key = if ctx.srtp_active {
@@ -272,17 +277,20 @@ pub(crate) async fn answer_reinvite(
         }
     }
 
-    let answer = builder::build_sdp_answer_with(
-        offer,
-        &builder::AnswerOptions {
-            ip: ctx.media_ip.clone(),
-            rtp_port: local_port,
-            crypto_b64_key: our_key.as_deref(),
-            codecs: Some(&ctx.codecs),
-            origin: None,
-        },
-    )?;
-    let remote_hold = !builder::offer_direction(offer).mirror().sends();
+    let caps = state.read().await.video_caps;
+    let video_session = if accept_video {
+        crate::sip::video::answer(offer, caps, use_srtp).await
+    } else {
+        None
+    };
+    let opts = builder::AnswerOptions {
+        ip: ctx.media_ip.clone(),
+        rtp_port: local_port,
+        crypto_b64_key: our_key.as_deref(),
+        codecs: Some(&ctx.codecs),
+        origin: None,
+    };
+    let remote_hold = unspecified || !builder::offer_direction(offer).mirror().sends();
 
     let mut tone_event = None;
     let mut moved = false;
@@ -297,7 +305,16 @@ pub(crate) async fn answer_reinvite(
             .find_call(call_id)
             .map(|(account, _)| account.config.id.clone())
             .unwrap_or_default();
+        let caps = s.video_caps;
         let (_, call) = s.find_call_mut(call_id)?;
+        if !call.is_established() {
+            return None;
+        }
+        let section = call
+            .video
+            .changed_offer(offer, caps, use_srtp, video_session);
+        let answer = builder::build_sdp_answer_with_video(offer, &opts, section.as_ref())?;
+        call.telephone_event = builder::parse_telephone_event(offer, next.audio.codec.clock_rate());
         let mut old = None;
         let mut continued_in = None;
         let mut security_changed = None;

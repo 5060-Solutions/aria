@@ -583,20 +583,161 @@ pub async fn sip_make_direct_call(
     identity: Option<DirectSipIdentity>,
     manager: State<'_, SipManager>,
 ) -> Result<String, String> {
-    let identity = identity.map(|i| sip::direct::Identity {
-        username: i.username,
-        domain: i.domain,
-        display_name: i.display_name,
-        codecs: codec_preferences(i.codecs),
-        srtp_mode: i
-            .srtp_mode
-            .as_deref()
-            .map(sip::account::SrtpMode::from_str)
-            .unwrap_or_default(),
-    });
+    let identity = identity.map(Into::into);
     manager
         .make_direct_call(checked_target(&uri)?, &call_id, identity)
         .await
+}
+
+impl From<DirectSipIdentity> for sip::direct::Identity {
+    fn from(i: DirectSipIdentity) -> Self {
+        Self {
+            username: i.username,
+            domain: i.domain,
+            display_name: i.display_name,
+            codecs: codec_preferences(i.codecs),
+            srtp_mode: i
+                .srtp_mode
+                .as_deref()
+                .map(sip::account::SrtpMode::from_str)
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// Camera commands are available only to the packaged main app. In debug
+/// builds allow the same local Vite origin configured by tauri.conf.json.
+fn video_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let url = window.url().map_err(|_| "Window unavailable")?;
+    let trusted = matches!(
+        (url.scheme(), url.host_str(), url.port()),
+        ("tauri", Some("localhost"), None) | ("http" | "https", Some("tauri.localhost"), None)
+    ) || (cfg!(debug_assertions)
+        && matches!(
+            (url.scheme(), url.host_str(), url.port()),
+            ("http", Some("localhost" | "127.0.0.1"), Some(1420))
+        ));
+    if window.label() != "main" || !trusted {
+        return Err("Video requires the main Aria window".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sip_video_configure(
+    window: tauri::WebviewWindow,
+    capabilities: sip::video::Capabilities,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    video_window(&window)?;
+    manager.set_video_capabilities(capabilities).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sip_video_call(
+    window: tauri::WebviewWindow,
+    uri: String,
+    call_id: String,
+    direct: bool,
+    identity: Option<DirectSipIdentity>,
+    manager: State<'_, SipManager>,
+) -> Result<String, String> {
+    video_window(&window)?;
+    let target = checked_target(&uri)?;
+    if !sip::dial_target::video_target(target) {
+        return Err("Use an audio call for emergency numbers or feature codes".into());
+    }
+    if direct {
+        manager
+            .make_direct_call_with_media(target, &call_id, identity.map(Into::into), true)
+            .await
+    } else {
+        manager.make_call_with_media(target, &call_id, true).await
+    }
+}
+
+#[tauri::command]
+pub async fn sip_video_answer(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    video_window(&window)?;
+    manager.answer_with_media(&call_id, true).await
+}
+
+#[tauri::command]
+pub async fn sip_video_request(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    video_window(&window)?;
+    manager.request_video(&call_id).await
+}
+
+#[tauri::command]
+pub async fn sip_video_respond(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    request_id: u32,
+    accept: bool,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    video_window(&window)?;
+    manager
+        .answer_video_request(&call_id, request_id, accept)
+        .await
+}
+
+#[tauri::command]
+pub async fn sip_video_status(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    manager: State<'_, SipManager>,
+) -> Result<sip::video::Status, String> {
+    video_window(&window)?;
+    Ok(manager.video_status(&call_id).await)
+}
+
+#[tauri::command]
+pub async fn sip_video_camera(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    session: u32,
+    enabled: bool,
+    manager: State<'_, SipManager>,
+) -> Result<u32, String> {
+    video_window(&window)?;
+    manager.video_camera(&call_id, session, enabled).await
+}
+
+#[tauri::command]
+pub async fn sip_video_send(
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    manager: State<'_, SipManager>,
+) -> Result<bool, String> {
+    video_window(&window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Binary video frame required".into());
+    };
+    manager.video_send(bytes).await
+}
+
+#[tauri::command]
+pub async fn sip_video_read(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    session: u32,
+    refresh: bool,
+    manager: State<'_, SipManager>,
+) -> Result<tauri::ipc::Response, String> {
+    video_window(&window)?;
+    Ok(tauri::ipc::Response::new(
+        manager.video_receive(&call_id, session, refresh).await?,
+    ))
 }
 
 /// "Move here" by pull: place call `call_id` (a UUID the frontend chose, as

@@ -1,4 +1,6 @@
 import { useMemo, useEffect } from "react";
+import { useVideoCalling } from "./video/useVideoCalling";
+import { VideoDialogs } from "./video/VideoDialogs";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -56,6 +58,7 @@ function MainApp() {
   const setDialInput = useAppStore((s) => s.setDialInput);
   const setCurrentView = useAppStore((s) => s.setCurrentView);
   useSipEvents();
+  useVideoCalling();
   useAutoRegister();
   useNetworkMonitor();
   useAppMenu();
@@ -193,6 +196,7 @@ function MainApp() {
       {setupComplete ? <AppShell /> : <SetupWizard />}
       {/* Outside both, so a setup link works on first run too. */}
       <ProvisionLinkDialog />
+      {setupComplete && <VideoDialogs />}
       {/* Likewise: the app menu's About works before setup is done. */}
       <AboutDialog />
       <AppToast />

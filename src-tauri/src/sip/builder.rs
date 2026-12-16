@@ -3,7 +3,7 @@ use crate::sip::presence::EventType;
 use rsip::headers::UntypedHeader;
 use std::net::SocketAddr;
 
-mod sections;
+pub(super) mod sections;
 use sections::{AudioSdp, Stream};
 
 // Re-export shared utilities so existing callers keep working
@@ -313,6 +313,7 @@ pub fn build_invite_with_public_ip(
         auth,
         public_ip,
         &[],
+        None,
     )
 }
 
@@ -330,6 +331,7 @@ pub fn build_invite_with_headers(
     auth: Option<(&str, AuthHeaderType)>,
     public_ip: Option<&str>,
     extra_headers: &[(&str, &str)],
+    video: Option<&str>,
 ) -> (String, Option<String>) {
     let transport_param = account.transport.param();
     let branch = generate_branch();
@@ -361,13 +363,16 @@ pub fn build_invite_with_headers(
             None
         }
     };
-    let sdp = build_sdp_offer_with_origin(
+    let mut sdp = build_sdp_offer_with_origin(
         sdp_ip,
         rtp_port,
         crypto_key.as_deref(),
         &account.codecs,
         sdp_session_id(call_id),
     );
+    if let Some(section) = video {
+        sdp.push_str(section);
+    }
 
     let request_uri = parse_uri(target_uri);
 
@@ -1060,6 +1065,14 @@ pub fn build_sdp_answer_srtp(
 /// carried: RFC 3264 §6 has that refused (488), not answered with a codec the
 /// offer never named. The direction mirrors the offer's.
 pub fn build_sdp_answer_with(remote_sdp: &str, opts: &AnswerOptions<'_>) -> Option<String> {
+    build_sdp_answer_with_video(remote_sdp, opts, None)
+}
+
+pub(super) fn build_sdp_answer_with_video(
+    remote_sdp: &str,
+    opts: &AnswerOptions<'_>,
+    video: Option<&(usize, String)>,
+) -> Option<String> {
     let offer = AudioSdp::parse(remote_sdp)?;
     let crypto = if offer.audio().profile == "RTP/SAVP" {
         let (tag, _) = offer.audio().sdes()?;
@@ -1117,7 +1130,7 @@ pub fn build_sdp_answer_with(remote_sdp: &str, opts: &AnswerOptions<'_>) -> Opti
         ));
     }
 
-    offer.append_answer(&mut sdp, &audio);
+    offer.append_answer(&mut sdp, &audio, video);
     Some(sdp)
 }
 
@@ -1719,6 +1732,71 @@ pub fn build_simple_response(request: &str, code: u16, reason: &str) -> Option<S
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+/// A video upgrade preserves the working voice stream, including dynamic
+/// payload numbers, the local SDP origin and the existing audio SDES key.
+pub(super) fn video_reinvite(
+    call: &mut super::state::CallFSM,
+    local: SocketAddr,
+    transport: &str,
+    username: &str,
+    video: &str,
+    branch: &str,
+) -> Option<String> {
+    let current = call.remote_media.as_ref()?;
+    let audio = current.audio;
+    let ip = call.sdp_public_ip.unwrap_or(local.ip());
+    let key = if call.srtp_active {
+        call.local_srtp_key.as_deref()
+    } else {
+        None
+    };
+    if call.srtp_active && key.is_none() {
+        return None;
+    }
+    let profile = if key.is_some() { "RTP/SAVP" } else { "RTP/AVP" };
+    let mut sdp=format!("v=0\r\no=aria {} {} IN IP4 {ip}\r\ns=Aria Call\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio {} {profile} {}",call.sdp_session_id,call.sdp_version,call.local_rtp_port,audio.pt);
+    if let Some((pt, _)) = call.telephone_event {
+        sdp.push_str(&format!(" {pt}"));
+    }
+    sdp.push_str("\r\n");
+    sdp.push_str(&codec_rtpmap(audio.pt, audio.codec));
+    if let Some((pt, rate)) = call.telephone_event {
+        sdp.push_str(&telephone_event_rtpmap(pt, rate));
+    }
+    sdp.push_str("a=ptime:20\r\na=sendrecv\r\n");
+    if let Some(key) = key {
+        sdp.push_str(&super::srtp::build_sdp_crypto_line(key));
+    }
+    sdp.push_str(video);
+    let sdp = call.stamp_local_sdp(&sdp);
+    let (our_tag, their_tag) = call.dialog_tags();
+    if our_tag.is_empty() || their_tag.is_empty() {
+        return None;
+    }
+    let via = via_value(transport, local, branch);
+    let from = format!("<{}>;tag={our_tag}", call.local_uri);
+    let to = format!("<{}>;tag={their_tag}", call.remote_uri);
+    let cseq = format!("{} INVITE", call.next_cseq());
+    let mut headers = base_request_headers(&via, &from, &to, &call.call_id_header, &cseq);
+    for route in call.route_set() {
+        headers.push(rsip::headers::Route::new(route.as_str()).into());
+    }
+    headers.push(
+        rsip::headers::Contact::new(format!("<sip:{username}@{local};transport={transport}>"))
+            .into(),
+    );
+    headers.push(rsip::headers::UserAgent::new(user_agent()).into());
+    headers.push(rsip::headers::ContentType::new("application/sdp").into());
+    headers.push(rsip::headers::ContentLength::new(sdp.len().to_string()).into());
+    let target = call.remote_contact.as_deref().unwrap_or(&call.remote_uri);
+    Some(request_to_string(
+        rsip::Method::Invite,
+        parse_uri(target),
+        headers,
+        sdp.into_bytes(),
+    ))
+}
 
 #[cfg(test)]
 mod tests {

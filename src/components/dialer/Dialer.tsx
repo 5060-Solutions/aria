@@ -1,5 +1,7 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { Box, Button, IconButton, alpha, useTheme, Typography, Autocomplete, TextField, Paper, Popper, Tooltip } from "@mui/material";
+import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
+import { openPreview, useVideoStore, videoEligible } from "../../video/camera";
 import PublicIcon from "@mui/icons-material/Public";
 import CallIcon from "@mui/icons-material/Call";
 import BackspaceOutlinedIcon from "@mui/icons-material/BackspaceOutlined";
@@ -66,6 +68,21 @@ export function Dialer() {
   const activeAccount = accounts.find((a) => a.id === activeAccountId);
   const error = dialTargetError(dialInput, activeAccount?.transport);
   const canCall = !error && (kind === "number" || kind === "address" || (typingName && matches.length > 0));
+
+  const videoReady = useVideoStore((s) => s.feature === "ready");
+  const providerUri = videoReady && canCall && activeAccount && !typingName
+    ? dialUri(dialInput, activeAccount, defaultCountry) : null;
+  const videoAvailable = videoReady && (directUri || providerUri) &&
+    videoEligible(dialInput) && videoEligible(providerUri ?? directUri ?? "");
+  const previewVideo = () => {
+    const current = useAppStore.getState();
+    if (!videoAvailable || !current.videoEnabled || current.dialInput !== dialInput ||
+        current.activeAccountId !== activeAccountId) return;
+    void openPreview({
+      action: "dial", input: dialInput, accountId: activeAccountId, direct: directUri, provider: providerUri,
+      name: kind === "address" ? contactForAddress(dialInput, contacts)?.name : contactForNumber(dialInput, contacts)?.name,
+    });
+  };
 
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -184,7 +201,7 @@ export function Dialer() {
     }).catch(() => {});
   }, [canCall, kind, dialInput, activeAccountId, activeAccount, defaultCountry, typingName, matches, callContact, contacts]);
 
-  // Only this button can request the direct route. Enter, contacts,
+  // Direct or the explicit Direct choice in video preview. Enter, contacts,
   // links and subsequent calls retain the normal provider behavior.
   const callDirect = async () => {
     const current = useAppStore.getState();
@@ -230,7 +247,7 @@ export function Dialer() {
     const handlePaste = (event: ClipboardEvent) => {
       const target = event.target;
       if (
-        event.defaultPrevented ||
+        event.defaultPrevented || useVideoStore.getState().preview ||
         (target !== numberRef.current && target instanceof HTMLElement &&
           (target.closest("input, textarea, select") || target.isContentEditable))
       ) return;
@@ -254,7 +271,7 @@ export function Dialer() {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Leave native shortcuts and editable controls to their own handlers.
       if (
-        e.defaultPrevented || e.isComposing || e.metaKey ||
+        e.defaultPrevented || e.isComposing || e.metaKey || useVideoStore.getState().preview ||
         ((e.ctrlKey || e.altKey) && !["@", "[", "]"].includes(e.key)) ||
         (e.target instanceof HTMLElement &&
           (e.target.closest("input, textarea, select") || e.target.isContentEditable))
@@ -685,15 +702,20 @@ export function Dialer() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: directUri ? "minmax(0, 1fr) 48px" : "48px 1fr 48px",
+          gridTemplateColumns: directUri
+            ? (videoAvailable ? "minmax(0, 1fr) 44px 44px" : "minmax(0, 1fr) 48px")
+            : (videoAvailable ? "48px 1fr 48px 48px" : "48px 1fr 48px"),
           alignItems: "center",
           justifyItems: "center",
-          width: directUri ? "min(100%, 328px)" : 260,
+          width: directUri ? "min(100%, 352px)" : 260,
         }}
       >
         {directUri ? (
           <Box
-            sx={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}
+            sx={{
+              width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1,
+              ...(videoAvailable && { "@media (max-width: 440px)": { "& .MuiButton-startIcon": { display: "none" } } }),
+            }}
             onKeyDown={(e) => {
               // Let an explicitly focused button handle Enter or Space once.
               if (e.key === "Enter" || e.key === " ") e.stopPropagation();
@@ -758,6 +780,20 @@ export function Dialer() {
           </>
         )}
 
+        {videoAvailable && (
+          <Tooltip title={t("video.call")}>
+            <IconButton
+              aria-label={t("video.call")} color="primary" onClick={previewVideo}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
+              sx={{
+                width: 40, height: 44, borderRadius: "14px",
+                bgcolor: alpha(theme.palette.primary.main, 0.09),
+              }}
+            >
+              <VideocamOutlinedIcon />
+            </IconButton>
+          </Tooltip>
+        )}
         {/* Backspace */}
         <motion.div
           animate={{ opacity: dialInput ? 1 : 0 }}

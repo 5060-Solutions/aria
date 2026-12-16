@@ -1257,3 +1257,5 @@ async fn mixed_media_direct_video_only_answer_is_acked_and_closed_with_bye() {
     .unwrap();
     assert!(session(&mgr, &id).await.is_none());
 }
+
+mod video_tests;

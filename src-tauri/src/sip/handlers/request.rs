@@ -100,12 +100,13 @@ pub async fn handle_incoming_request(
                         // attended transfer to this phone moves it to another
                         // relay port, with a new SRTP key on an SRTP call).
                         drop(s);
-                        let resp = super::media_update::answer_reinvite(
+                        let resp = crate::sip::video::upgrade::offer(
                             state,
                             event_tx,
                             &call_internal_id,
                             account_id,
                             text,
+                            remote,
                         )
                         .await;
                         let s = state.read().await;
@@ -475,6 +476,21 @@ pub async fn handle_incoming_request(
                         }
                     }
                 }
+            }
+
+            // A CANCEL for an unanswered video upgrade affects only that
+            // transaction. Keep the existing voice dialog alive.
+            let cancelled = {
+                let mut s = state.write().await;
+                let reply = s
+                    .find_call_by_header_mut(&call_id)
+                    .filter(|(account, _)| *account == account_id)
+                    .and_then(|(_, call)| call.video.changes.cancel_remote(text));
+                reply.zip(s.get_account(account_id).and_then(|a| a.transport.clone()))
+            };
+            if let Some((response, transport)) = cancelled {
+                let _ = transport.send_to(response.as_bytes(), remote).await;
+                return;
             }
 
             // 2. Terminate the ringing inbound call and send 487 Request Terminated for the INVITE.

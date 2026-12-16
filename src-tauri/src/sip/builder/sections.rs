@@ -4,10 +4,10 @@
 
 use super::Direction;
 
-pub(super) struct Stream<'a> {
+pub(in crate::sip) struct Stream<'a> {
     pub text: &'a str,
-    kind: &'a str,
-    port: u16,
+    pub kind: &'a str,
+    pub port: u16,
     pub profile: &'a str,
     formats: Vec<&'a str>,
     mid: Option<&'a str>,
@@ -93,9 +93,9 @@ impl<'a> Stream<'a> {
     }
 }
 
-pub(super) struct AudioSdp<'a> {
-    session: &'a str,
-    streams: Vec<Stream<'a>>,
+pub(in crate::sip) struct AudioSdp<'a> {
+    pub session: &'a str,
+    pub streams: Vec<Stream<'a>>,
     selected: usize,
 }
 
@@ -142,8 +142,11 @@ impl<'a> AudioSdp<'a> {
     }
 
     pub fn connection(&self) -> Option<(String, u16)> {
-        let audio = self.audio();
-        let line = audio
+        self.connection_for(self.audio())
+    }
+
+    pub fn connection_for(&self, stream: &Stream<'_>) -> Option<(String, u16)> {
+        let line = stream
             .text
             .lines()
             .chain(self.session.lines())
@@ -156,11 +159,15 @@ impl<'a> AudioSdp<'a> {
             .trim()
             .parse::<std::net::Ipv4Addr>()
             .ok()?;
-        Some((ip.to_string(), audio.port))
+        Some((ip.to_string(), stream.port))
     }
 
     pub fn direction(&self) -> Direction {
-        self.audio()
+        self.direction_for(self.audio())
+    }
+
+    pub fn direction_for(&self, stream: &Stream<'_>) -> Direction {
+        stream
             .text
             .lines()
             .chain(self.session.lines())
@@ -172,7 +179,10 @@ impl<'a> AudioSdp<'a> {
                 _ => None,
             })
             .unwrap_or_else(|| {
-                if self.connection().is_some_and(|(ip, _)| ip == "0.0.0.0") {
+                if self
+                    .connection_for(stream)
+                    .is_some_and(|(ip, _)| ip == "0.0.0.0")
+                {
                     Direction::SendOnly
                 } else {
                     Direction::SendRecv
@@ -180,10 +190,14 @@ impl<'a> AudioSdp<'a> {
             })
     }
 
-    pub fn append_answer(&self, out: &mut String, audio: &str) {
+    pub fn append_answer(&self, out: &mut String, audio: &str, video: Option<&(usize, String)>) {
         for (idx, section) in self.streams.iter().enumerate() {
             if idx == self.selected {
                 out.push_str(audio);
+            } else if let Some((_, answer)) =
+                video.filter(|(index, _)| *index == idx && section.kind == "video")
+            {
+                out.push_str(answer);
             } else {
                 section.decline(out);
             }

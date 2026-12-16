@@ -4,7 +4,7 @@
 //! organized by message type.
 
 mod invite;
-mod media_update;
+pub(super) mod media_update;
 mod presence;
 mod registration;
 mod request;
@@ -43,7 +43,11 @@ pub async fn handle_response(
 
     match method.as_str() {
         "REGISTER" => handle_register_response(state, event_tx, text, status, account_id).await,
-        "INVITE" => handle_invite_response(state, event_tx, text, status).await,
+        "INVITE" => {
+            if !crate::sip::video::upgrade::response(state, account_id, text, status).await {
+                handle_invite_response(state, event_tx, text, status).await;
+            }
+        }
         "BYE" | "CANCEL" => {
             log::info!("{} response: {}", method, status);
         }

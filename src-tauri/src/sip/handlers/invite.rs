@@ -627,9 +627,19 @@ pub async fn handle_invite_response(
             // ended event, and a late "connected" would bring it back to life
             // in the UI.
             let srtp_active = {
-                let s = state.read().await;
-                match s.find_call(&call_internal_id) {
-                    Some((_, call)) if call.is_established() => call.srtp_active,
+                let mut s = state.write().await;
+                match s.find_call_mut(&call_internal_id) {
+                    Some((_, call)) if call.is_established() => {
+                        if let Some(remote) = &call.remote_media {
+                            call.telephone_event = builder::parse_telephone_event(
+                                sdp,
+                                remote.audio.codec.clock_rate(),
+                            );
+                        }
+                        call.video.complete(sdp, call.srtp_active);
+                        call.video.pause(call.remote_hold || call.is_held());
+                        call.srtp_active
+                    }
                     _ => {
                         log::info!("Call {} ended while media was starting", call_internal_id);
                         return;
@@ -781,6 +791,7 @@ pub async fn handle_invite_response(
                             account.public_addr,
                             call.local_srtp_key.clone(),
                             call.pull_id.clone(),
+                            call.video.offer_section(),
                         )
                     })
             };
@@ -799,10 +810,24 @@ pub async fn handle_invite_response(
                 public_addr,
                 _existing_srtp_key,
                 pull_id,
+                video_section,
             ) = match retry_data {
-                Some((aid, ac, Some(la), Some(sa), Some(t), ru, sci, ft, rp, oi, pa, sk, pi)) => {
-                    (aid, ac, la, sa, t, ru, sci, ft, rp, oi, pa, sk, pi)
-                }
+                Some((
+                    aid,
+                    ac,
+                    Some(la),
+                    Some(sa),
+                    Some(t),
+                    ru,
+                    sci,
+                    ft,
+                    rp,
+                    oi,
+                    pa,
+                    sk,
+                    pi,
+                    vs,
+                )) => (aid, ac, la, sa, t, ru, sci, ft, rp, oi, pa, sk, pi, vs),
                 _ => return,
             };
 
@@ -872,6 +897,7 @@ pub async fn handle_invite_response(
                 Some((&auth_header, auth_type)),
                 public_ip.as_deref(),
                 pull_header.as_slice(),
+                video_section.as_deref(),
             );
 
             let branch = extract_via_branch(&invite);

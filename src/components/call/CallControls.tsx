@@ -4,6 +4,10 @@ import {
   DialogContent, TextField, Button, Popover, List, ListItemButton,
   ListItemIcon, ListItemText, Divider,
 } from "@mui/material";
+import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
+import VideocamOffOutlinedIcon from "@mui/icons-material/VideocamOffOutlined";
+import { openPreview, stopCamera, useVideoStatus, useVideoStore, videoEligible } from "../../video/camera";
+import { useAppLockStore } from "../../stores/appLockStore";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
 import PauseIcon from "@mui/icons-material/Pause";
@@ -113,6 +117,10 @@ interface CallControlsProps {
 export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) {
   const { t } = useTranslation();
   const activeCall = useAppStore((s) => s.activeCall);
+  const video = useVideoStatus(activeCall?.id);
+  const locked = useAppLockStore((s) => s.locked);
+  const videoReady = useVideoStore((s) => s.feature === "ready") && !locked;
+  const sharing = useVideoStore((s) => !!activeCall && s.owner === activeCall.id);
   const activeCalls = useAppStore((s) => s.activeCalls);
   const conferences = useAppStore((s) => s.conferences);
   const toggleMute = useAppStore((s) => s.toggleMute);
@@ -150,6 +158,8 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
   if (!activeCall) return null;
 
   const isIncoming = activeCall.state === "incoming";
+  const canAnswerVideo = videoReady && video?.offered && !activeCall.originateId && !activeCall.moveId;
+  const answerLabel = t(canAnswerVideo ? "video.answerAudio" : "call.answer");
 
   const handleAnswer = async () => {
     try {
@@ -175,7 +185,10 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
 
   if (isIncoming) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", gap: 6 }}>
+      <Box sx={{
+        display: "flex", justifyContent: "center", gap: canAnswerVideo ? 1 : 6,
+        ...(canAnswerVideo && { "& > div": { flex: 1, textAlign: "center" } }),
+      }}>
         <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
           <motion.div whileTap={{ scale: 0.88 }}>
             <IconButton
@@ -203,7 +216,7 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
           <motion.div whileTap={{ scale: 0.88 }}>
             <IconButton
               onClick={handleAnswer}
-              aria-label={t("call.answer")}
+              aria-label={answerLabel}
               sx={{
                 width: "var(--call-hangup, 64px)",
                 height: "var(--call-hangup, 64px)",
@@ -219,9 +232,26 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
             </IconButton>
           </motion.div>
           <Typography variant="caption" sx={{ fontSize: "0.7rem", color: "text.secondary" }}>
-            {t("call.answer")}
+            {answerLabel}
           </Typography>
         </Box>
+        {canAnswerVideo && (
+          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
+            <IconButton
+              aria-label={t("video.answer")}
+              onClick={() => void openPreview({ action: "answer", callId: activeCall.id })}
+              sx={{
+                width: "var(--call-hangup)", height: "var(--call-hangup)", borderRadius: "50%", bgcolor: "primary.main",
+                color: "primary.contrastText", "&:hover": { bgcolor: "primary.dark" },
+              }}
+            >
+              <VideocamOutlinedIcon sx={{ fontSize: 28 }} />
+            </IconButton>
+            <Typography variant="caption" sx={{ fontSize: "0.7rem", color: "text.secondary" }}>
+              {t("video.answer")}
+            </Typography>
+          </Box>
+        )}
       </Box>
     );
   }
@@ -415,6 +445,23 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
       onClick: handleRecord,
     },
   ];
+  const canOfferVideo = videoReady && activeCall.state === "connected" && !isInConference &&
+    !activeCall.held && !activeCall.originateId && videoEligible(activeCall.remoteUri) &&
+    video && !video.pending && !video.requested && !video.paused && (!video.session || video.canSend);
+  if (sharing || canOfferVideo) {
+    controls.splice(1, 0, {
+      key: "video",
+      icon: sharing ? <VideocamOffOutlinedIcon /> : <VideocamOutlinedIcon />,
+      label: t(sharing ? "video.stop" : video?.session ? "video.start" : "video.request"),
+      active: sharing,
+      onClick: () => {
+        const callId = activeCall.id;
+        if (sharing) stopCamera(callId);
+        else if (video?.session) void openPreview({ action: "resume", callId, session: video.session });
+        else void openPreview({ action: "request", callId });
+      },
+    });
+  }
   if (canAddCall) {
     controls.push(
       {

@@ -86,6 +86,19 @@ fn the_focus_entitlements_add_exactly_the_restricted_keys_to_the_base() {
         .starts_with("<true/>"));
 }
 
+#[test]
+fn optional_video_has_the_camera_entitlement_and_discloses_both_camera_uses() {
+    for plist in [BASE_ENTITLEMENTS, FOCUS_ENTITLEMENTS] {
+        assert!(plist.contains("<key>com.apple.security.device.camera</key>\n    <true/>"));
+    }
+    let purpose = INFO_PLIST
+        .split("<key>NSCameraUsageDescription</key>")
+        .nth(1)
+        .and_then(|s| s.split("</string>").next())
+        .unwrap();
+    assert!(purpose.contains("video") && purpose.contains("QR code"));
+}
+
 /// Bluetooth proximity needs the hardened runtime's Bluetooth resource access
 /// (an ordinary entitlement, so it belongs in the base set and travels into the
 /// focus set with the rest) and the usage string macOS shows when asking.

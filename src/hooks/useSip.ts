@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { stopCamera, useVideoStore, videoEligible } from "../video/camera";
 import { directIdentity, directTarget } from "../utils/directSip";
 import { dialTargetError } from "../utils/dialTarget";
 import { invoke } from "@tauri-apps/api/core";
@@ -386,6 +387,7 @@ export function finishCall(
   const call = store.activeCalls.find((c) => c.id === callId);
   if (!call || call.state === "ended") return;
 
+  stopCamera(callId);
   const endTime = Date.now();
   // The leg the PBX had this device answer to place a call is plumbing: the
   // call it referred this device to is the one that is filed.
@@ -932,7 +934,12 @@ export function useSipEvents() {
  */
 export async function placeCall(
   call: { uri: string; accountId: string; remoteName?: string },
-  { asAdditionalCall = false, direct = false }: { asAdditionalCall?: boolean; direct?: boolean } = {},
+  { asAdditionalCall = false, direct = false, videoId }: {
+    asAdditionalCall?: boolean;
+    direct?: boolean;
+    /** Only the confirmed local preview may supply a video call id. */
+    videoId?: string;
+  } = {},
 ): Promise<string> {
   const store = useAppStore.getState();
   const account = store.accounts.find((a) => a.id === call.accountId);
@@ -940,6 +947,8 @@ export async function placeCall(
   // A failed direct call must never retry through the configured provider.
   const directUri = direct ? directTarget(call.uri, store.directSipEnabled) : null;
   const busy = store.activeCalls.some((c) => c.state !== "ended" && c.state !== "idle");
+  if (videoId && (!store.videoEnabled || useVideoStore.getState().owner !== videoId ||
+      !videoEligible(call.uri) || busy || asAdditionalCall)) throw Error(i18n.t("video.unavailable"));
   const problem = direct
     ? (!directUri || busy || asAdditionalCall ? "dialer.directUnavailable" : null)
     : dialTargetError(call.uri, account?.transport);
@@ -957,7 +966,7 @@ export async function placeCall(
     await sipHold(live.id, true).catch(() => {});
     store.updateCall(live.id, { held: true, state: "held" });
   }
-  const id = crypto.randomUUID();
+  const id = videoId ?? crypto.randomUUID();
   const newCall: ActiveCall = {
     id,
     accountId: call.accountId,
@@ -984,7 +993,11 @@ export async function placeCall(
   store.setCurrentView("dialer");
 
   try {
-    if (direct) {
+    if (videoId) {
+      await invoke<string>("sip_video_call", {
+        uri: directUri ?? call.uri, callId: id, direct, identity: direct ? directIdentity(account) : null,
+      });
+    } else if (direct) {
       await invoke<string>("sip_make_direct_call", { uri: directUri, callId: id, identity: directIdentity(account) });
     } else {
       await (addOn ? sipAddCall(call.uri, id) : sipMakeCall(call.uri, id));
@@ -1086,14 +1099,17 @@ export async function sipMakeCall(uri: string, callId?: string): Promise<string>
 }
 
 export async function sipHangup(callId: string): Promise<void> {
+  stopCamera(callId);
   return invoke("sip_hangup", { callId });
 }
 
 export async function sipAnswer(callId: string): Promise<void> {
+  stopCamera(callId);
   return invoke("sip_answer", { callId });
 }
 
 export async function sipHold(callId: string, hold: boolean): Promise<void> {
+  if (hold) stopCamera(callId);
   return invoke("sip_hold", { callId, hold });
 }
 

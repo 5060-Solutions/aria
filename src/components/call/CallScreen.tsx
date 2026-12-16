@@ -7,6 +7,8 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
+import { useVideoStatus, useVideoStore } from "../../video/camera";
+import { VideoView } from "../../video/VideoView";
 import { CallControls } from "./CallControls";
 import { InCallKeypad } from "./InCallKeypad";
 import { sipSendDtmf } from "../../hooks/useSip";
@@ -159,6 +161,9 @@ function EncryptionIndicator({
 export function CallScreen() {
   const { t } = useTranslation();
   const activeCall = useAppStore((s) => s.activeCall);
+  const video = useVideoStatus(activeCall?.id);
+  const notice = useVideoStore((s) => s.notice?.callId === activeCall?.id ? s.notice?.key : null);
+  const sharing = useVideoStore((s) => !!activeCall && s.owner === activeCall.id);
   const accounts = useAppStore((s) => s.accounts);
   const contacts = useAppStore((s) => s.contacts);
   const defaultCountry = useAppStore((s) => s.defaultCountry) as CountryCode;
@@ -193,6 +198,8 @@ export function CallScreen() {
   const isRinging =
     activeCall.state === "dialing" || activeCall.state === "ringing";
   const isOnHold = activeCall.held;
+  const showVideo = !isOnHold && !video?.paused && !layout.showKeypad && (sharing || !!video?.canReceive);
+  const showAvatar = layout.showAvatar && !showVideo;
   const accountSrtpMode: SrtpMode =
     accounts.find((a) => a.id === activeCall.accountId)?.srtpMode ?? "disabled";
 
@@ -208,6 +215,7 @@ export function CallScreen() {
     <Box
       sx={{
         ...callScreenLayout,
+        ...(showVideo && { gap: 1.25, pt: 1, pb: 1.5 }),
         height: "100%",
         minHeight: 0,
         boxSizing: "border-box",
@@ -232,10 +240,11 @@ export function CallScreen() {
           alignItems: "center",
           justifyContent: "center",
           gap: 1,
-          pt: layout.showAvatar ? "var(--call-avatar-ring)" : 0,
+          pt: showAvatar ? "var(--call-avatar-ring)" : 0,
+          ...(showVideo && { gap: 0.5 }),
         }}
       >
-        {layout.showAvatar && (
+        {showAvatar && (
         <motion.div
           animate={
             isRinging
@@ -282,6 +291,7 @@ export function CallScreen() {
           title={cleaned}
           sx={{
             maxWidth: "100%",
+            ...(showVideo && { fontSize: "1.05rem" }),
             ...(who.primary.includes("@") && {
               overflowWrap: "anywhere", overflow: "hidden", display: "-webkit-box",
               WebkitBoxOrient: "vertical", WebkitLineClamp: 2,
@@ -296,7 +306,7 @@ export function CallScreen() {
         >
           <CallerLabel text={who.primary} />
         </Typography>
-        {who.secondary && (
+        {who.secondary && !showVideo && (
           <Typography
             variant="body2"
             title={who.secondary}
@@ -334,6 +344,12 @@ export function CallScreen() {
                 : ""}
         </Typography>
 
+        {notice && isConnected && (
+          <Typography role="status" variant="caption" color="text.secondary" align="center">
+            {t(notice)}
+          </Typography>
+        )}
+
         {isConnected && (
           <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", justifyContent: "center", flexShrink: 0 }}>
             <EncryptionIndicator
@@ -362,7 +378,9 @@ export function CallScreen() {
         )}
       </Box>
 
-      {isConnected && layout.showMeter && (
+      {showVideo && <VideoView callId={activeCall.id} />}
+
+      {isConnected && layout.showMeter && !showVideo && (
         <Box sx={{ width: "100%", maxWidth: 280, px: 1, flexShrink: 0 }}>
           <AudioLevelMeter compact />
         </Box>

@@ -313,9 +313,25 @@ To bypass the provider for one call, enable **Settings → Direct SIP calling**.
 
 Direct calls work without registration. Choose **Continue without an account** during setup if you have no provider. With an active account, the peer can see your display name and SIP identity. Without an account Aria uses an anonymous SIP identity. The peer can see your IP address in either case. Aria never sends the peer your provider credentials, follows redirects or retries through your provider.
 
-Aria honors an explicit port such as `sip:alice@example.org:5070` or uses SIP DNS service records where available. Use `sips:alice@example.org` for certificate-verified TLS signaling. Direct calls currently need an IPv4 destination that accepts unauthenticated SIP audio. NAT and firewall rules can block signaling or cause one-way audio when the peers cannot reach each other’s media ports. Direct calls have no PBX relay, transfer or move-to-device controls.
+Aria honors an explicit port such as `sip:alice@example.org:5070` or uses SIP DNS service records where available. Use `sips:alice@example.org` for certificate-verified TLS signaling. Direct calls currently need an IPv4 destination that accepts unauthenticated SIP calls. NAT and firewall rules can block signaling or cause one-way audio when the peers cannot reach each other’s media ports. Direct calls have no PBX relay, transfer or move-to-device controls.
 
-Aria supports audio calls. If a peer offers both audio and video, Aria accepts compatible audio and declines the video streams. It never requests camera access. A peer that accepts video only cannot connect. [Zoom’s Cloud Room Connector](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060661) requires video, so a direct SIP call cannot join a Zoom meeting through that connector.
+### Make a one-to-one video call
+
+**Settings → Video calling** is off by default. Enabling it checks the desktop webview for compatible encoders and decoders. Your camera stays off. Audio remains the default for the call button, Enter, contacts and redial.
+
+1. Enter a number or SIP address and select **Video call**. Choose a camera in the local preview.
+2. Confirm **Video via provider**, or choose **Direct video call** for a full SIP address if you enabled direct calling. The camera sends only after the other endpoint accepts video.
+3. When a video call comes in, choose **Answer with audio** or **Answer with video**. During an audio call, **Add video** asks the other person to join. **Keep audio only** declines the request without ending the call.
+
+**Camera off** stops capture independently of the microphone. Hold, losing camera access, hiding the app and ending the call also stop capture. To resume, open the preview and confirm again. Recordings, transcripts and summaries contain audio only. Aria removes embedded passcodes and host keys from numeric meeting addresses in call history and SIP diagnostics.
+
+Both parties need compatible audio. If the peer rejects video or the webview lacks the required camera and WebCodecs support, use an audio call. Video currently targets 640 × 360 at 24 fps. Aria prefers H.264 Constrained Baseline level 3.1 with packetization mode 1 and also supports VP8. Availability depends on the OS and webview. Screen sharing, video conferencing and video recording are outside this feature.
+
+Video needs its own reachable IPv4 UDP port pair for RTP and RTCP, in addition to the audio pair. A gateway or PBX may relay media even on a directly dialed call. Remote packets must come from the address and ports the peer advertised, with RTCP one port above RTP. ICE, TURN, BUNDLE and RTCP multiplexing are unavailable. Test on a reachable network first. A firewall or NAT can let a call connect while blocking pictures.
+
+The video indicator shows RTP for unencrypted media or SRTP for encrypted media. Encrypted calls use separate SDES keys for audio and video. TLS protects the signaling that carries those keys. Confirm both the media and signaling indicators before sharing sensitive information.
+
+[Zoom’s Cloud Room Connector](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060661) requires a video endpoint and suitable service access. Interoperability with Zoom has not been verified. An ordinary meeting URL does not supply a SIP address.
 
 ### Diagnostics for whoever looks after your phones
 
@@ -506,6 +522,10 @@ cd src-tauri && cargo clippy -- -D warnings && cargo test --lib   # Rust, ~1 min
 React components have no automated tests yet; UI changes are checked by hand
 and with screenshots in the PR. Logic that needs testing is kept out of
 components, in `src/utils` or the stores, where Vitest can reach it.
+
+#### Local video verification
+
+Run `./scripts/video-loopback.sh` with FFmpeg including libx264 and libvpx to check real encoded pictures. It generates synthetic images locally, sends H.264 and VP8 in both directions over plain and encrypted loopback sockets and compares the decoded pixels. It requires no camera, account or PBX. FFmpeg is test equipment only. The normal Rust suite covers SIP consent, direct and registered routing, signaling retries, hold, source checks and teardown.
 
 #### End-to-end test against a PBX
 
