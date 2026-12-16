@@ -6,8 +6,11 @@ export function deepLinkTarget(url: string): string | null {
   if (!scheme) return null;
   const raw = url.slice(scheme.length);
   if (scheme !== "tel:") {
-    // Decode a link-escaped separator, leaving escapes in the SIP user intact.
-    const address = sipAddress(scheme + (raw.includes("@") ? raw : raw.replace(/%40/i, "@")));
+    // A literal separator makes any %40 in the user unambiguous. Otherwise
+    // accept exactly one encoded separator, never guess which one is the host.
+    const parts = raw.includes("@") ? [raw] : raw.split("%40");
+    if (parts.length > 2) return null;
+    const address = sipAddress(scheme + parts.join("@"));
     if (address) return address.replace(/^sip:/, "");
     if (scheme === "sips:") return null;
   }

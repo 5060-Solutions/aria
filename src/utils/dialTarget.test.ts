@@ -73,6 +73,14 @@ describe("direct SIP dialing", () => {
     expect(dialPaste("alice@host\nbob@host")?.value).toBe("");
   });
 
+  it("decodes only an unambiguous SIP separator", () => {
+    expect(deepLinkTarget("sips:desk%40example.org")).toBe("sips:desk@example.org");
+    expect(deepLinkTarget("sip:desk%40north%40west@example.org")).toBe("desk%40north%40west@example.org");
+    expect(deepLinkTarget("sip:desk%40north%40example.org")).toBeNull();
+    expect(deepLinkTarget("sips:desk%40%40example.org")).toBeNull();
+    expect(deepLinkTarget("sip:desk%2540example.org")).toBeNull();
+  });
+
   it("prefills a valid SIP link and rejects malformed or injected data", () => {
     expect(deepLinkTarget("sip:alice@example.org")).toBe("alice@example.org");
     expect(deepLinkTarget("SIP:alice%40example.org")).toBe("alice@example.org");
