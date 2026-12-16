@@ -530,7 +530,7 @@ components, in `src/utils` or the stores, where Vitest can reach it.
 
 #### Local video verification
 
-Run `./scripts/video-loopback.sh` with FFmpeg including libx264 and libvpx to check real encoded pictures. It generates synthetic images locally, sends H.264 and VP8 in both directions over plain and encrypted loopback sockets and compares the decoded pixels. It requires no camera, account or PBX. FFmpeg is test equipment only. The normal Rust suite covers SIP consent, direct and registered routing, signaling retries, hold, source checks and teardown.
+Run `./scripts/video-loopback.sh` with FFmpeg, ffprobe, libx264 and libvpx to check real encoded pictures. It generates a 54-frame sequence at 24 fps, sends H.264 and VP8 in both directions over plain and encrypted loopback sockets, checks timestamps and RTCP sender reports, then compares every decoded pixel. It requires no camera, account or PBX. FFmpeg is test equipment only. The normal Rust suite covers SIP consent, direct and registered routing, signaling retries, hold, source checks and teardown.
 
 #### End-to-end test against a PBX
 
