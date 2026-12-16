@@ -466,7 +466,8 @@ Linux Secret Service), never in app storage.
 pnpm install
 pnpm tauri:dev     # dev build
 pnpm check         # eslint + tsc
-cd src-tauri && cargo test --lib
+./scripts/test-native-macos.sh --lib    # macOS with devices blocked
+(cd src-tauri && cargo test --lib)      # other hosts without audio devices
 ```
 
 `tauri:dev` enables the `dev-insecure` feature, which stores credentials in a
@@ -516,8 +517,12 @@ What the tests cover, and where to add yours:
 
 ```bash
 pnpm check && pnpm test                                   # frontend
-cd src-tauri && cargo clippy -- -D warnings && cargo test --lib   # Rust, ~1 min warm
+(cd src-tauri && cargo clippy -- -D warnings)             # Rust lint
+./scripts/test-native-macos.sh --lib                      # macOS with devices blocked
+(cd src-tauri && cargo test --lib)                        # other hosts without audio devices
 ```
+
+The SIP loopback tests use the production audio engine. Plain `cargo test` can open the default microphone and speakers even when the other party is a local fixture. The macOS runner denies camera, microphone and CoreAudio access for the test processes. It accepts the same test filters as Cargo. On other systems, use a test environment with no physical audio devices.
 
 React components have no automated tests yet; UI changes are checked by hand
 and with screenshots in the PR. Logic that needs testing is kept out of
