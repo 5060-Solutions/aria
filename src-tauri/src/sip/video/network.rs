@@ -3,14 +3,15 @@
 use super::{sdp::Remote, Codec};
 use rtp_engine::{
     rtp::{
-        build_rtcp_sr, parse_rtp,
+        build_rtcp_sr,
         video::{
             contains_pli, video_timestamp, H264Packetizer, H264Receiver, SenderClock, VideoStats,
             Vp8Packetizer, Vp8Receiver, CLOCK_RATE, MAX_FRAME_BYTES,
         },
-        RtpPacket,
+        RtpPacket, RtpView,
     },
-    srtp::SrtpContext,
+    srtp::{SrtpContext, AUTH_TAG_LEN},
+    RtpSockets,
 };
 use serde::Serialize;
 use std::{
@@ -23,7 +24,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    net::UdpSocket,
     sync::{mpsc, Mutex},
     task::JoinHandle,
     time::{interval, timeout, MissedTickBehavior},
@@ -33,27 +33,28 @@ use zeroize::Zeroizing;
 const MAX_AGE: Duration = Duration::from_millis(150);
 const PAYLOAD: usize = 1_100;
 
-pub(super) struct Pair {
-    rtp: UdpSocket,
-    rtcp: UdpSocket,
-    pub port: u16,
-}
+// The video packetizers use a fixed RTP header with no extensions.
+// Leave room for an authentication tag even on the largest fragment.
+const WIRE_CAPACITY: usize = 12 + PAYLOAD + AUTH_TAG_LEN;
 
-impl Pair {
-    pub async fn allocate() -> Option<Self> {
-        // Both are held continuously, including while an INVITE is ringing.
-        for _ in 0..64 {
-            let rtp = UdpSocket::bind("0.0.0.0:0").await.ok()?;
-            let port = rtp.local_addr().ok()?.port();
-            if port & 1 != 0 {
-                continue;
-            }
-            if let Ok(rtcp) = UdpSocket::bind(("0.0.0.0", port + 1)).await {
-                return Some(Self { rtp, rtcp, port });
-            }
-        }
-        None
+fn write_datagram<'a>(
+    packet: &RtpPacket,
+    wire: &'a mut Vec<u8>,
+    encryption: Option<&mut SrtpContext>,
+) -> Option<&'a [u8]> {
+    let len = packet
+        .header
+        .header_length()
+        .checked_add(packet.payload.len())?;
+    if len > WIRE_CAPACITY - AUTH_TAG_LEN {
+        return None;
     }
+    wire.resize(len, 0);
+    packet.write_to(wire)?;
+    if let Some(ctx) = encryption {
+        ctx.protect_rtp_in_place(wire).ok()?;
+    }
+    Some(wire)
 }
 
 struct Encoded {
@@ -182,7 +183,11 @@ fn nonzero_id() -> u32 {
 }
 
 impl Session {
-    pub(super) fn start(pair: Pair, peer: Remote, key: Option<Zeroizing<String>>) -> Option<Self> {
+    pub(super) fn start(
+        pair: RtpSockets,
+        peer: Remote,
+        key: Option<Zeroizing<String>>,
+    ) -> Option<Self> {
         let (enc, dec) = match (&key, &peer.key) {
             (Some(ours), Some(theirs)) if ours != theirs => (
                 Some(SrtpContext::from_base64(ours).ok()?),
@@ -200,7 +205,7 @@ impl Session {
                 Sender::Vp8(Vp8Packetizer::new(peer.pt, ssrc, rand::random(), PAYLOAD).ok()?)
             }
         };
-        let port = pair.port;
+        let port = pair.port();
         let started = Instant::now();
         let (tx, to_wire) = mpsc::channel(2);
         let (to_display, rx) = mpsc::channel(2);
@@ -382,7 +387,7 @@ impl Receiver {
 }
 
 struct Worker {
-    pair: Pair,
+    pair: RtpSockets,
     remote: SocketAddr,
     codec: Codec,
     pt: u8,
@@ -413,6 +418,7 @@ impl Worker {
     }
 
     async fn run(mut self) {
+        let mut datagram = Vec::with_capacity(WIRE_CAPACITY);
         let mut rtp = vec![0u8; 65536];
         let mut rtcp = vec![0u8; 65536];
         let mut tick = interval(Duration::from_millis(12));
@@ -421,25 +427,25 @@ impl Worker {
         report.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tokio::select! {
-                data=self.pair.rtp.recv_from(&mut rtp)=>{
-                    let Ok((n,source))=data else{break;};
-                    if source==self.remote && !self.controls.paused.load(Ordering::Acquire) {
-                        self.receive_rtp(&rtp[..n]);
+                data = self.pair.rtp().recv_from(&mut rtp) => {
+                    let Ok((n, source)) = data else { break };
+                    if source == self.remote && !self.controls.paused.load(Ordering::Acquire) {
+                        self.receive_rtp(&mut rtp[..n]);
                     }
                 }
-                data=self.pair.rtcp.recv_from(&mut rtcp)=>{
-                    let Ok((n,source))=data else{break;};
-                    if source==self.control_peer() { self.receive_rtcp(&rtcp[..n]); }
+                data = self.pair.rtcp().recv_from(&mut rtcp) => {
+                    let Ok((n, source)) = data else { break };
+                    if source == self.control_peer() { self.receive_rtcp(&rtcp[..n]); }
                 }
-                input=self.to_wire.recv()=>{
-                    let Some(input)=input else{break;};
-                    self.transmit(input).await;
+                input = self.to_wire.recv() => {
+                    let Some(input) = input else { break };
+                    self.transmit(input, &mut datagram).await;
                 }
-                _=tick.tick()=>{
+                _ = tick.tick() => {
                     if !self.controls.paused.load(Ordering::Acquire) { self.poll().await; }
                 }
-                _=report.tick()=>{
-                    if self.packets>0 && !self.controls.paused.load(Ordering::Acquire) {
+                _ = report.tick() => {
+                    if self.packets > 0 && !self.controls.paused.load(Ordering::Acquire) {
                         self.control(None).await;
                     }
                 }
@@ -470,7 +476,7 @@ impl Worker {
         }
     }
 
-    async fn transmit(&mut self, frame: Encoded) {
+    async fn transmit(&mut self, frame: Encoded, datagram: &mut Vec<u8>) {
         if self.controls.camera.load(Ordering::Acquire) != frame.camera {
             return;
         }
@@ -485,23 +491,20 @@ impl Worker {
             return;
         };
         for (index, packet) in packets.into_iter().enumerate() {
+            if index > 0 && index % 8 == 0 {
+                tokio::task::yield_now().await;
+            }
             if self.controls.camera.load(Ordering::Acquire) != frame.camera
                 || self.controls.paused.load(Ordering::Acquire)
             {
                 return;
             }
-            if index > 0 && index % 8 == 0 {
-                tokio::task::yield_now().await;
-            }
-            let data = packet.to_bytes();
-            let data = match &mut self.enc {
-                Some(ctx) => match ctx.protect_rtp(&data) {
-                    Ok(bytes) => bytes,
-                    Err(_) => return,
-                },
-                None => data,
+            let Some(data) = write_datagram(&packet, datagram, self.enc.as_mut()) else {
+                self.controls.invalid.fetch_add(1, Ordering::Relaxed);
+                self.controls.refresh_encoder.store(true, Ordering::Release);
+                return;
             };
-            if self.pair.rtp.send_to(&data, self.remote).await.is_err() {
+            if self.pair.rtp().send_to(data, self.remote).await.is_err() {
                 self.controls.refresh_encoder.store(true, Ordering::Release);
                 return;
             }
@@ -511,19 +514,20 @@ impl Worker {
         self.controls.sent.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn receive_rtp(&mut self, data: &[u8]) {
-        let plain;
-        let data = if let Some(ctx) = &mut self.dec {
-            let Ok(decoded) = ctx.unprotect_rtp(data) else {
+    fn receive_rtp(&mut self, data: &mut [u8]) {
+        // Authenticate before interpreting the packet or pinning its SSRC.
+        // The decrypted view lives only while processing this UDP datagram.
+        let data: &[u8] = if let Some(ctx) = &mut self.dec {
+            let Ok(plain) = ctx.unprotect_rtp_in_place(data) else {
                 self.controls.invalid.fetch_add(1, Ordering::Relaxed);
                 return;
             };
-            plain = decoded;
-            &plain
+            plain
         } else {
             data
         };
-        let Some((h, _)) = parse_rtp(data) else {
+        let Some(h) = RtpView::parse(data).filter(|h| !h.payload.is_empty()) else {
+            self.controls.invalid.fetch_add(1, Ordering::Relaxed);
             return;
         };
         if h.payload_type != self.pt || self.remote_ssrc.is_some_and(|s| s != h.ssrc) {
@@ -624,7 +628,7 @@ impl Worker {
         } else {
             data
         };
-        let _ = self.pair.rtcp.send_to(&wire, self.control_peer()).await;
+        let _ = self.pair.rtcp().send_to(&wire, self.control_peer()).await;
     }
 
     fn receive_rtcp(&mut self, data: &[u8]) {
@@ -664,6 +668,7 @@ impl Worker {
 mod tests {
     use super::*;
     use crate::sip::builder::Direction;
+    use tokio::net::UdpSocket;
 
     fn endpoint(port: u16, codec: Codec, key: Option<Zeroizing<String>>) -> Remote {
         Remote {
@@ -681,12 +686,12 @@ mod tests {
     }
 
     async fn pair(codec: Codec, secure: bool) -> (Session, Session) {
-        let a = Pair::allocate().await.unwrap();
-        let b = Pair::allocate().await.unwrap();
+        let a = RtpSockets::allocate().await.unwrap();
+        let b = RtpSockets::allocate().await.unwrap();
         let ka = secure.then(|| Zeroizing::new(SrtpContext::generate().unwrap().1));
         let kb = secure.then(|| Zeroizing::new(SrtpContext::generate().unwrap().1));
-        let peer1 = endpoint(b.port, codec, kb.clone());
-        let peer2 = endpoint(a.port, codec, ka.clone());
+        let peer1 = endpoint(b.port(), codec, kb.clone());
+        let peer2 = endpoint(a.port(), codec, ka.clone());
         let a = Session::start(a, peer1, ka).unwrap();
         let b = Session::start(b, peer2, kb).unwrap();
         (a, b)
@@ -764,13 +769,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn video_wire_buffer_survives_short_fragments_and_srtp_rollover_without_reallocation() {
+        let mut buffer = Vec::with_capacity(WIRE_CAPACITY);
+        let ptr = buffer.as_ptr();
+        let (mut tx, key) = SrtpContext::generate().unwrap();
+        let mut peer = SrtpContext::from_base64(&key).unwrap();
+        for (seq, size) in [(65534, PAYLOAD), (65535, 38), (0, PAYLOAD), (1, 7)] {
+            let packet = RtpPacket::simple(102, seq, 45000, 71, vec![0x67; size]);
+            let expected = packet.to_bytes();
+            let plain = write_datagram(&packet, &mut buffer, None).unwrap();
+            assert_eq!(plain, expected);
+            let protected = write_datagram(&packet, &mut buffer, Some(&mut tx)).unwrap();
+            assert_eq!(protected.len(), expected.len() + AUTH_TAG_LEN);
+            assert_eq!(peer.unprotect_rtp(protected).unwrap(), expected);
+            assert_eq!(buffer.as_ptr(), ptr);
+        }
+        let oversized = RtpPacket::simple(102, 2, 45000, 71, vec![0; PAYLOAD + 1]);
+        assert!(write_datagram(&oversized, &mut buffer, Some(&mut tx)).is_none());
+    }
+
+    #[tokio::test]
+    async fn invalid_rtp_padding_cannot_pin_the_track_to_the_wrong_source_id() {
+        let pair = RtpSockets::allocate().await.unwrap();
+        let peer = RtpSockets::allocate().await.unwrap();
+        let dest = SocketAddr::from(([127, 0, 0, 1], pair.port()));
+        let receiver =
+            Session::start(pair, endpoint(peer.port(), Codec::H264, None), None).unwrap();
+        let mut malformed = RtpPacket::simple(102, 1, 1, 111, vec![0x65, 0x22, 0]);
+        malformed.header.padding = true;
+        malformed.header.marker = true;
+        peer.rtp()
+            .send_to(&malformed.to_bytes(), dest)
+            .await
+            .unwrap();
+        let mut valid = RtpPacket::simple(102, 2, 2, 222, vec![0x65, 0x33, 0, 0, 0, 4]);
+        valid.header.padding = true;
+        valid.header.marker = true;
+        peer.rtp().send_to(&valid.to_bytes(), dest).await.unwrap();
+        assert_eq!(
+            &receive(&receiver.bridge).await[5..],
+            &[0, 0, 0, 1, 0x65, 0x33]
+        );
+    }
+
     #[tokio::test]
     async fn video_drops_wrong_source_plaintext_on_secure_track_and_replay() {
-        let pair = Pair::allocate().await.unwrap();
-        let peer = Pair::allocate().await.unwrap();
+        let pair = RtpSockets::allocate().await.unwrap();
+        let peer = RtpSockets::allocate().await.unwrap();
         let (mut tx, key) = SrtpContext::generate().unwrap();
-        let dest = SocketAddr::from(([127, 0, 0, 1], pair.port));
-        let remote = endpoint(peer.port, Codec::H264, Some(Zeroizing::new(key)));
+        let dest = SocketAddr::from(([127, 0, 0, 1], pair.port()));
+        let remote = endpoint(peer.port(), Codec::H264, Some(Zeroizing::new(key)));
         let receiver = Session::start(
             pair,
             remote,
@@ -782,14 +831,14 @@ mod tests {
         let encrypted = tx.protect_rtp(&packet).unwrap();
         let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         stranger.send_to(&encrypted, dest).await.unwrap();
-        peer.rtp.send_to(&packet, dest).await.unwrap();
+        peer.rtp().send_to(&packet, dest).await.unwrap();
         assert!(receiver.bridge.read().await.is_empty());
-        peer.rtp.send_to(&encrypted, dest).await.unwrap();
+        peer.rtp().send_to(&encrypted, dest).await.unwrap();
         assert_eq!(
             &receive(&receiver.bridge).await[5..],
             &[0, 0, 0, 1, 0x65, 0x22]
         );
-        peer.rtp.send_to(&encrypted, dest).await.unwrap();
+        peer.rtp().send_to(&encrypted, dest).await.unwrap();
         assert!(receiver.bridge.read().await.is_empty());
         assert!(receiver.statistics().invalid >= 2);
     }

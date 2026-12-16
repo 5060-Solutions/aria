@@ -5,7 +5,8 @@ mod sdp;
 pub(super) mod upgrade;
 
 use super::{account::SrtpMode, builder, state::CallFSM, SipManager};
-use network::{Bridge, Pair, Session, Statistics};
+use network::{Bridge, Session, Statistics};
+use rtp_engine::RtpSockets;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -38,7 +39,7 @@ pub(crate) enum Codec {
 }
 
 pub(super) struct Offer {
-    pair: Pair,
+    pair: RtpSockets,
     key: Option<Zeroizing<String>>,
     caps: Capabilities,
     layout: sdp::Layout,
@@ -63,7 +64,7 @@ impl Offer {
             return None;
         }
         Some(Self {
-            pair: Pair::allocate().await?,
+            pair: RtpSockets::allocate().await.ok()?,
             key: fresh_key(secure)?,
             caps,
             layout: sdp::Layout::default(),
@@ -72,7 +73,7 @@ impl Offer {
 
     pub(super) fn section(&self) -> String {
         sdp::offer(
-            self.pair.port,
+            self.pair.port(),
             self.caps,
             self.key.as_ref().map(|k| k.as_str()),
         )
@@ -147,7 +148,11 @@ pub(super) async fn answer(offer: &str, caps: Capabilities, secure: bool) -> Opt
         return None;
     }
     let remote = sdp::select(offer, caps, secure, None)?;
-    Session::start(Pair::allocate().await?, remote, fresh_key(secure)?)
+    Session::start(
+        RtpSockets::allocate().await.ok()?,
+        remote,
+        fresh_key(secure)?,
+    )
 }
 
 pub(super) fn available(sdp: &str, caps: Capabilities, mode: SrtpMode) -> bool {
