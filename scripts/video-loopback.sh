@@ -24,10 +24,11 @@ encode -c:v libvpx -deadline realtime -auto-alt-ref 0 -f ivf "$tmp/vp8.in"
 ffprobe -v error -f h264 -show_entries packet=size -of csv=p=0 "$tmp/h264.in" > "$tmp/h264.sizes"
 decode h264 "$tmp/h264.in" "$tmp/h264.ref"
 decode ivf "$tmp/vp8.in" "$tmp/vp8.ref"
-(
-    cd src-tauri
-    cargo test --locked --features ai-summaries --lib -- video_encoded_frame_loopback --ignored --test-threads=1
-)
+# Accept Cargo arguments for alternative test profiles or manifests.
+if [ "$#" -eq 0 ]; then
+    set -- --manifest-path src-tauri/Cargo.toml --locked --features ai-summaries
+fi
+cargo test "$@" --lib -- video_encoded_frame_loopback --ignored --test-threads=1 --nocapture
 for side in a b; do
     for encrypted in false true; do
         result=$side.$encrypted

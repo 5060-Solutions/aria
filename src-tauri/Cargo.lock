@@ -4920,18 +4920,20 @@ dependencies = [
 
 [[package]]
 name = "rtp-engine"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db2fd1943da245b2a063587b4378a2211d9658f1719ca6ff35426282eb9c401a"
+checksum = "eb8cbbabc6ba380320af3e6217075b67bbe1fbf8a3a4a8f6bb8883a610295c43"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",
  "base64 0.23.1",
+ "bytemuck",
  "chrono",
  "cpal",
  "ctr",
  "hmac 0.13.0",
  "log",
+ "memchr",
  "opusic-c",
  "rand 0.10.5",
  "rubato",
