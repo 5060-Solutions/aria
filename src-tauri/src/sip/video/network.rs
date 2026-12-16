@@ -452,6 +452,25 @@ struct Worker {
     jitter: f64,
 }
 
+/// Round the origin once and convert the full capture offset independently.
+/// Otherwise a fractional start tick can turn a 24 fps interval into 3,751
+/// ticks. Never round each individual frame interval and accumulate drift.
+fn capture_time(
+    initial: u32,
+    anchor: &mut Option<(u64, Duration)>,
+    now: Duration,
+    capture_us: u64,
+) -> u32 {
+    let (first, origin) = *anchor.get_or_insert((capture_us, now));
+    let offset = Duration::from_micros(capture_us.saturating_sub(first));
+    if capture_us < first || (origin + offset).abs_diff(now) > Duration::from_millis(500) {
+        // Capture restarted or the system slept.
+        *anchor = Some((capture_us, now));
+        return video_timestamp(initial, now);
+    }
+    video_timestamp(video_timestamp(initial, origin), offset)
+}
+
 impl Worker {
     fn control_peer(&self) -> SocketAddr {
         SocketAddr::new(self.remote.ip(), self.remote.port() + 1)
@@ -499,20 +518,12 @@ impl Worker {
     }
 
     fn capture_timestamp(&mut self, frame: &Encoded) -> u32 {
-        let now = self.started.elapsed();
-        let (first, origin) = *self
-            .start_timestamp
-            .get_or_insert((frame.timestamp_us, now));
-        let sample = origin + Duration::from_micros(frame.timestamp_us.saturating_sub(first));
-        // Keep timestamps tied to the capture clock. Re-anchor after the
-        // platform resets its media timestamps or sleeps.
-        let sample = if sample.abs_diff(now) > Duration::from_millis(500) {
-            self.start_timestamp = Some((frame.timestamp_us, now));
-            now
-        } else {
-            sample
-        };
-        video_timestamp(self.initial_ts, sample)
+        capture_time(
+            self.initial_ts,
+            &mut self.start_timestamp,
+            self.started.elapsed(),
+            frame.timestamp_us,
+        )
     }
 
     async fn transmit(&mut self, frame: Encoded, buffers: &mut SendBuffers) {
@@ -761,6 +772,33 @@ mod tests {
         })
         .await
         .expect("video received")
+    }
+
+    #[test]
+    fn capture_time_preserves_frame_spacing_across_start_phases_and_wrap() {
+        for nanos in [0, 5_300, 5_555, 5_556, 11_111, 123_456_789] {
+            let initial = u32::MAX - 1_000;
+            let start = Duration::from_nanos(nanos);
+            let mut anchor = None;
+            let base = capture_time(initial, &mut anchor, start, 1_000_000);
+            for frame in 1..=240_u64 {
+                let us = (frame * 1_000_000 + 12) / 24;
+                let now = start + Duration::from_micros(us + 100);
+                let ts = capture_time(initial, &mut anchor, now, 1_000_000 + us);
+                assert_eq!(ts.wrapping_sub(base), (frame * 3_750) as u32);
+            }
+        }
+    }
+
+    #[test]
+    fn capture_time_reanchors_on_camera_restart_and_after_sleep() {
+        let mut anchor = None;
+        let clock = |ms| Duration::from_millis(ms);
+        assert_eq!(capture_time(20, &mut anchor, clock(0), 90_000), 20);
+        assert_eq!(capture_time(20, &mut anchor, clock(20), 0), 1_820);
+        assert_eq!(capture_time(20, &mut anchor, clock(40), 20_000), 3_620);
+        assert_eq!(capture_time(20, &mut anchor, clock(1_500), 40_000), 135_020);
+        assert_eq!(capture_time(20, &mut anchor, clock(1_520), 60_000), 136_820);
     }
 
     #[tokio::test]
