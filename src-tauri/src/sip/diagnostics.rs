@@ -102,15 +102,22 @@ pub fn redact_sip(msg: &str) -> String {
 /// Meeting gateways accept a numeric id followed by a passcode and/or
 /// host key. A destination can occur repeatedly, including in Digest uri=.
 /// Work on the trace copy only. The exact URI is essential on the wire.
-fn redact_meetings(text: &str) -> String {
+pub(crate) fn redact_meetings(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut start = 0;
     for (at, _) in text.match_indices('@') {
         let left = &text[start..at];
         let user = left
-            .rsplit(|c: char| c.is_whitespace() || matches!(c, ':' | '<' | '"' | '=' | '@'))
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, ':' | '<' | '"' | '@'))
             .next()
             .unwrap_or_default();
+        // An equals sign can be part of the passcode itself. Only skip
+        // an attribute prefix before the first digit of the destination.
+        let user = if user.starts_with(|c: char| c.is_ascii_digit() || c == '%') {
+            user
+        } else {
+            user.split_once('=').map_or(user, |(_, value)| value)
+        };
         let mut prefix = user;
         while let Some(&c) = prefix.as_bytes().first() {
             if c.is_ascii_digit() {
@@ -364,6 +371,7 @@ mod tests {
     fn meeting_secrets_stay_out_of_summaries_digest_addresses_and_exports() {
         for user in [
             "123456789.secret..875643",
+            "123456789.secret==..875643",
             "1234%2Esecret%2e%2e875643",
             "%31%32%33%23secret",
             "123456789*secret",

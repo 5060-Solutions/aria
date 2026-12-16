@@ -1743,6 +1743,27 @@ pub struct CallHistoryEntry {
     pub recording_path: Option<String>,
 }
 
+/// The diagnostics window reads the encrypted history independently.
+/// An older store may still contain private suffixes, including a gateway
+/// echo in the display name, before the main window migrates it.
+fn public_history(mut entries: Vec<CallHistoryEntry>) -> Vec<CallHistoryEntry> {
+    for entry in &mut entries {
+        let public = sip::diagnostics::redact_meetings(&entry.remote_uri);
+        let echoed = entry.remote_name.as_deref().is_some_and(|name| {
+            name.split_whitespace().any(|word| {
+                // A display name may contain a dial string without a host.
+                let token = format!("{word}@");
+                sip::diagnostics::redact_meetings(&token) != token
+            })
+        });
+        if public != entry.remote_uri || echoed {
+            entry.remote_uri = public;
+            entry.remote_name = None;
+        }
+    }
+    entries
+}
+
 /// Export a comprehensive diagnostic report as JSON
 #[tauri::command]
 pub async fn export_diagnostic_report(
@@ -1766,6 +1787,7 @@ pub async fn export_diagnostic_report(
     let system_status = manager.get_system_status().await;
     let sip_logs = manager.get_diagnostics().await;
 
+    let call_history = public_history(call_history);
     let report = serde_json::json!({
         "exportedAt": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1856,16 +1878,16 @@ pub async fn export_call_history_csv(
     else {
         return Ok(None);
     };
-    std::fs::write(&file_path, call_history_csv(&call_history))
+    std::fs::write(&file_path, call_history_csv(call_history))
         .map_err(|e| format!("Failed to write file: {}", e))?;
     Ok(Some(file_path.to_string_lossy().into_owned()))
 }
 
-fn call_history_csv(call_history: &[CallHistoryEntry]) -> String {
+fn call_history_csv(call_history: Vec<CallHistoryEntry>) -> String {
     let mut csv = String::from(
         "ID,Remote URI,Remote Name,Direction,Start Time,Duration (s),Missed,Recording Path\n",
     );
-    for entry in call_history {
+    for entry in public_history(call_history) {
         csv.push_str(&format!(
             "{},{},{},{},{},{},{},{}\n",
             csv_field(&entry.id),
@@ -2190,6 +2212,43 @@ mod tests {
     }
 
     #[test]
+    fn history_exports_drop_legacy_meeting_credentials_and_gateway_echoes() {
+        let rows = || {
+            vec![
+                CallHistoryEntry {
+                    id: "abc".into(),
+                    remote_uri: "sips:123456789.passcode==..54321@gateway.test".into(),
+                    remote_name: Some("Meeting 123456789.passcode==..54321".into()),
+                    direction: "outbound".into(),
+                    start_time: 1,
+                    duration: 2,
+                    missed: false,
+                    recording_path: None,
+                },
+                CallHistoryEntry {
+                    id: "def".into(),
+                    remote_uri: "sip:123456789@gateway.test".into(),
+                    remote_name: Some(
+                        "Gateway <sip:123456789%2Epasscode..54321@gateway.test>".into(),
+                    ),
+                    direction: "inbound".into(),
+                    start_time: 3,
+                    duration: 4,
+                    missed: false,
+                    recording_path: None,
+                },
+            ]
+        };
+        let entries = public_history(rows());
+        let report = serde_json::to_string(&entries).unwrap();
+        assert!(!report.contains("passcode") && !report.contains("54321"));
+        assert!(entries.iter().all(|e| e.remote_name.is_none()));
+        let csv = call_history_csv(rows());
+        assert!(!csv.contains("passcode") && !csv.contains("54321"));
+        assert!(csv.contains("sips:123456789.REDACTED@gateway.test"));
+    }
+
+    #[test]
     fn call_history_csv_quotes_every_text_column() {
         let rows = vec![CallHistoryEntry {
             id: "abc".into(),
@@ -2201,7 +2260,7 @@ mod tests {
             missed: false,
             recording_path: None,
         }];
-        let csv = call_history_csv(&rows);
+        let csv = call_history_csv(rows);
         let line = csv.lines().nth(1).unwrap();
         assert_eq!(
             line,

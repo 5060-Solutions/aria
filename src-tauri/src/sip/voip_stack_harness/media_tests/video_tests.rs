@@ -337,9 +337,8 @@ async fn provider_digest_retry_preserves_both_offered_media_streams_and_a_voice_
         client(SrtpMode::Disabled, InviteReply::ChallengeThenAnswer).await;
     enable_video(&mgr).await;
     let id = uuid::Uuid::new_v4().to_string();
-    mgr.make_call_with_media("sip:person@harness.lan", &id, true)
-        .await
-        .unwrap();
+    let target = "sip:123456789.passcode==..85749261@harness.lan";
+    mgr.make_call_with_media(target, &id, true).await.unwrap();
     assert_eq!(wait_for_call_state(&mut rx, "connected").await, id);
     assert!(status(&mgr, &id).await["session"].is_null());
     {
@@ -348,8 +347,19 @@ async fn provider_digest_retry_preserves_both_offered_media_streams_and_a_voice_
         let first = &got.invites[0];
         let retry = got.invites.last().unwrap();
         assert!(retry.contains("Proxy-Authorization:"));
+        assert!(first.contains(target) && retry.contains(target));
         assert_eq!(port(first), port(retry));
         assert_eq!(m_line(first), m_line(retry));
+    }
+    // The wire carries the chosen URI. Diagnostic JSON, live status and
+    // MCP call summaries must not carry its passcode or host key.
+    let snapshot = serde_json::to_string(&mgr.get_system_status().await).unwrap();
+    assert!(snapshot.contains("123456789.REDACTED@harness.lan"));
+    for result in [
+        snapshot,
+        serde_json::to_string(&mgr.get_diagnostics().await).unwrap(),
+    ] {
+        assert!(!result.contains("passcode") && !result.contains("85749261"));
     }
     mgr.hangup(&id).await.unwrap();
 }

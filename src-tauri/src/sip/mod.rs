@@ -4220,7 +4220,7 @@ impl SipManager {
                         CallStatusInfo {
                             id: c.id.clone(),
                             account_id: account_id.clone(),
-                            remote_uri: c.remote_uri.clone(),
+                            remote_uri: diagnostics::redact_meetings(&c.remote_uri),
                             state: c.state_name().to_lowercase(),
                             direction: c.direction_str().to_lowercase(),
                             duration_secs,
