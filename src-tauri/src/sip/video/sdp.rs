@@ -221,6 +221,61 @@ fn payload(stream: &Stream<'_>, codec: Codec, pt: u8) -> Option<(Vec<u8>, bool)>
     }
 }
 
+/// A fresh outbound call offers audio then video. A re-INVITE keeps the
+/// order of the established dialog. Never accept a new or moved m-line
+/// in the answer, including an unexpected second active camera.
+pub(super) struct Layout(Vec<Slot>);
+
+struct Slot {
+    kind: String,
+    mid: Option<String>,
+    active: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self(
+            ["audio", "video"]
+                .into_iter()
+                .map(|kind| Slot {
+                    kind: kind.to_owned(),
+                    mid: None,
+                    active: true,
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Layout {
+    pub(super) fn offered(sdp: &str) -> Option<Self> {
+        let streams = AudioSdp::parse(sdp)?.streams;
+        Some(Self(
+            streams
+                .iter()
+                .map(|m| Slot {
+                    kind: m.kind.to_owned(),
+                    mid: m.mid.map(str::to_owned),
+                    active: m.port != 0,
+                })
+                .collect(),
+        ))
+    }
+
+    fn matches(&self, answer: &AudioSdp<'_>) -> bool {
+        self.0.len() == answer.streams.len()
+            && self.0.iter().zip(&answer.streams).all(|(slot, peer)| {
+                slot.kind == peer.kind
+                    && (slot.active || peer.port == 0)
+                    && slot
+                        .mid
+                        .as_deref()
+                        .zip(peer.mid)
+                        .is_none_or(|(a, b)| a == b)
+            })
+    }
+}
+
 /// Both tracks use the selected audio security policy. Never accept plain
 /// video alongside encrypted audio, share a key between tracks, or silently
 /// change a payload number or profile in the answer to our offer.
@@ -228,9 +283,13 @@ pub(super) fn select(
     sdp: &str,
     caps: Capabilities,
     secure: bool,
-    answering_our_offer: bool,
+    expected: Option<&Layout>,
 ) -> Option<Remote> {
     let parsed = AudioSdp::parse(sdp)?;
+    let answering_our_offer = expected.is_some();
+    if expected.is_some_and(|layout| !layout.matches(&parsed)) {
+        return None;
+    }
     if parsed
         .session
         .lines()
@@ -248,11 +307,6 @@ pub(super) fn select(
         .iter()
         .enumerate()
         .find(|(_, m)| m.kind == "video" && m.port > 0)?;
-    if answering_our_offer
-        && (index != 1 || parsed.streams.len() != 2 || parsed.streams[0].kind != "audio")
-    {
-        return None;
-    }
     if stream.profile != if secure { "RTP/SAVP" } else { "RTP/AVP" } {
         return None;
     }
@@ -373,7 +427,7 @@ mod tests {
     #[test]
     fn video_formats_and_direction_are_per_section_and_preserve_payloads() {
         let sdp = format!("{VOICE}m=video 4300 RTP/AVP 96 119\r\nc=IN IP4 127.0.0.2\r\na=recvonly\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:119 H264/90000\r\na=fmtp:119 {H264_PARAMS}\r\na=rtcp-fb:119 nack pli\r\n");
-        let v = select(&sdp, BOTH, false, false).unwrap();
+        let v = select(&sdp, BOTH, false, None).unwrap();
         assert_eq!(
             (v.pt, v.codec, v.address.to_string()),
             (119, Codec::H264, "127.0.0.2:4300".into())
@@ -382,7 +436,12 @@ mod tests {
         assert!(a.contains("m=video 5100 RTP/AVP 119\r\n"));
         assert!(a.contains("a=sendonly\r\n"));
         assert!(a.contains("a=rtcp-fb:119 nack pli"));
-        assert_eq!(select(&sdp, BOTH, false, true).unwrap().codec, Codec::Vp8);
+        assert_eq!(
+            select(&sdp, BOTH, false, Some(&Layout::default()))
+                .unwrap()
+                .codec,
+            Codec::Vp8
+        );
     }
 
     #[test]
@@ -398,7 +457,12 @@ mod tests {
                 None
             )
         );
-        assert_eq!(select(&offer, BOTH, false, true).unwrap().pt, 102);
+        assert_eq!(
+            select(&offer, BOTH, false, Some(&Layout::default()))
+                .unwrap()
+                .pt,
+            102
+        );
         for wrong in [
             offer.replace("42e01f", "64001f"),
             offer.replace("42e01f", "42e016"),
@@ -413,7 +477,10 @@ mod tests {
             offer.replace("42e01f", "42e01f;max-fs=60"),
             offer.replace("v=0", "v=0\r\na=group:BUNDLE a v"),
         ] {
-            assert!(select(&wrong, BOTH, false, true).is_none(), "{wrong}");
+            assert!(
+                select(&wrong, BOTH, false, Some(&Layout::default())).is_none(),
+                "{wrong}"
+            );
             assert_eq!(
                 AudioSdp::parse(&wrong).unwrap().connection().unwrap().1,
                 4100
@@ -430,7 +497,7 @@ mod tests {
             VOICE.replace("RTP/AVP", "RTP/SAVP"),
             offer(4300, BOTH, Some(video))
         );
-        let peer = select(&offer, BOTH, true, true).unwrap();
+        let peer = select(&offer, BOTH, true, Some(&Layout::default())).unwrap();
         assert_eq!(peer.key.unwrap().as_str(), video);
         for wrong in [
             offer.replace(video, audio),
@@ -439,8 +506,8 @@ mod tests {
             offer.replace(video, &format!("{video}|2^20 UNENCRYPTED_SRTP")),
             offer.replace("4300 RTP/SAVP", "4300 RTP/AVP"),
         ] {
-            assert!(select(&wrong, BOTH, true, true).is_none());
+            assert!(select(&wrong, BOTH, true, Some(&Layout::default())).is_none());
         }
-        assert!(select(&offer, BOTH, false, false).is_none());
+        assert!(select(&offer, BOTH, false, None).is_none());
     }
 }

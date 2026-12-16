@@ -10,7 +10,7 @@ pub(in crate::sip) struct Stream<'a> {
     pub port: u16,
     pub profile: &'a str,
     formats: Vec<&'a str>,
-    mid: Option<&'a str>,
+    pub mid: Option<&'a str>,
 }
 
 impl<'a> Stream<'a> {

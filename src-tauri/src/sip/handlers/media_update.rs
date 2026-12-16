@@ -544,7 +544,8 @@ pub(in crate::sip) async fn move_answer_audio(
             call.video.disable();
             return;
         };
-        call.video.complete(&answer, started.srtp_active);
+        call.video
+            .complete(&answer, started.srtp_active, call.local_srtp_key.as_deref());
         call.set_remote_hold(!builder::offer_direction(&answer).mirror().sends());
         call.telephone_event =
             builder::parse_telephone_event(&answer, plan.remote.audio.codec.clock_rate());

@@ -1729,10 +1729,6 @@ pub fn build_simple_response(request: &str, code: u16, reason: &str) -> Option<S
     Some(format!("SIP/2.0 {} {}\r\n{}\r\n", code, reason, headers,))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 /// A video upgrade preserves the working voice stream, including dynamic
 /// payload numbers, the local SDP origin and the existing audio SDES key.
 pub(super) fn video_reinvite(
@@ -1755,20 +1751,39 @@ pub(super) fn video_reinvite(
         return None;
     }
     let profile = if key.is_some() { "RTP/SAVP" } else { "RTP/AVP" };
-    let mut sdp=format!("v=0\r\no=aria {} {} IN IP4 {ip}\r\ns=Aria Call\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio {} {profile} {}",call.sdp_session_id,call.sdp_version,call.local_rtp_port,audio.pt);
+    let mut sdp = format!(
+        "v=0\r\no=aria {} {} IN IP4 {ip}\r\ns=Aria Call\r\nc=IN IP4 {ip}\r\nt=0 0\r\n",
+        call.sdp_session_id, call.sdp_version
+    );
+    let mut voice = format!("m=audio {} {profile} {}", call.local_rtp_port, audio.pt);
     if let Some((pt, _)) = call.telephone_event {
-        sdp.push_str(&format!(" {pt}"));
+        voice.push_str(&format!(" {pt}"));
     }
-    sdp.push_str("\r\n");
-    sdp.push_str(&codec_rtpmap(audio.pt, audio.codec));
+    voice.push_str("\r\n");
+    voice.push_str(&codec_rtpmap(audio.pt, audio.codec));
     if let Some((pt, rate)) = call.telephone_event {
-        sdp.push_str(&telephone_event_rtpmap(pt, rate));
+        voice.push_str(&telephone_event_rtpmap(pt, rate));
     }
-    sdp.push_str("a=ptime:20\r\na=sendrecv\r\n");
+    voice.push_str("a=ptime:20\r\na=sendrecv\r\n");
     if let Some(key) = key {
-        sdp.push_str(&super::srtp::build_sdp_crypto_line(key));
+        voice.push_str(&super::srtp::build_sdp_crypto_line(key));
     }
-    sdp.push_str(video);
+    // RFC 3264 §8: reuse earlier stream positions and IDs, including
+    // declined camera and data sections. Only a new track goes at the end.
+    if let Some(previous) = call.previous_sdp().and_then(AudioSdp::parse) {
+        let camera = previous
+            .streams
+            .iter()
+            .position(|s| s.kind == "video")
+            .map(|index| (index, video.to_owned()));
+        previous.append_answer(&mut sdp, &voice, camera.as_ref());
+        if camera.is_none() {
+            sdp.push_str(video);
+        }
+    } else {
+        sdp.push_str(&voice);
+        sdp.push_str(video);
+    }
     let sdp = call.stamp_local_sdp(&sdp);
     let (our_tag, their_tag) = call.dialog_tags();
     if our_tag.is_empty() || their_tag.is_empty() {

@@ -621,6 +621,10 @@ impl CallFSM {
         self.apply_mute();
     }
 
+    pub(in crate::sip) fn previous_sdp(&self) -> Option<&str> {
+        self.last_local_sdp.as_deref()
+    }
+
     /// Give `sdp`, about to be sent in this dialog, the dialog's `o=` session
     /// id and the right version: the last one again when nothing else
     /// changed, the next one when something did (RFC 3264 §8).

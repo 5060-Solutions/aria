@@ -636,7 +636,8 @@ pub async fn handle_invite_response(
                                 remote.audio.codec.clock_rate(),
                             );
                         }
-                        call.video.complete(sdp, call.srtp_active);
+                        call.video
+                            .complete(sdp, call.srtp_active, call.local_srtp_key.as_deref());
                         call.video.pause(call.remote_hold || call.is_held());
                         call.srtp_active
                     }

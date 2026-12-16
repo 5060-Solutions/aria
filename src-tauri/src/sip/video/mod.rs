@@ -41,6 +41,7 @@ pub(super) struct Offer {
     pair: Pair,
     key: Option<Zeroizing<String>>,
     caps: Capabilities,
+    layout: sdp::Layout,
 }
 
 fn fresh_key(secure: bool) -> Option<Option<Zeroizing<String>>> {
@@ -65,6 +66,7 @@ impl Offer {
             pair: Pair::allocate().await?,
             key: fresh_key(secure)?,
             caps,
+            layout: sdp::Layout::default(),
         })
     }
 
@@ -76,11 +78,20 @@ impl Offer {
         )
     }
 
-    fn accept(self, answer: &str, secure: bool) -> Option<Session> {
+    fn accept(self, answer: &str, secure: bool, local_audio_key: Option<&str>) -> Option<Session> {
         if self.key.is_some() != secure {
             return None;
         }
-        let peer = sdp::select(answer, self.caps, secure, true)?;
+        let peer = sdp::select(answer, self.caps, secure, Some(&self.layout))?;
+        if secure {
+            let peer_audio = builder::parse_sdp_crypto(answer)?;
+            let peer_video = peer.key.as_ref()?.as_str();
+            let our_audio = local_audio_key?;
+            let our_video = self.key.as_ref()?.as_str();
+            if peer_audio == our_video || peer_video == our_audio || peer_audio == our_audio {
+                return None;
+            }
+        }
         Session::start(self.pair, peer, self.key)
     }
 }
@@ -97,9 +108,9 @@ impl Dialog {
         self.offer.as_ref().map(Offer::section)
     }
 
-    pub(super) fn complete(&mut self, answer: &str, secure: bool) {
+    pub(super) fn complete(&mut self, answer: &str, secure: bool, local_audio_key: Option<&str>) {
         if let Some(local) = self.offer.take() {
-            self.session = local.accept(answer, secure);
+            self.session = local.accept(answer, secure, local_audio_key);
         }
     }
 
@@ -116,8 +127,9 @@ impl Dialog {
     pub(super) fn disable(&mut self) {
         self.session = None;
         self.offer = None;
-        // Keep signaling state until the response, even if the camera
-        // preference changes while a re-INVITE is on the wire.
+        // Stop retransmission but retain the branch and CSeq to ACK any
+        // late final response without reviving the camera or moving audio.
+        self.changes.stop_local();
     }
 }
 
@@ -134,7 +146,7 @@ pub(super) async fn answer(offer: &str, caps: Capabilities, secure: bool) -> Opt
     if !caps.supported() {
         return None;
     }
-    let remote = sdp::select(offer, caps, secure, false)?;
+    let remote = sdp::select(offer, caps, secure, None)?;
     Session::start(Pair::allocate().await?, remote, fresh_key(secure)?)
 }
 
@@ -146,7 +158,7 @@ pub(super) fn available(sdp: &str, caps: Capabilities, mode: SrtpMode) -> bool {
     if mode == SrtpMode::Required && !secure {
         return false;
     }
-    sdp::select(sdp, caps, secure, false).is_some()
+    sdp::select(sdp, caps, secure, None).is_some()
 }
 
 #[derive(Serialize, Default)]

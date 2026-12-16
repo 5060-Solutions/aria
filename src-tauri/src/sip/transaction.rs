@@ -133,6 +133,15 @@ impl Transactions {
         }
     }
 
+    /// Drop just the abandoned INVITE's watch sender so its UDP task
+    /// releases the transport. A CANCEL on the same branch stays in flight.
+    pub(in crate::sip) fn stop_invite(&self, branch: &str) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(branch.to_owned(), "INVITE".to_owned()));
+    }
+
     /// Whether a `method` transaction is in flight on `branch`. For tests.
     #[cfg(test)]
     pub(crate) fn in_flight(&self, branch: &str, method: &str) -> bool {

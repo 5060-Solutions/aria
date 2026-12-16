@@ -493,3 +493,96 @@ async fn a_video_upgrade_cannot_move_encrypted_audio_to_plaintext_or_a_reflected
         mgr.hangup(&id).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn disable_or_hangup_stops_an_unanswered_upgrade_and_releases_its_socket_pair() {
+    for disable in [true, false] {
+        let (mgr, mut rx, seen, sock, pbx, client) =
+            client(SrtpMode::Disabled, InviteReply::Silent).await;
+        enable_video(&mgr).await;
+        let voice = pbx_sdp(41000, "RTP/AVP", "0", "");
+        let (id, _) = answered(&mgr, &mut rx, &seen, &sock, (pbx, client), SIP_ID, &voice).await;
+        let baseline = session(&mgr, &id).await.unwrap();
+        let offer = wait_for_offer(&mgr, &seen, &id).await;
+        let branch = crate::sip::builder::extract_via_branch(&offer).unwrap();
+        let video = port(&offer);
+        let transactions = mgr.state.read().await.transactions.clone();
+        assert!(transactions.in_flight(&branch, "INVITE"));
+        if disable {
+            mgr.set_video_capabilities(Default::default()).await;
+        } else {
+            mgr.hangup(&id).await.unwrap();
+        }
+        assert!(!transactions.in_flight(&branch, "INVITE"));
+        assert_eq!(status(&mgr, &id).await["pending"], false);
+        let _rtp = UdpSocket::bind(("0.0.0.0", video)).await.unwrap();
+        let _rtcp = UdpSocket::bind(("0.0.0.0", video + 1)).await.unwrap();
+        if disable {
+            let answer = pbx_sdp(41008, "RTP/AVP", "0", &AV.replace("117", "96"));
+            let response = respond_sdp(
+                &offer,
+                200,
+                "OK",
+                &format!("Contact: <sip:200@{pbx}>"),
+                &answer,
+            );
+            sock.send_to(response.as_bytes(), client).await.unwrap();
+            timeout(Duration::from_secs(2), async {
+                while seen.lock().unwrap().acks == 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(session(&mgr, &id).await.unwrap(), baseline);
+            assert!(status(&mgr, &id).await["session"].is_null());
+            mgr.hangup(&id).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_upgrade_reuses_the_previous_stream_order_and_mids_even_after_answering_voice_only() {
+    for reorder in [false, true] {
+        let (mgr, mut rx, seen, sock, pbx, client) =
+            client(SrtpMode::Disabled, InviteReply::Silent).await;
+        enable_video(&mgr).await;
+        let voice = pbx_sdp(41000, "RTP/AVP", "0", "a=mid:voice\r\n");
+        let video = format!("{AV}a=mid:camera\r\n");
+        let other = "m=application 0 TCP/MSRP *\r\na=mid:other\r\n";
+        let initial = voice.replace("m=audio ", &format!("{video}{other}m=audio "));
+        let (id, first) =
+            answered(&mgr, &mut rx, &seen, &sock, (pbx, client), SIP_ID, &initial).await;
+        assert_eq!(port(&first), 0);
+        let baseline = session(&mgr, &id).await.unwrap();
+        let offer = wait_for_offer(&mgr, &seen, &id).await;
+        assert!(offer.find("m=video") < offer.find("m=application"));
+        assert!(offer.find("m=application") < offer.find("m=audio"));
+        assert!(offer.contains(other));
+        assert_eq!(
+            offer
+                .lines()
+                .filter(|l| l.starts_with("a=mid:"))
+                .collect::<Vec<_>>(),
+            ["a=mid:camera", "a=mid:other", "a=mid:voice"]
+        );
+        let answer = if reorder {
+            format!("{voice}{other}{video}")
+        } else {
+            initial
+        }
+        .replace("117", "96");
+        let response = respond_sdp(
+            &offer,
+            200,
+            "OK",
+            &format!("Contact: <sip:200@{pbx}>"),
+            &answer,
+        );
+        sock.send_to(response.as_bytes(), client).await.unwrap();
+        wait_for_status(&mgr, &id, "pending", json!(false)).await;
+        assert_eq!(status(&mgr, &id).await["session"].is_number(), !reorder);
+        assert_eq!(session(&mgr, &id).await.unwrap(), baseline);
+        mgr.hangup(&id).await.unwrap();
+    }
+}

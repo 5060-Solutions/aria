@@ -12,8 +12,27 @@ const DECISION_TIME: Duration = Duration::from_secs(25);
 struct Local {
     cseq: u32,
     branch: String,
+    transactions: std::sync::Weak<transaction::Transactions>,
     done: bool,
 }
+
+impl Local {
+    fn stop(&mut self) {
+        if !self.done {
+            self.done = true;
+            if let Some(registry) = self.transactions.upgrade() {
+                registry.stop_invite(&self.branch);
+            }
+        }
+    }
+}
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 struct Incoming {
     cseq: u32,
     request: String,
@@ -29,6 +48,11 @@ pub(in crate::sip) struct Changes {
 }
 
 impl Changes {
+    pub(super) fn stop_local(&mut self) {
+        if let Some(local) = self.local.as_mut() {
+            local.stop();
+        }
+    }
     pub(super) fn request_id(&self) -> Option<u32> {
         self.remote.as_ref().map(|p| p.cseq)
     }
@@ -71,7 +95,7 @@ impl Dialog {
         if approved.is_some() {
             self.session = approved;
         }
-        let peer = super::sdp::select(sdp, caps, secure, false);
+        let peer = super::sdp::select(sdp, caps, secure, None);
         if let (Some(session), Some(peer)) = (&mut self.session, peer) {
             if session.peer.compatible(&peer) {
                 if !peer.direction.mirror().sends() {
@@ -93,7 +117,7 @@ impl SipManager {
             let (_, call) = s.find_call(id).ok_or("Call ended")?;
             (s.video_caps, call.srtp_active)
         };
-        let offer = Offer::allocate(caps, secure)
+        let mut offer = Offer::allocate(caps, secure)
             .await
             .ok_or("Video is unavailable")?;
         let (wire, transport, destination, transactions, timing, seq) = {
@@ -120,15 +144,19 @@ impl SipManager {
             let kind = account.config.transport.param().to_string();
             let username = account.config.username.clone();
             let branch = builder::generate_branch();
+            let transactions = Arc::downgrade(&s.transactions);
             let (_, call) = s.find_call_mut(id).ok_or("Call ended")?;
             let wire =
                 builder::video_reinvite(call, local, &kind, &username, &offer.section(), &branch)
                     .ok_or("No active audio dialog")?;
             let seq = call.cseq;
+            offer.layout = super::sdp::Layout::offered(builder::request_body(&wire))
+                .ok_or("Missing video offer")?;
             call.video.offer = Some(offer);
             call.video.changes.local = Some(Local {
                 cseq: seq,
                 branch,
+                transactions,
                 done: false,
             });
             (
@@ -153,11 +181,11 @@ impl SipManager {
         let handle = match handle {
             Ok(h) => h,
             Err(e) => {
-                self.expire_video(id, seq).await;
+                Self::expire_video(&self.state, id, seq).await;
                 return Err(e);
             }
         };
-        let mgr = self.clone();
+        let state = Arc::downgrade(&self.state);
         let id = id.to_owned();
         tokio::spawn(async move {
             // A provisional reply stops INVITE retransmissions. Give the
@@ -165,13 +193,15 @@ impl SipManager {
             if let Ok(transaction::Outcome::Answered(_)) = handle.await {
                 tokio::time::sleep(DECISION_TIME + Duration::from_secs(7)).await;
             }
-            mgr.expire_video(&id, seq).await;
+            if let Some(state) = state.upgrade() {
+                Self::expire_video(&state, &id, seq).await;
+            }
         });
         Ok(())
     }
 
-    async fn expire_video(&self, id: &str, seq: u32) {
-        let mut s = self.state.write().await;
+    async fn expire_video(state: &Arc<RwLock<ManagerState>>, id: &str, seq: u32) {
+        let mut s = state.write().await;
         if let Some((_, call)) = s.find_call_mut(id) {
             if let Some(local) = call
                 .video
@@ -180,7 +210,7 @@ impl SipManager {
                 .as_mut()
                 .filter(|l| l.cseq == seq && !l.done)
             {
-                local.done = true;
+                local.stop();
                 call.video.offer = None;
             }
         }
@@ -284,7 +314,8 @@ pub(in crate::sip) async fn response(
                     moved = Some((call.id.clone(), new));
                 }
                 Some(_) => {
-                    call.video.complete(sdp, call.srtp_active);
+                    call.video
+                        .complete(sdp, call.srtp_active, call.local_srtp_key.as_deref());
                     call.set_remote_hold(!builder::offer_direction(sdp).mirror().sends());
                 }
                 None => call.video.offer = None,
@@ -360,12 +391,14 @@ pub(in crate::sip) async fn offer(
                 source,
                 cseq: seq,
             });
-            let state = state.clone();
+            let state = Arc::downgrade(state);
             let events = events.clone();
             let id = id.to_owned();
             tokio::spawn(async move {
                 tokio::time::sleep(DECISION_TIME).await;
-                let _ = answer_pending(&state, &events, &id, seq, false).await;
+                if let Some(state) = state.upgrade() {
+                    let _ = answer_pending(&state, &events, &id, seq, false).await;
+                }
             });
             return builder::build_simple_response(text, 100, "Trying");
         }
