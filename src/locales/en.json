@@ -113,6 +113,7 @@
     "hangUp": "Hang up",
     "encryptedTooltip": "Your voice is encrypted (SRTP) between Aria and the server.",
     "recordingToneFailed": "The recording tone could not be played",
+    "endedUnsupportedAudio": "Call ended because the destination did not accept a compatible audio stream.",
     "endedEncryptionRequired": "Call ended: this account requires encryption, and the far end answered without it.",
     "callerVerified": "Verified caller",
     "callerPartial": "Partially verified",

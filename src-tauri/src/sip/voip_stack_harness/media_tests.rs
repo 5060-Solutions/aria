@@ -1114,3 +1114,146 @@ async fn a_required_outbound_call_is_ended_when_answered_in_the_clear() {
     assert!(body(&offer).contains("RTP/SAVP"), "{offer}");
     assert!(!body(&offer).contains("RTP/AVP"), "{offer}");
 }
+
+/// A video-capable SIP endpoint can offer a camera and slides, both using
+/// the same payload numbers as audio. Neither stream should touch the call.
+#[tokio::test]
+async fn mixed_media_keeps_audio_when_video_is_offered_first_and_again_on_hold() {
+    let (mgr, mut rx, seen, sock, pbx, client) =
+        client(SrtpMode::Disabled, InviteReply::Busy).await;
+    let id = "media-video@pbx";
+    let offer = "v=0\r\no=pbx 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n\
+                 m=video 41000 RTP/AVP 111 102\r\nc=IN IP4 127.0.0.2\r\n\
+                 a=rtpmap:111 H264/90000\r\na=inactive\r\n\
+                 m=audio 40000 RTP/AVP 111 101\r\na=rtpmap:111 opus/48000/2\r\n\
+                 a=rtpmap:101 telephone-event/8000\r\na=sendrecv\r\n\
+                 m=video 42000 RTP/AVP 104\r\nc=IN IP4 127.0.0.3\r\n\
+                 a=rtpmap:104 H264/90000\r\na=content:slides\r\n";
+    let (call_id, ok) = answered(&mgr, &mut rx, &seen, &sock, (pbx, client), id, offer).await;
+    let answer = body(&ok);
+    let (port, pts) = m_line(answer);
+    assert_eq!(pts, vec![111, 101]);
+    assert_eq!(
+        answer
+            .lines()
+            .filter(|l| l.starts_with("m="))
+            .collect::<Vec<_>>(),
+        [
+            "m=video 0 RTP/AVP 111",
+            &format!("m=audio {port} RTP/AVP 111 101"),
+            "m=video 0 RTP/AVP 104"
+        ]
+    );
+    assert!(!answer.contains("H264"));
+    let before = session(&mgr, &call_id).await.expect("media");
+    assert_eq!(before.remote, "127.0.0.1:40000".parse().unwrap());
+    assert_eq!(before.codec, CodecType::Opus);
+    assert!(!before.muted);
+    let tag = header(&ok, "To").and_then(|t| param(t, "tag")).unwrap();
+    let held = offer.replace("a=sendrecv", "a=sendonly");
+    sock.send_to(
+        invite(pbx, client, id, 2, Some(&tag), &held).as_bytes(),
+        client,
+    )
+    .await
+    .unwrap();
+    let ok2 = final_response(&seen, 2).await;
+    assert!(ok2.starts_with("SIP/2.0 200"));
+    assert!(body(&ok2).contains("a=recvonly\r\n"));
+    assert_eq!(body(&ok2).matches("m=video 0 ").count(), 2);
+    let after = session(&mgr, &call_id).await.unwrap();
+    assert_eq!(before.ssrc, after.ssrc);
+    assert!(after.muted);
+    let video_only =
+        "v=0\r\nc=IN IP4 127.0.0.1\r\nm=video 42000 RTP/AVP 102\r\na=rtpmap:102 H264/90000\r\n";
+    sock.send_to(
+        invite(pbx, client, id, 3, Some(&tag), video_only).as_bytes(),
+        client,
+    )
+    .await
+    .unwrap();
+    assert!(final_response(&seen, 3).await.starts_with("SIP/2.0 488"));
+    assert_eq!(session(&mgr, &call_id).await.unwrap(), after);
+    mgr.hangup(&call_id).await.unwrap();
+}
+
+#[tokio::test]
+async fn mixed_media_an_srtp_video_key_cannot_satisfy_required_audio() {
+    let (mgr, _rx, seen, sock, pbx, client) = client(SrtpMode::Required, InviteReply::Busy).await;
+    let id = "media-no-audio-key@pbx";
+    let offer = pbx_sdp(
+        40000,
+        "RTP/SAVP",
+        "0",
+        &format!("m=video 41000 RTP/SAVP 111\r\n{}", crypto(&srtp_key())),
+    );
+    sock.send_to(invite(pbx, client, id, 1, None, &offer).as_bytes(), client)
+        .await
+        .unwrap();
+    assert!(final_response(&seen, 1).await.starts_with("SIP/2.0 488"));
+    assert!(mgr.state.read().await.find_call_by_header(id).is_none());
+}
+
+#[tokio::test]
+async fn mixed_media_direct_video_only_answer_is_acked_and_closed_with_bye() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (mgr, mut rx) = manager_with(fast_timing());
+    mgr.set_direct_enabled(true).await;
+    let uri = format!("sip:conference@{}", peer.local_addr().unwrap());
+    let id = mgr
+        .make_direct_call(&uri, &uuid::Uuid::new_v4().to_string(), None)
+        .await
+        .unwrap();
+    let mut buf = [0u8; 8192];
+    let (n, client) = tokio::time::timeout(Duration::from_secs(3), peer.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+    assert!(request.starts_with("INVITE "));
+    let sdp = pbx_sdp(
+        0,
+        "RTP/AVP",
+        "0",
+        "m=video 40100 RTP/AVP 102\r\na=rtpmap:102 H264/90000\r\n",
+    );
+    let contact = format!("sip:room@{}", peer.local_addr().unwrap());
+    let ok = respond_sdp(&request, 200, "OK", &format!("Contact: <{contact}>"), &sdp);
+    peer.send_to(ok.as_bytes(), client).await.unwrap();
+    for method in ["ACK", "BYE"] {
+        let (n, from) = tokio::time::timeout(Duration::from_secs(3), peer.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(from, client);
+        let msg = String::from_utf8_lossy(&buf[..n]);
+        assert!(
+            msg.starts_with(&format!("{method} {contact} SIP/2.0")),
+            "{msg}"
+        );
+        assert_eq!(header(&msg, "To"), header(&ok, "To"));
+        if method == "BYE" {
+            peer.send_to(respond(&msg, 200, "OK", &[]).as_bytes(), from)
+                .await
+                .unwrap();
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(event) = rx.recv().await {
+            if let crate::sip::SipEvent::CallStateChanged(e) = event {
+                if e.call_id != id {
+                    continue;
+                }
+                assert_ne!(e.state, "connected");
+                if e.state == "ended" {
+                    assert_eq!(e.reason.as_deref(), Some("unsupported-audio"));
+                    return;
+                }
+            }
+        }
+        panic!("event channel closed");
+    })
+    .await
+    .unwrap();
+    assert!(session(&mgr, &id).await.is_none());
+}

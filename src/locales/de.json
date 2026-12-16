@@ -113,6 +113,7 @@
     "notEncrypted": "Unverschlüsselt",
     "encryptedTooltip": "Ihre Sprache wird zwischen Aria und dem Server verschlüsselt (SRTP).",
     "recordingToneFailed": "Der Aufnahmeton konnte nicht abgespielt werden",
+    "endedUnsupportedAudio": "Das Gespräch wurde beendet, weil die Gegenstelle keinen kompatiblen Audiostream akzeptiert hat.",
     "endedEncryptionRequired": "Gespräch beendet: Dieses Konto erfordert Verschlüsselung, und die Gegenseite hat ohne sie geantwortet.",
     "callerVerified": "Anrufer verifiziert",
     "callerPartial": "Teilweise verifiziert",

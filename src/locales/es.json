@@ -113,6 +113,7 @@
     "notEncrypted": "Sin cifrar",
     "encryptedTooltip": "Tu voz viaja cifrada (SRTP) entre Aria y el servidor.",
     "recordingToneFailed": "No se pudo reproducir el tono de grabación",
+    "endedUnsupportedAudio": "La llamada terminó porque el destino no aceptó un flujo de audio compatible.",
     "endedEncryptionRequired": "Llamada terminada: esta cuenta exige cifrado y el otro extremo contestó sin él.",
     "callerVerified": "Llamante verificado",
     "callerPartial": "Verificación parcial",

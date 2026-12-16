@@ -1,13 +1,12 @@
 //! INVITE response handler.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
 use crate::sip::auth::{is_stale, DigestAuth, MAX_STALE_AUTH_RETRIES};
 use crate::sip::builder::{
     self, build_ack, build_bye_with_routes, build_invite_with_headers, extract_all_headers,
-    extract_header, extract_to_tag, extract_via_branch, parse_sdp_connection, AuthHeaderType,
+    extract_header, extract_to_tag, extract_via_branch, AuthHeaderType,
 };
 use crate::sip::srtp_policy;
 use crate::sip::state::call::TransitionResult;
@@ -45,19 +44,10 @@ async fn is_stale_final_response(
         .is_some_and(|(_, call)| cseq < call.invite_cseq)
 }
 
-/// Send a BYE for a dialog the far end confirmed after we had already ended
-/// the call on our side.
-///
-/// Our CANCEL and their 200 OK crossed. The ACK (already sent) confirms the
-/// dialog, and the only thing that ends a confirmed dialog is a BYE (RFC 3261
-/// §9.1, §15). Without it the callee stayed connected to silence until their
-/// PBX gave up on its own.
-///
-/// Once per dialog: the 200 is retransmitted until our ACK gets through, and
-/// each copy is ACKed again, but one BYE (itself retransmitted until
-/// answered) is all the dialog needs. Every copy used to send another BYE
-/// with a fresh CSeq, as did a 200 resent after our own BYE.
-async fn bye_crossed_dialog(
+/// A 200 OK confirms the dialog, even when it crosses CANCEL or carries
+/// an unusable answer. ACK it, then use the peer's tag and Contact for BYE.
+/// A retransmitted 200 gets its own ACK but must not trigger a second BYE.
+async fn bye_acknowledged_dialog(
     state: &Arc<RwLock<ManagerState>>,
     call_id_header: &str,
     to_tag: &str,
@@ -101,10 +91,7 @@ async fn bye_crossed_dialog(
         (msg, transport, server_addr)
     };
     let (msg, transport, server_addr) = bye;
-    log::info!(
-        "200 OK crossed our CANCEL for {}; sending BYE",
-        call_id_header
-    );
+    log::info!("Closing acknowledged dialog {} with BYE", call_id_header);
     if let Err(e) = crate::sip::send_non_invite(state, &transport, server_addr, msg).await {
         log::warn!("Could not send the BYE for {}: {}", call_id_header, e);
     }
@@ -145,7 +132,7 @@ pub async fn handle_invite_response(
             let sdp = text.split("\r\n\r\n").nth(1).unwrap_or("");
             let has_sdp = (status == 180 || status == 181 || status == 183)
                 && !sdp.trim().is_empty()
-                && sdp.contains("m=audio");
+                && builder::has_media_sections(sdp);
 
             // Extract data needed for early media before taking write lock.
             // The 183's SDP is the answer to our offer: the codec is its first
@@ -164,8 +151,8 @@ pub async fn handle_invite_response(
                 let srtp_mode = s
                     .find_call_by_header(&call_id_header)
                     .map(|(account, _)| account.config.srtp_mode);
-                let remote_key = builder::sdp_offers_savp(sdp)
-                    && rtp_engine::srtp::parse_sdp_crypto(sdp).is_some();
+                let remote_key =
+                    builder::sdp_offers_savp(sdp) && builder::parse_sdp_crypto(sdp).is_some();
                 s.find_call_by_header_mut(&call_id_header)
                     .and_then(|(_, call)| {
                         if call.has_early_media() {
@@ -256,13 +243,8 @@ pub async fn handle_invite_response(
             log::info!("Call answered (200 OK)");
             let to_tag = extract_to_tag(text).unwrap_or_default();
             let sdp = text.split("\r\n\r\n").nth(1).unwrap_or("");
-            let rtp_target = parse_sdp_connection(sdp);
-
-            // Parse remote SRTP key from SDP answer
-            let remote_srtp_key = rtp_engine::srtp::parse_sdp_crypto(sdp);
-            if remote_srtp_key.is_some() {
-                log::info!("Remote party provided SRTP key in SDP answer");
-            }
+            let answered_media = media::remote_media(sdp, None);
+            let remote_rtp_addr = answered_media.as_ref().map(|remote| remote.addr);
 
             let mut route_set = extract_all_headers(text, "Record-Route");
             route_set.reverse();
@@ -384,7 +366,7 @@ pub async fn handle_invite_response(
                     .find_call_by_header(&call_id_header)
                     .is_some_and(|(_, call)| call.is_ended());
                 if ended_unconfirmed {
-                    bye_crossed_dialog(
+                    bye_acknowledged_dialog(
                         state,
                         &call_id_header,
                         &to_tag,
@@ -398,44 +380,69 @@ pub async fn handle_invite_response(
                 return;
             }
 
-            // A required account ends a call whose 200 OK has no usable key,
-            // rather than connecting it in the clear. The ACK above already
-            // confirmed the dialog, so the BYE is what closes it.
-            let unencrypted_answer = {
+            // A rejected audio stream or a video-only response must not
+            // connect a silent call. An empty final body can follow early
+            // media and has no new stream to interpret.
+            let refusal = {
                 let s = state.read().await;
                 s.find_call_by_header(&call_id_header)
                     .and_then(|(account, call)| {
-                        let remote_key = builder::sdp_offers_savp(sdp)
-                            && rtp_engine::srtp::parse_sdp_crypto(sdp).is_some();
-                        srtp_policy::end_outbound_unencrypted(
+                        let encrypted = builder::sdp_offers_savp(sdp)
+                            && answered_media
+                                .as_ref()
+                                .is_some_and(|m| m.srtp_key.is_some());
+                        if let Some(reason) = srtp_policy::end_outbound_unencrypted(
                             account.config.srtp_mode,
                             call.local_srtp_key.is_some(),
-                            remote_key,
-                        )
-                        .map(|reason| (account.config.id.clone(), call.id.clone(), reason))
+                            encrypted,
+                        ) {
+                            log::warn!("{reason}");
+                            Some("encryption-required")
+                        } else if builder::has_media_sections(sdp) && answered_media.is_none() {
+                            Some("unsupported-audio")
+                        } else {
+                            None
+                        }
                     })
             };
-            if let Some((ended_account, ended_id, reason)) = unencrypted_answer {
-                log::warn!("{reason}");
-                let ended =
-                    crate::sip::transfer::end_dialog_locally(state, &ended_account, &ended_id)
-                        .await;
-                if let Some((call_id, remote_uri, direction, media)) = ended {
-                    let recording_path = crate::sip::finish_call_media(&call_id, media).await;
-                    // A code, not a sentence: the frontend words it.
-                    let mut event =
-                        CallEvent::new(&ended_account, &call_id, "ended", &remote_uri, &direction)
-                            .with_reason("encryption-required");
-                    if let Some(path) = recording_path {
-                        event = event.with_recording_path(path);
+            if let Some(reason) = refusal {
+                // The peer already answered. Sending a CANCEL at this point
+                // would leave the remote dialog open.
+                bye_acknowledged_dialog(
+                    state,
+                    &call_id_header,
+                    &to_tag,
+                    remote_contact_uri.as_deref(),
+                    &route_set,
+                )
+                .await;
+                let media = {
+                    let mut s = state.write().await;
+                    let Some((_, call)) = s.find_call_by_header_mut(&call_id_header) else {
+                        return;
+                    };
+                    if call.is_ended() {
+                        return;
                     }
-                    let _ = event_tx.send(SipEvent::CallStateChanged(event));
+                    let media = call.take_media();
+                    let _ = call.process(CallFSMEvent::LocalHangup);
+                    media
+                };
+                let mut event = CallEvent::new(
+                    &account_id,
+                    &call_internal_id,
+                    "ended",
+                    &remote_uri,
+                    "outbound",
+                )
+                .with_sip_call_id(&call_id_header)
+                .with_reason(reason);
+                if let Some(path) = crate::sip::finish_call_media(&call_internal_id, media).await {
+                    event = event.with_recording_path(path);
                 }
+                let _ = event_tx.send(SipEvent::CallStateChanged(event));
                 return;
             }
-
-            let remote_rtp_addr = rtp_target
-                .and_then(|(ip, port)| format!("{}:{}", ip, port).parse::<SocketAddr>().ok());
 
             // Built when auto-record starts. Sent after the call-state event
             // below, so the frontend has the call in its list before it is told
@@ -464,7 +471,7 @@ pub async fn handle_invite_response(
                             // crossed CANCEL/200 case, one lock scope later.
                             drop(s);
                             drop(early_media);
-                            bye_crossed_dialog(
+                            bye_acknowledged_dialog(
                                 state,
                                 &call_id_header,
                                 &to_tag,
@@ -494,16 +501,14 @@ pub async fn handle_invite_response(
                         .find_call_by_header(&call_id_header)
                         .and_then(|(_, call)| {
                             let early = call.remote_media.as_ref()?;
-                            let answered = media::remote_media(sdp, None)?;
-                            early
-                                .needs_restart_for(&answered)
-                                .then(|| media::MediaPlan {
-                                    local_port: call.local_rtp_port,
-                                    remote: answered,
-                                    local_srtp_key: call.local_srtp_key.clone(),
-                                    input_device: s.preferred_input_device.clone(),
-                                    output_device: s.preferred_output_device.clone(),
-                                })
+                            let answered = answered_media.as_ref()?;
+                            early.needs_restart_for(answered).then(|| media::MediaPlan {
+                                local_port: call.local_rtp_port,
+                                remote: answered.clone(),
+                                local_srtp_key: call.local_srtp_key.clone(),
+                                input_device: s.preferred_input_device.clone(),
+                                output_device: s.preferred_output_device.clone(),
+                            })
                         });
                     if let Some(plan) = stale {
                         log::info!(
@@ -536,7 +541,7 @@ pub async fn handle_invite_response(
 
             if has_media {
                 log::info!("Early media session already active, skipping new media setup");
-            } else if let Some(remote) = media::remote_media(sdp, None) {
+            } else if let Some(remote) = answered_media {
                 log::info!(
                     "Negotiated codec: {:?} on payload type {}",
                     remote.audio.codec,

@@ -113,6 +113,7 @@
     "notEncrypted": "Non chiffré",
     "encryptedTooltip": "Votre voix est chiffrée (SRTP) entre Aria et le serveur.",
     "recordingToneFailed": "Le signal d’enregistrement n’a pas pu être joué",
+    "endedUnsupportedAudio": "L’appel a pris fin car le destinataire n’a pas accepté de flux audio compatible.",
     "endedEncryptionRequired": "Appel terminé : ce compte exige le chiffrement, et l’autre partie a répondu sans.",
     "callerVerified": "Appelant vérifié",
     "callerPartial": "Partiellement vérifié",

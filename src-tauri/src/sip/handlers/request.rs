@@ -8,7 +8,6 @@ use crate::sip::builder::{
     self, build_200_ok_subscribe, extract_all_headers, extract_header, extract_method,
 };
 use crate::sip::call_move::MoveInvite;
-use crate::sip::srtp_policy;
 use crate::sip::state::{CallFSM, CallFSMEvent, InboundCallParams};
 use crate::sip::transfer;
 use crate::sip::{CallEvent, ManagerState, SipEvent, VoicemailStatusEvent};
@@ -137,9 +136,7 @@ pub async fn handle_incoming_request(
                         .unwrap_or_default()
                 };
                 let offer = builder::request_body(text);
-                let savp_with_key = builder::sdp_offers_savp(offer)
-                    && crate::sip::srtp::parse_sdp_crypto(offer).is_some();
-                if let Some(reason) = srtp_policy::refuse_unencrypted(srtp_mode, savp_with_key) {
+                if let Some(reason) = builder::refuse_incoming_offer(offer, srtp_mode) {
                     log::warn!("Incoming INVITE from {} refused: {}", remote, reason);
                     let s = state.read().await;
                     if let Some(transport) =

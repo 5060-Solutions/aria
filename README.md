@@ -315,7 +315,7 @@ Direct calls work without registration. Choose **Continue without an account** d
 
 Aria honors an explicit port such as `sip:alice@example.org:5070` or uses SIP DNS service records where available. Use `sips:alice@example.org` for certificate-verified TLS signaling. Direct calls currently need an IPv4 destination that accepts unauthenticated SIP audio. NAT and firewall rules can block signaling or cause one-way audio when the peers cannot reach each other’s media ports. Direct calls have no PBX relay, transfer or move-to-device controls.
 
-Aria is audio-only. [Zoom’s Cloud Room Connector](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060661) requires video, so a direct SIP call cannot join a Zoom meeting through that connector.
+Aria supports audio calls. If a peer offers both audio and video, Aria accepts compatible audio and declines the video streams. It never requests camera access. A peer that accepts video only cannot connect. [Zoom’s Cloud Room Connector](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060661) requires video, so a direct SIP call cannot join a Zoom meeting through that connector.
 
 ### Diagnostics for whoever looks after your phones
 

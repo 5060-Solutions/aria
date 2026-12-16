@@ -437,6 +437,8 @@ export function finishCall(
   // The backend sends a code for the reasons it ends a call itself.
   if (details.reason === "encryption-required") {
     useToastStore.getState().show(i18n.t("call.endedEncryptionRequired"), "warning");
+  } else if (details.reason === "unsupported-audio") {
+    useToastStore.getState().show(i18n.t("call.endedUnsupportedAudio"), "warning");
   }
   if (stayed) {
     // Said instead of "Call ended": the call goes on on the other device.

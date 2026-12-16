@@ -157,7 +157,7 @@ pub(crate) async fn answer_reinvite(
         ..
     } = ctx;
 
-    if !offer.contains("m=audio") {
+    if !builder::has_media_sections(offer) {
         // No offer: ours goes in the 200 and the answer comes in the ACK,
         // which nothing here reads yet. As before.
         let key = if ctx.srtp_active {

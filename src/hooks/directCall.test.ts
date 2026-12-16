@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) })
 vi.mock("../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("i18next", () => ({ default: { t: (key: string) => key } }));
 
+import { useToastStore } from "../stores/toastStore";
 import { useAppStore } from "../stores/appStore";
 import { finishCall, placeCall } from "./useSip";
 import type { SipAccount } from "../types/sip";
@@ -62,6 +63,17 @@ describe("direct SIP call routing", () => {
     finishCall(id);
     expect(useAppStore.getState().callHistory).toHaveLength(1);
     expect(useAppStore.getState().callHistory[0]).toMatchObject({ id, directSip: true, remoteUri: uri });
+  });
+
+  it("explains an incompatible audio answer once without retrying", async () => {
+    useToastStore.setState({ current: null, queue: [] });
+    useAppStore.getState().setDirectSipEnabled(true);
+    const id = await placeCall(destination, { direct: true });
+    finishCall(id, { reason: "unsupported-audio" });
+    finishCall(id, { reason: "unsupported-audio" });
+    expect(useToastStore.getState().current?.message).toBe("call.endedUnsupportedAudio");
+    expect(useToastStore.getState().queue).toHaveLength(0);
+    expect(signaling().map(([cmd]) => cmd)).toEqual(["sip_make_direct_call"]);
   });
 
   it("cannot silently bypass a provider for a number, emergency address or additional call", async () => {
