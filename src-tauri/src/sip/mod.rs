@@ -13,6 +13,7 @@ pub mod connection;
 pub mod consent_tone;
 pub mod diagnostics;
 pub(crate) mod dial_target;
+pub(crate) mod direct;
 pub(crate) mod emergency;
 mod handlers;
 #[allow(dead_code)]
@@ -482,6 +483,11 @@ pub(crate) struct Watchdog {
 pub(crate) struct ManagerState {
     /// Per-account states, keyed by account ID
     pub(crate) accounts: HashMap<String, AccountState>,
+    // Deliberately separate from registration, subscriptions, failover
+    // and active-account selection. Each transport owns just one dialog.
+    direct_enabled: bool,
+    direct_calls: HashMap<String, AccountState>,
+    pending_direct: HashMap<String, direct::Pending>,
     /// Protocol timers. Production uses RFC 3261 values; tests shrink them.
     pub(crate) timing: Timing,
     /// How SIP server names are looked up.
@@ -696,17 +702,21 @@ impl ManagerState {
 
     /// Get an account by ID
     pub(crate) fn get_account(&self, account_id: &str) -> Option<&AccountState> {
-        self.accounts.get(account_id)
+        self.accounts
+            .get(account_id)
+            .or_else(|| self.direct_calls.get(account_id))
     }
 
     /// Get an account by ID mutably
     pub(crate) fn get_account_mut(&mut self, account_id: &str) -> Option<&mut AccountState> {
-        self.accounts.get_mut(account_id)
+        self.accounts
+            .get_mut(account_id)
+            .or_else(|| self.direct_calls.get_mut(account_id))
     }
 
     /// Find a call across all accounts
     pub(crate) fn find_call(&self, call_id: &str) -> Option<(&AccountState, &CallFSM)> {
-        for account in self.accounts.values() {
+        for account in self.accounts.values().chain(self.direct_calls.values()) {
             if let Some(call) = account.calls.iter().find(|c| c.id == call_id) {
                 return Some((account, call));
             }
@@ -716,7 +726,7 @@ impl ManagerState {
 
     /// Find a call across all accounts mutably
     pub(crate) fn find_call_mut(&mut self, call_id: &str) -> Option<(&str, &mut CallFSM)> {
-        for (account_id, account) in self.accounts.iter_mut() {
+        for (account_id, account) in self.accounts.iter_mut().chain(self.direct_calls.iter_mut()) {
             if let Some(call) = account.calls.iter_mut().find(|c| c.id == call_id) {
                 return Some((account_id.as_str(), call));
             }
@@ -729,7 +739,7 @@ impl ManagerState {
         &self,
         call_id_header: &str,
     ) -> Option<(&AccountState, &CallFSM)> {
-        for account in self.accounts.values() {
+        for account in self.accounts.values().chain(self.direct_calls.values()) {
             if let Some(call) = account
                 .calls
                 .iter()
@@ -746,7 +756,7 @@ impl ManagerState {
         &mut self,
         call_id_header: &str,
     ) -> Option<(&str, &mut CallFSM)> {
-        for (account_id, account) in self.accounts.iter_mut() {
+        for (account_id, account) in self.accounts.iter_mut().chain(self.direct_calls.iter_mut()) {
             if let Some(call) = account
                 .calls
                 .iter_mut()
@@ -762,6 +772,7 @@ impl ManagerState {
     pub(crate) fn all_active_calls(&self) -> Vec<&CallFSM> {
         self.accounts
             .values()
+            .chain(self.direct_calls.values())
             .flat_map(|a| a.calls.iter())
             .collect()
     }
@@ -895,6 +906,9 @@ impl SipManager {
         let manager = Self {
             state: Arc::new(RwLock::new(ManagerState {
                 accounts: HashMap::new(),
+                direct_enabled: false,
+                direct_calls: HashMap::new(),
+                pending_direct: HashMap::new(),
                 timing,
                 dns,
                 stun_servers: media::default_stun_servers().into(),
@@ -1593,8 +1607,7 @@ impl SipManager {
 
     /// Whether the account still exists on this transport generation.
     fn account_current(s: &ManagerState, account_id: &str, generation: u64) -> bool {
-        s.accounts
-            .get(account_id)
+        s.get_account(account_id)
             .is_some_and(|a| a.timer_generation == generation)
     }
 
@@ -2162,8 +2175,11 @@ impl SipManager {
         let call_id = uuid::Uuid::parse_str(call_id)
             .map_err(|_| "Call id must be a UUID".to_string())?
             .to_string();
-        if self.state.read().await.find_call(&call_id).is_some() {
-            return Err("Call id already in use".into());
+        {
+            let s = self.state.read().await;
+            if s.find_call(&call_id).is_some() || s.pending_direct.contains_key(&call_id) {
+                return Err("Call id already in use".into());
+            }
         }
         self.make_call_on_account(uri, None, Some(call_id)).await
     }
@@ -2445,9 +2461,15 @@ impl SipManager {
         // before it hears that it rings.
         {
             let mut s = self.state.write().await;
-            if let Some(account) = s.get_account_mut(&aid) {
-                account.calls.push(call);
+            if s.direct_calls.contains_key(&aid)
+                && (!s.direct_enabled || !s.pending_direct.contains_key(&id))
+            {
+                return Err("Direct call cancelled".into());
             }
+            s.get_account_mut(&aid)
+                .ok_or("Account no longer available")?
+                .calls
+                .push(call);
         }
         self.emit(SipEvent::CallStateChanged(
             CallEvent::new(&aid, &id, "dialing", uri, "outbound")
@@ -2520,6 +2542,9 @@ impl SipManager {
             is_incoming,
         ) = {
             let mut s = self.state.write().await;
+            if self.cancel_pending_direct(&mut s, call_id) {
+                return Ok(());
+            }
             let (
                 aid,
                 cseq,
@@ -3181,6 +3206,9 @@ impl SipManager {
     pub async fn transfer_blind(&self, call_id: &str, target_uri: &str) -> Result<(), String> {
         let (call_info, local_addr, server_addr, transport_str, account_id, transport) = {
             let mut s = self.state.write().await;
+            if s.direct_calls.contains_key(&format!("direct:{call_id}")) {
+                return Err("Direct SIP calls cannot be transferred".into());
+            }
             let (aid, call) = s.find_call_mut(call_id).ok_or("Call not found")?;
             let aid = aid.to_string();
 
@@ -3264,6 +3292,12 @@ impl SipManager {
             transport,
         ) = {
             let mut s = self.state.write().await;
+            if [call_id_a, call_id_b]
+                .iter()
+                .any(|id| s.direct_calls.contains_key(&format!("direct:{id}")))
+            {
+                return Err("Direct SIP calls cannot be transferred".into());
+            }
 
             let (_, call_b) = s.find_call(call_id_b).ok_or("Call B not found")?;
             // Replaces names B's dialog from the transfer target's side (RFC
@@ -4262,7 +4296,7 @@ impl SipManager {
         remote: SocketAddr,
     ) -> bool {
         let s = state.read().await;
-        match s.accounts.get(account_id).and_then(|a| a.server_addr) {
+        match s.get_account(account_id).and_then(|a| a.server_addr) {
             Some(server) => server == remote,
             // No server address resolved yet — nothing legitimate can arrive.
             None => false,
@@ -4634,6 +4668,13 @@ impl SipManager {
                     // transport. Dropping `rx` here closes the socket's
                     // reader too; replaced transports used to live on.
                     let s = state.read().await;
+                    // Retain an ended direct dialog long enough to ACK late
+                    // final responses, then close its dedicated socket.
+                    if s.direct_calls.get(&account_id).is_some_and(|a| {
+                        a.calls.iter().all(|c| c.ended_at.is_some_and(|at| at.elapsed() >= s.timing.t1 * 64))
+                    }) {
+                        return false;
+                    }
                     if !Self::account_current(&s, &account_id, generation) {
                         log::debug!("Receive loop for {} generation {} retired", account_id, generation);
                         return false;
@@ -4669,6 +4710,13 @@ impl SipManager {
                 Ok(t) => t,
                 Err(_) => continue,
             };
+
+            {
+                let s = state.read().await;
+                if !direct::accepts(&s, &account_id, &text) {
+                    continue;
+                }
+            }
 
             let redacted = diagnostics::redact_sip(&text);
             log::debug!(

@@ -525,6 +525,8 @@ pub fn run() {
             commands::sip_unregister_account,
             commands::sip_set_active_account,
             commands::sip_make_call,
+            commands::sip_set_direct_enabled,
+            commands::sip_make_direct_call,
             commands::sip_pull_call,
             commands::sip_hangup,
             commands::sip_answer,

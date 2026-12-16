@@ -122,6 +122,16 @@ pub async fn handle_invite_response(
         None => return,
     };
 
+    // A peer is never a registrar. ACK a challenge as a final refusal
+    // without issuing any authenticated request or following redirects.
+    let direct = if matches!(status, 300..=399 | 401 | 407) {
+        let s = state.read().await;
+        s.find_call_by_header(&call_id_header)
+            .is_some_and(|(a, _)| s.direct_calls.contains_key(&a.config.id))
+    } else {
+        false
+    };
+
     match status {
         100 => {
             log::info!("Call trying (100)");
@@ -662,7 +672,7 @@ pub async fn handle_invite_response(
                 }
             }
         }
-        401 | 407 => {
+        401 | 407 if !direct => {
             if is_stale_final_response(state, &call_id_header, text).await {
                 log::debug!("Ignoring retransmitted {} for a superseded INVITE", status);
                 return;
@@ -885,7 +895,7 @@ pub async fn handle_invite_response(
                 log::error!("Failed to send authenticated INVITE: {}", e);
             }
         }
-        _ if status >= 400 => {
+        _ if status >= 400 || direct => {
             if is_stale_final_response(state, &call_id_header, text).await {
                 return;
             }

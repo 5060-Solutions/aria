@@ -140,6 +140,8 @@ interface AppState {
   clearDialInput: () => void;
 
   // Phone number settings
+  directSipEnabled: boolean;
+  setDirectSipEnabled: (enabled: boolean) => void;
   defaultCountry: string;
   setDefaultCountry: (country: string) => void;
   /** The company's calling country from the PBX; the default until the person picks one. */
@@ -614,6 +616,14 @@ export const useAppStore = create<AppState>((set, get) => {
     setDialInput: (dialInput) => set({ dialInput }),
     appendDigit: (digit) => set((s) => ({ dialInput: s.dialInput + digit })),
     clearDialInput: () => set({ dialInput: "" }),
+
+    // This preference only offers a choice. Every call still defaults to
+    // the provider and an explicit click is required to bypass it.
+    directSipEnabled: localStorage.getItem("aria_direct_sip_enabled") === "true",
+    setDirectSipEnabled: (enabled) => {
+      localStorage.setItem("aria_direct_sip_enabled", String(enabled));
+      set({ directSipEnabled: enabled });
+    },
 
     // Phone number settings
     // A country the person picked wins; else what the PBX said last time;

@@ -443,19 +443,8 @@ pub async fn sip_reregister(
     manager.reregister(account).await
 }
 
-/// The backend's view of an account from what the UI holds.
-fn account_from_config(config: SipAccountConfig) -> Result<sip::AccountConfig, String> {
-    let transport = match config.transport.as_str() {
-        "udp" => sip::TransportType::Udp,
-        "tcp" => sip::TransportType::Tcp,
-        "tls" => sip::TransportType::Tls,
-        "auto" => sip::TransportType::Auto,
-        _ => return Err("Invalid transport type".into()),
-    };
-
-    // Parse codec preferences from config
-    let codecs = config
-        .codecs
+fn codec_preferences(codecs: Option<Vec<CodecConfigEntry>>) -> Vec<sip::account::CodecPreference> {
+    codecs
         .map(|codec_list| {
             let mut prefs: Vec<sip::account::CodecPreference> = codec_list
                 .into_iter()
@@ -477,8 +466,20 @@ fn account_from_config(config: SipAccountConfig) -> Result<sip::AccountConfig, S
             prefs.sort_by_key(|p| p.priority);
             prefs
         })
-        .unwrap_or_else(sip::account::default_codec_preferences);
+        .unwrap_or_else(sip::account::default_codec_preferences)
+}
 
+/// The backend's view of an account from what the UI holds.
+fn account_from_config(config: SipAccountConfig) -> Result<sip::AccountConfig, String> {
+    let transport = match config.transport.as_str() {
+        "udp" => sip::TransportType::Udp,
+        "tcp" => sip::TransportType::Tcp,
+        "tls" => sip::TransportType::Tls,
+        "auto" => sip::TransportType::Auto,
+        _ => return Err("Invalid transport type".into()),
+    };
+
+    let codecs = codec_preferences(config.codecs);
     let srtp_mode = config
         .srtp_mode
         .as_ref()
@@ -553,6 +554,49 @@ pub async fn sip_make_call(
         Some(id) => manager.make_call_with_id(uri, &id).await,
         None => manager.make_call(uri).await,
     }
+}
+
+/// Direct calls can receive public identity and media preferences only.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectSipIdentity {
+    username: String,
+    domain: String,
+    display_name: String,
+    srtp_mode: Option<String>,
+    codecs: Option<Vec<CodecConfigEntry>>,
+}
+
+#[tauri::command]
+pub async fn sip_set_direct_enabled(
+    enabled: bool,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    manager.set_direct_enabled(enabled).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sip_make_direct_call(
+    uri: String,
+    call_id: String,
+    identity: Option<DirectSipIdentity>,
+    manager: State<'_, SipManager>,
+) -> Result<String, String> {
+    let identity = identity.map(|i| sip::direct::Identity {
+        username: i.username,
+        domain: i.domain,
+        display_name: i.display_name,
+        codecs: codec_preferences(i.codecs),
+        srtp_mode: i
+            .srtp_mode
+            .as_deref()
+            .map(sip::account::SrtpMode::from_str)
+            .unwrap_or_default(),
+    });
+    manager
+        .make_direct_call(checked_target(&uri)?, &call_id, identity)
+        .await
 }
 
 /// "Move here" by pull: place call `call_id` (a UUID the frontend chose, as

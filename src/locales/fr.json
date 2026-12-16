@@ -60,6 +60,18 @@
     "register": "S'inscrire"
   },
   "dialer": {
+    "provider": "Opérateur",
+    "direct": "Direct",
+    "directSip": "SIP direct",
+    "providerTls": "SIPS nécessite TLS chez votre opérateur. Le mode direct utilise TLS.",
+    "directIpv4": "Les appels directs nécessitent une adresse IPv4.",
+    "enableDirect": "Ajoutez un compte ou activez les appels SIP directs dans les paramètres.",
+    "directTls": "Les appels directs utilisent TLS pour la signalisation.",
+    "directAnonymous": "Les appels directs utilisent une identité SIP anonyme.",
+    "directUnavailable": "L’appel direct est indisponible pour cette destination.",
+    "directAuthRequired": "La destination demande une authentification. Les appels directs ne transmettent jamais les identifiants de votre opérateur.",
+    "directDisconnected": "La connexion SIP directe a été coupée.",
+    "directRefused": "Appel direct refusé (SIP {{status}}).",
     "searchCountry": "Rechercher un pays...",
     "enterNumber": "Numéro, nom ou adresse SIP",
     "invalidSipAddress": "Saisissez une adresse SIP comme alice@example.com",
@@ -131,6 +143,7 @@
     "sipUri": "URI SIP",
     "callRecorded": "Appel enregistré",
     "recordingAvailable": "Enregistrement disponible",
+    "openDialer": "Ouvrir le clavier",
     "callBack": "Rappeler",
     "sipTrace": "Trace SIP",
     "sipTraceDescription": "Télécharger PCAP compatible Wireshark",
@@ -161,6 +174,8 @@
     "addFavorite": "Ajouter aux favoris"
   },
   "settings": {
+    "directSip": "Appels SIP directs",
+    "directSipHint": "Afficher le bouton Direct pour les adresses SIP. Les appels directs contournent votre opérateur et transmettent votre adresse IP et votre identité à votre interlocuteur. Audio uniquement.",
     "title": "Paramètres",
     "accounts": "Comptes",
     "online": "En ligne",
@@ -308,6 +323,7 @@
     "acknowledgements": "Crédits"
   },
   "wizard": {
+    "continueOffline": "Continuer sans compte",
     "branding": "Aria",
     "byCompany": "par 5060 Solutions",
     "server": "Serveur",

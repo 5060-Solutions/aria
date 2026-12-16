@@ -30,7 +30,8 @@ import { useHeadsetControl } from "./hooks/useHeadsetControl";
 import { useLiveCaptions } from "./hooks/useLiveCaptions";
 import { usePbxCountry } from "./hooks/usePbxCountry";
 import { provisionFlow } from "./components/provision/provisionApi";
-import "./i18n";
+import i18n from "./i18n";
+import { notifyError } from "./stores/toastStore";
 
 const isDebugWindow = getCurrentWebviewWindow().label === "debug";
 
@@ -65,6 +66,17 @@ function MainApp() {
   useFocusDnd();
   useLiveCaptions();
   usePbxCountry();
+
+  const directSipEnabled = useAppStore((s) => s.directSipEnabled);
+  useEffect(() => {
+    let current = true;
+    void invoke("sip_set_direct_enabled", { enabled: directSipEnabled }).catch(() => {
+      if (!current || !directSipEnabled) return;
+      useAppStore.getState().setDirectSipEnabled(false);
+      notifyError(i18n.t("dialer.directUnavailable"));
+    });
+    return () => { current = false; };
+  }, [directSipEnabled]);
 
   // Call history, contacts and read marks are in the encrypted store. Read
   // them once, which also moves over anything still in plain localStorage, and

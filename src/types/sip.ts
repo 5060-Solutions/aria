@@ -202,6 +202,8 @@ export interface AccountState {
 
 export interface ActiveCall {
   id: string;
+  /** The user explicitly dialed the SIP host, bypassing the provider. */
+  directSip?: boolean;
   accountId: string;
   remoteUri: string;
   remoteName?: string;
@@ -279,6 +281,8 @@ export interface ActiveCall {
 
 export interface CallHistoryEntry {
   id: string;
+  /** The user explicitly dialed the SIP host, bypassing the provider. */
+  directSip?: boolean;
   accountId: string;
   remoteUri: string;
   remoteName?: string;

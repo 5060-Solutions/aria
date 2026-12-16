@@ -20,6 +20,13 @@ describe("callerDisplay", () => {
       .toEqual({ primary: "External", secondary: "1002@other.example", withheld: false });
   });
 
+  it("shows the direct host even without a provider or with a numeric local contact", () => {
+    const call = { direction: "outbound", remoteUri: "sip:1002@other.example", directSip: true };
+    expect(callerDisplay(call, contacts, "US").primary).toBe("1002@other.example");
+    expect(callerDisplay({ ...call, remoteUri: contacts[0].uri }, contacts, "US", undefined, [], "test.ariaroute.com"))
+      .toEqual({ primary: "Pat Lee", secondary: "1002@test.ariaroute.com", withheld: false });
+  });
+
   it("matches full addresses by case-sensitive user and case-insensitive host", () => {
     const saved = { ...contacts[0], uri: "sip:Sales2@Example.Org:5080" };
     expect(contactForAddress("Sales2@example.org:5080", [saved])).toBe(saved);

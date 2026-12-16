@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { directIdentity, directTarget } from "../utils/directSip";
 import { dialTargetError } from "../utils/dialTarget";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -405,9 +406,10 @@ export function finishCall(
   if (!stayed && !repeatRound && filedInHistory(call)) store.addCallHistory({
     id: call.id,
     accountId: call.accountId,
+    ...(call.directSip ? { directSip: true } : {}),
     // A pulled call is a call to `*11` as far as the backend knows.
-    remoteUri: call.pulled ? call.remoteUri : details.remoteUri || call.remoteUri,
-    remoteName: call.pulled ? call.remoteName : (details.remoteName ?? call.remoteName),
+    remoteUri: call.pulled || call.directSip ? call.remoteUri : details.remoteUri || call.remoteUri,
+    remoteName: call.pulled || call.directSip ? call.remoteName : (details.remoteName ?? call.remoteName),
     callerTrust: call.callerTrust,
     direction: call.direction,
     startTime: call.startTime ?? endTime,
@@ -797,6 +799,16 @@ export function useSipEvents() {
       if (pullCallEvent(p)) return;
 
       if (p.state === "ended") {
+        const ended = store.activeCalls.find((c) => c.id === p.callId && c.state !== "ended");
+        if (ended?.directSip) {
+          if (p.sipStatus === 401 || p.sipStatus === 407) {
+            notifyError(i18n.t("dialer.directAuthRequired"));
+          } else if (p.reason === "direct-disconnected") {
+            notifyError(i18n.t("dialer.directDisconnected"));
+          } else if (p.sipStatus && p.sipStatus >= 300 && p.sipStatus !== 487) {
+            notifyError(i18n.t("dialer.directRefused", { status: p.sipStatus }));
+          }
+        }
         finishCall(p.callId, {
           remoteUri: p.remoteUri,
           remoteName: p.remoteName ?? undefined,
@@ -825,6 +837,7 @@ export function useSipEvents() {
           store.setActiveCall({
             id: p.callId,
             accountId: p.accountId,
+            directSip: p.accountId === `direct:${p.callId}`,
             remoteUri: p.remoteUri,
             remoteName: p.remoteName ?? undefined,
             state: p.state as CallState,
@@ -917,10 +930,17 @@ export function useSipEvents() {
  */
 export async function placeCall(
   call: { uri: string; accountId: string; remoteName?: string },
-  { asAdditionalCall = false }: { asAdditionalCall?: boolean } = {},
+  { asAdditionalCall = false, direct = false }: { asAdditionalCall?: boolean; direct?: boolean } = {},
 ): Promise<string> {
   const store = useAppStore.getState();
-  const problem = dialTargetError(call.uri, store.accounts.find((a) => a.id === call.accountId)?.transport);
+  const account = store.accounts.find((a) => a.id === call.accountId);
+  // Resolve the explicitly chosen route before holding or creating a call.
+  // A failed direct call must never retry through the configured provider.
+  const directUri = direct ? directTarget(call.uri, store.directSipEnabled) : null;
+  const busy = store.activeCalls.some((c) => c.state !== "ended" && c.state !== "idle");
+  const problem = direct
+    ? (!directUri || busy || asAdditionalCall ? "dialer.directUnavailable" : null)
+    : dialTargetError(call.uri, account?.transport);
   if (problem) {
     const message = i18n.t(problem);
     notifyError(message);
@@ -939,7 +959,8 @@ export async function placeCall(
   const newCall: ActiveCall = {
     id,
     accountId: call.accountId,
-    remoteUri: call.uri,
+    ...(direct ? { directSip: true } : {}),
+    remoteUri: directUri ?? call.uri,
     remoteName: call.remoteName,
     state: "dialing",
     direction: "outbound",
@@ -961,8 +982,16 @@ export async function placeCall(
   store.setCurrentView("dialer");
 
   try {
-    await (addOn ? sipAddCall(call.uri, id) : sipMakeCall(call.uri, id));
+    if (direct) {
+      await invoke<string>("sip_make_direct_call", { uri: directUri, callId: id, identity: directIdentity(account) });
+    } else {
+      await (addOn ? sipAddCall(call.uri, id) : sipMakeCall(call.uri, id));
+    }
   } catch (e) {
+    if (direct && String(e) === "Direct call cancelled") {
+      finishCall(id);
+      return id;
+    }
     log.error("[placeCall] Failed to place call:", e);
     useAppStore.getState().removeCall(id);
     // Every caller (dialer, history, contacts, voicemail) used to swallow

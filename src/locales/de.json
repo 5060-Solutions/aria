@@ -60,6 +60,18 @@
     "register": "Registrieren"
   },
   "dialer": {
+    "provider": "Anbieter",
+    "direct": "Direkt",
+    "directSip": "Direkt per SIP",
+    "providerTls": "Ihr Anbieter benötigt TLS für SIPS. Direkt nutzt TLS.",
+    "directIpv4": "Direkte Anrufe erfordern eine IPv4-Adresse.",
+    "enableDirect": "Konto hinzufügen oder direkte SIP-Anrufe in den Einstellungen aktivieren.",
+    "directTls": "Direktanrufe verwenden TLS für die Signalisierung.",
+    "directAnonymous": "Direktanrufe verwenden eine anonyme SIP-Identität.",
+    "directUnavailable": "Für dieses Ziel sind direkte Anrufe nicht verfügbar.",
+    "directAuthRequired": "Das Ziel verlangt eine Anmeldung. Direkte Anrufe senden keine Zugangsdaten Ihres Anbieters.",
+    "directDisconnected": "Die direkte SIP-Verbindung wurde getrennt.",
+    "directRefused": "Direktanruf abgelehnt (SIP {{status}}).",
     "searchCountry": "Land suchen...",
     "enterNumber": "Nummer, Name oder SIP-Adresse",
     "invalidSipAddress": "SIP-Adresse wie alice@example.com eingeben",
@@ -131,6 +143,7 @@
     "sipUri": "SIP URI",
     "callRecorded": "Anruf aufgenommen",
     "recordingAvailable": "Aufnahme verfügbar",
+    "openDialer": "Wählfeld öffnen",
     "callBack": "Zurückrufen",
     "sipTrace": "SIP-Trace",
     "sipTraceDescription": "Wireshark-kompatible PCAP herunterladen",
@@ -161,6 +174,8 @@
     "addFavorite": "Favorit hinzufügen"
   },
   "settings": {
+    "directSip": "Direkte SIP-Anrufe",
+    "directSipHint": "Bei SIP-Adressen die Taste „Direkt“ anzeigen. Direkte Anrufe umgehen Ihren Anbieter und übermitteln Ihre IP-Adresse und Anruferkennung an das Ziel. Nur Audio.",
     "title": "Einstellungen",
     "accounts": "Konten",
     "online": "Online",
@@ -308,6 +323,7 @@
     "acknowledgements": "Danksagungen"
   },
   "wizard": {
+    "continueOffline": "Ohne Konto fortfahren",
     "branding": "Aria",
     "byCompany": "von 5060 Solutions",
     "server": "Server",

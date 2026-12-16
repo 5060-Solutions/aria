@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { Box, IconButton, alpha, useTheme, Typography, Autocomplete, TextField, Paper, Popper, Tooltip } from "@mui/material";
+import { Box, Button, IconButton, alpha, useTheme, Typography, Autocomplete, TextField, Paper, Popper, Tooltip } from "@mui/material";
+import PublicIcon from "@mui/icons-material/Public";
 import CallIcon from "@mui/icons-material/Call";
 import BackspaceOutlinedIcon from "@mui/icons-material/BackspaceOutlined";
 import CancelRoundedIcon from "@mui/icons-material/CancelRounded";
@@ -11,6 +12,7 @@ import { placeCall } from "../../hooks/useSip";
 import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
 import { dialUri } from "../../utils/sipUri";
 import { contactForAddress, contactForNumber, contactLine, dialerMatches } from "../../utils/callerDisplay";
+import { directTarget } from "../../utils/directSip";
 import { dialInputKind, dialPaste, dialTargetError } from "../../utils/dialTarget";
 import type { Contact } from "../../types/sip";
 import { DialerButton } from "./DialerButton";
@@ -56,6 +58,8 @@ export function Dialer() {
   const accounts = useAppStore((s) => s.accounts);
   const activeAccountId = useAppStore((s) => s.activeAccountId);
   const contacts = useAppStore((s) => s.contacts);
+  const directSipEnabled = useAppStore((s) => s.directSipEnabled);
+  const directUri = directTarget(dialInput, directSipEnabled);
   const kind = dialInputKind(dialInput);
   const typingName = kind === "name";
   const matches = useMemo(() => dialerMatches(dialInput, contacts), [dialInput, contacts]);
@@ -81,7 +85,17 @@ export function Dialer() {
   // Keep cursor positions stable when editing. Phone formatting is only a
   // display aid and must never rewrite a SIP user or port.
   const formattedNumber = !editing && kind === "number" ? formatAsYouType(dialInput, defaultCountry) : dialInput;
-  const hint = error ? t(error) : kind === "number" ? dialHint(dialInput, defaultCountry) : null;
+  const hint = (() => {
+    if (directUri && error) return t("dialer.providerTls");
+    if (error) return t(error);
+    if (kind === "number") return dialHint(dialInput, defaultCountry);
+    if (kind !== "address") return null;
+    if (directSipEnabled && dialInput.includes("@[")) return t("dialer.directIpv4");
+    if (!activeAccount && !directSipEnabled && directTarget(dialInput, true)) return t("dialer.enableDirect");
+    if (directUri?.startsWith("sips:")) return t("dialer.directTls");
+    if (directUri && !activeAccount) return t("dialer.directAnonymous");
+    return null;
+  })();
   const numberRef = useRef<HTMLInputElement>(null);
   useFitFont(numberRef, formattedNumber || t("dialer.enterNumber"), 35, kind === "address" ? 13 : 16);
 
@@ -169,6 +183,18 @@ export function Dialer() {
         : contactForNumber(dialInput, contacts)?.name,
     }).catch(() => {});
   }, [canCall, kind, dialInput, activeAccountId, activeAccount, defaultCountry, typingName, matches, callContact, contacts]);
+
+  // Only this button can request the direct route. Enter, contacts,
+  // links and subsequent calls retain the normal provider behavior.
+  const callDirect = async () => {
+    const current = useAppStore.getState();
+    if (!directUri || current.dialInput !== dialInput || !current.directSipEnabled) return;
+    await placeCall({
+      uri: directUri,
+      accountId: activeAccount?.id ?? "direct",
+      remoteName: contactForAddress(directUri, contacts)?.name,
+    }, { direct: true }).catch(() => {});
+  };
 
   // Read the store, not the render's dialInput: two deletes before a
   // re-render must remove two characters.
@@ -464,7 +490,7 @@ export function Dialer() {
                 ref={numberRef}
                 data-testid="dial-number"
                 aria-label={t("dialer.enterNumber")}
-                aria-invalid={!!error}
+                aria-invalid={!!error && !directUri}
                 aria-describedby={hint ? "dial-hint" : undefined}
                 placeholder={t("dialer.enterNumber")}
                 autoComplete="off"
@@ -626,7 +652,7 @@ export function Dialer() {
           <Box
             id="dial-hint"
             data-testid="dial-hint"
-            sx={{ mt: 0.25, fontSize: "0.8rem", color: error ? "error.main" : "text.secondary", opacity: 0.8, letterSpacing: "0.02em", textAlign: "center" }}
+            sx={{ mt: 0.25, fontSize: "0.8rem", color: error && !directUri ? "error.main" : "text.secondary", opacity: 0.8, letterSpacing: "0.02em", textAlign: "center" }}
           >
             {hint}
           </Box>
@@ -659,48 +685,78 @@ export function Dialer() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: "48px 1fr 48px",
+          gridTemplateColumns: directUri ? "minmax(0, 1fr) 48px" : "48px 1fr 48px",
           alignItems: "center",
           justifyItems: "center",
-          width: 260,
+          width: directUri ? "min(100%, 328px)" : 260,
         }}
       >
-        {/* Call from another of the user's devices (needs a PBX session) */}
-        <Box>
-          {kind === "number" && activeAccount && (
-            <CallFromDeviceMenu
-              target={dialUri(dialInput, activeAccount, defaultCountry)}
-              size="medium"
-            />
-          )}
-        </Box>
-
-        {/* Call FAB */}
-        <motion.div whileTap={{ scale: 0.88 }} whileHover={{ scale: 1.04 }}>
-          <IconButton
-            onClick={handleCall}
-            disabled={!canCall}
-            aria-label={t("dialer.call")}
-            sx={{
-              width: 64,
-              height: 64,
-              borderRadius: "22px",
-              bgcolor: "primary.main",
-              color: "primary.contrastText",
-              boxShadow: canCall
-                ? `0 6px 24px ${alpha(theme.palette.primary.main, 0.4)}`
-                : "none",
-              transition: "all 0.2s ease",
-              "&:hover": { bgcolor: "primary.dark" },
-              "&.Mui-disabled": {
-                bgcolor: alpha(theme.palette.primary.main, 0.3),
-                color: alpha(theme.palette.primary.contrastText, 0.5),
-              },
+        {directUri ? (
+          <Box
+            sx={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}
+            onKeyDown={(e) => {
+              // Let an explicitly focused button handle Enter or Space once.
+              if (e.key === "Enter" || e.key === " ") e.stopPropagation();
             }}
           >
-            <CallIcon sx={{ fontSize: 28 }} />
-          </IconButton>
-        </motion.div>
+            <Button
+              variant="contained"
+              disabled={!canCall || !activeAccount}
+              onClick={() => void handleCall()}
+              startIcon={<CallIcon />}
+              sx={{ minWidth: 0, px: 0.5, height: 52, borderRadius: "16px", textTransform: "none" }}
+            >
+              {t("dialer.provider")}
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={() => void callDirect()}
+              startIcon={<PublicIcon />}
+              sx={{ minWidth: 0, px: 0.5, height: 52, borderRadius: "16px", textTransform: "none" }}
+            >
+              {t("dialer.direct")}
+            </Button>
+          </Box>
+        ) : (
+          <>
+            {/* Call from another of the user's devices (needs a PBX session) */}
+            <Box>
+              {kind === "number" && activeAccount && (
+                <CallFromDeviceMenu
+                  target={dialUri(dialInput, activeAccount, defaultCountry)}
+                  size="medium"
+                />
+              )}
+            </Box>
+
+            {/* Call FAB */}
+            <motion.div whileTap={{ scale: 0.88 }} whileHover={{ scale: 1.04 }}>
+              <IconButton
+                onClick={handleCall}
+                disabled={!canCall || !activeAccount}
+                aria-label={t("dialer.call")}
+                sx={{
+                  width: 64,
+                  height: 64,
+                  borderRadius: "22px",
+                  bgcolor: "primary.main",
+                  color: "primary.contrastText",
+                  boxShadow: canCall
+                    ? `0 6px 24px ${alpha(theme.palette.primary.main, 0.4)}`
+                    : "none",
+                  transition: "all 0.2s ease",
+                  "&:hover": { bgcolor: "primary.dark" },
+                  "&.Mui-disabled": {
+                    bgcolor: alpha(theme.palette.primary.main, 0.3),
+                    color: alpha(theme.palette.primary.contrastText, 0.5),
+                  },
+                }}
+              >
+                <CallIcon sx={{ fontSize: 28 }} />
+              </IconButton>
+            </motion.div>
+          </>
+        )}
 
         {/* Backspace */}
         <motion.div

@@ -3417,3 +3417,5 @@ async fn reregister_during_a_call_only_refreshes() {
         "no sign-out"
     );
 }
+
+mod direct_tests;

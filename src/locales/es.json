@@ -60,6 +60,18 @@
     "register": "Registrar"
   },
   "dialer": {
+    "provider": "Proveedor",
+    "direct": "Directa",
+    "directSip": "SIP directa",
+    "providerTls": "Tu proveedor necesita TLS para SIPS. La llamada directa usa TLS.",
+    "directIpv4": "Las llamadas directas requieren una dirección IPv4.",
+    "enableDirect": "Añade una cuenta o activa las llamadas SIP directas en Ajustes.",
+    "directTls": "Las llamadas directas usan TLS para la señalización.",
+    "directAnonymous": "Las llamadas directas usan una identidad SIP anónima.",
+    "directUnavailable": "La llamada directa no está disponible para este destino.",
+    "directAuthRequired": "El destino requiere autenticación. Las llamadas directas nunca envían las credenciales de tu proveedor.",
+    "directDisconnected": "Se cerró la conexión SIP directa.",
+    "directRefused": "Llamada directa rechazada (SIP {{status}}).",
     "searchCountry": "Buscar país...",
     "enterNumber": "Número, nombre o dirección SIP",
     "invalidSipAddress": "Usa una dirección SIP como alice@example.com",
@@ -131,6 +143,7 @@
     "sipUri": "URI SIP",
     "callRecorded": "Llamada grabada",
     "recordingAvailable": "Grabación disponible",
+    "openDialer": "Abrir marcador",
     "callBack": "Devolver llamada",
     "sipTrace": "Traza SIP",
     "sipTraceDescription": "Descargar PCAP compatible con Wireshark",
@@ -161,6 +174,8 @@
     "addFavorite": "Agregar favorito"
   },
   "settings": {
+    "directSip": "Llamadas SIP directas",
+    "directSipHint": "Mostrar el botón Directa para direcciones SIP. La llamada omite a tu proveedor y comparte tu dirección IP e identificador de llamada con el destino. Solo audio.",
     "title": "Ajustes",
     "accounts": "Cuentas",
     "online": "En línea",
@@ -308,6 +323,7 @@
     "acknowledgements": "Créditos"
   },
   "wizard": {
+    "continueOffline": "Continuar sin cuenta",
     "branding": "Aria",
     "byCompany": "por 5060 Solutions",
     "server": "Servidor",

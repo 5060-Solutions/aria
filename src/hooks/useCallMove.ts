@@ -164,14 +164,14 @@ export function useCallMove(): void {
   }, [mailbox, bleOn, bleAvailable]);
 
   // A suggestion is about the call held here: once no call is, it is stale.
-  const hasLive = useAppStore((s) => s.activeCalls.some((c) => c.state !== "ended"));
+  const hasLive = useAppStore((s) => s.activeCalls.some((c) => !c.directSip && c.state !== "ended"));
   useEffect(() => {
     if (!hasLive && useCallMoveStore.getState().suggestion) useCallMoveStore.getState().dismissSuggestion();
   }, [hasLive]);
 
   // Context: while a call is up on this device, say when the computer locks
   // or the person has gone idle. Once per kind per call.
-  const connected = useAppStore((s) => s.activeCalls.some((c) => c.state === "connected" && !c.held));
+  const connected = useAppStore((s) => s.activeCalls.some((c) => !c.directSip && c.state === "connected" && !c.held));
   useEffect(() => {
     if (!mailbox || !connected) return;
     const sent = new Set<ContextKind>();

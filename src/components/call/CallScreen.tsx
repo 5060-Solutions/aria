@@ -1,3 +1,4 @@
+import { CallerLabel } from "./CallerLabel";
 import { Box, Typography, Avatar, alpha, useTheme, Tooltip } from "@mui/material";
 import LockIcon from "@mui/icons-material/Lock";
 import LockOpenIcon from "@mui/icons-material/LockOpen";
@@ -277,10 +278,14 @@ export function CallScreen() {
 
         <Typography
           variant="h5"
-          noWrap
+          noWrap={!who.primary.includes("@")}
           title={cleaned}
           sx={{
             maxWidth: "100%",
+            ...(who.primary.includes("@") && {
+              overflowWrap: "anywhere", overflow: "hidden", display: "-webkit-box",
+              WebkitBoxOrient: "vertical", WebkitLineClamp: 2,
+            }),
             flexShrink: 0,
             fontWeight: 400,
             color: "text.primary",
@@ -289,11 +294,12 @@ export function CallScreen() {
             "@media (max-height: 680px)": { fontSize: "1.25rem" },
           }}
         >
-          {who.primary}
+          <CallerLabel text={who.primary} />
         </Typography>
         {who.secondary && (
           <Typography
             variant="body2"
+            title={who.secondary}
             noWrap
             sx={{ maxWidth: "100%", flexShrink: 0, color: "text.secondary", mt: -0.5, fontVariantNumeric: "tabular-nums" }}
           >
@@ -310,6 +316,7 @@ export function CallScreen() {
             fontWeight: isConnected ? 500 : 400,
           }}
         >
+          {activeCall.directSip && <>{t("dialer.directSip")} · </>}
           {comingBack
             ? t(comingBack)
             : activeCall.state === "incoming" && activeCall.moveId

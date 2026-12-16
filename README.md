@@ -305,7 +305,17 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
   </tr>
 </table>
 
-Your active SIP provider routes calls to other domains and may restrict which addresses you can reach. An explicit SIP address bypasses phone number prefixes and country codes. Use <code>sips:</code> when the account is connected over TLS.
+### Choose how to call a SIP address
+
+By default, typing `alice@example.org` or `sip:alice@example.org` and pressing Enter routes the call through your active provider. Your provider may restrict which domains it can reach. An explicit address skips phone prefixes and country codes. Provider calls to `sips:` addresses require a TLS connection.
+
+To bypass the provider for one call, enable **Settings → Direct SIP calling**. This setting is off by default. Enter a full address and choose **Direct**. **Provider** and Enter in the dial field keep using your account. Opening a link or recalling a direct call from history fills the dialer so you can choose again. Phone numbers, emergency numbers and feature codes require a provider.
+
+Direct calls work without registration. Choose **Continue without an account** during setup if you have no provider. With an active account, the peer can see your display name and SIP identity. Without an account Aria uses an anonymous SIP identity. The peer can see your IP address in either case. Aria never sends the peer your provider credentials, follows redirects or retries through your provider.
+
+Aria honors an explicit port such as `sip:alice@example.org:5070` or uses SIP DNS service records where available. Use `sips:alice@example.org` for certificate-verified TLS signaling. Direct calls currently need an IPv4 destination that accepts unauthenticated SIP audio. NAT and firewall rules can block signaling or cause one-way audio when the peers cannot reach each other’s media ports. Direct calls have no PBX relay, transfer or move-to-device controls.
+
+Aria is audio-only. [Zoom’s Cloud Room Connector](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060661) requires video, so a direct SIP call cannot join a Zoom meeting through that connector.
 
 ### Diagnostics for whoever looks after your phones
 

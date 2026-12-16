@@ -60,6 +60,18 @@
     "register": "Register"
   },
   "dialer": {
+    "provider": "Provider",
+    "direct": "Direct",
+    "directSip": "Direct SIP",
+    "providerTls": "Your provider needs TLS for SIPS. Direct uses TLS.",
+    "directIpv4": "Direct calls require an IPv4 address.",
+    "enableDirect": "Add an account or enable Direct SIP calling in Settings.",
+    "directTls": "Direct calls use TLS for signaling.",
+    "directAnonymous": "Direct calls use an anonymous SIP identity.",
+    "directUnavailable": "Direct calling is unavailable for this destination.",
+    "directAuthRequired": "The destination requires authentication. Direct calls never send provider credentials.",
+    "directDisconnected": "The direct SIP connection closed.",
+    "directRefused": "Direct call refused (SIP {{status}}).",
     "searchCountry": "Search country...",
     "enterNumber": "Number, name or SIP address",
     "invalidSipAddress": "Enter a SIP address like alice@example.com",
@@ -132,6 +144,7 @@
     "account": "Account",
     "callRecorded": "Call Recorded",
     "recordingAvailable": "Recording available",
+    "openDialer": "Open dialer",
     "callBack": "Call Back",
     "sipTrace": "SIP Trace",
     "sipTraceDescription": "Download Wireshark-compatible PCAP",
@@ -161,6 +174,8 @@
     "addFavorite": "Add favorite"
   },
   "settings": {
+    "directSip": "Direct SIP calling",
+    "directSipHint": "Show a Direct button for SIP addresses. It bypasses your provider and shares your IP address and caller ID with the destination. Audio only.",
     "title": "Settings",
     "accounts": "Accounts",
     "online": "Online",
@@ -308,6 +323,7 @@
     "acknowledgements": "Credits"
   },
   "wizard": {
+    "continueOffline": "Continue without an account",
     "branding": "Aria",
     "byCompany": "by 5060 Solutions",
     "server": "Server",

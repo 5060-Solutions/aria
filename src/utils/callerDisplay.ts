@@ -81,7 +81,7 @@ const WITHHELD = new Set(["", "unknown", "anonymous", "restricted", "unavailable
  * or a withheld id stays as it is.
  */
 export function callerDisplay(
-  call: { remoteUri: string; remoteName?: string | null; direction?: string },
+  call: { remoteUri: string; remoteName?: string | null; direction?: string; directSip?: boolean },
   contacts: ReadonlyArray<Contact>,
   defaultCountry: CountryCode,
   /** What to call a caller who sent no number; the raw id when not given. */
@@ -95,7 +95,7 @@ export function callerDisplay(
   if (call.direction === "outbound") {
     const address = sipAddress(call.remoteUri)?.replace(/^sip:/, "");
     const host = address?.split("@")[1];
-    if (address && ((ownDomain && host?.toLowerCase() !== ownDomain.toLowerCase()) || /[a-z]/i.test(user))) {
+    if (address && (call.directSip || (ownDomain && host?.toLowerCase() !== ownDomain.toLowerCase()) || /[a-z]/i.test(user))) {
       const contact = contactForAddress(address, contacts);
       const name = sent && sent !== user && sent !== address ? sent : contact?.name;
       return { primary: name || address, secondary: name ? address : null, withheld: false };

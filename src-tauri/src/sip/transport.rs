@@ -170,7 +170,13 @@ impl UdpTransport {
             let mut buf = vec![0u8; 65535];
             let mut consecutive_errors = 0u32;
             loop {
-                match recv_socket.recv_from(&mut buf).await {
+                // A retired dialog may never receive another packet. Release
+                // the reader's socket even when its peer stays silent.
+                let packet = tokio::select! {
+                    _ = tx.closed() => break,
+                    packet = recv_socket.recv_from(&mut buf) => packet,
+                };
+                match packet {
                     Ok((len, remote)) => {
                         consecutive_errors = 0;
                         let msg = SipMessage {
@@ -353,7 +359,11 @@ async fn stream_receive_loop<R: AsyncReadExt + Unpin>(
     let mut pending = Vec::new();
 
     loop {
-        match reader.read(&mut buf).await {
+        let read = tokio::select! {
+            _ = tx.closed() => break,
+            read = reader.read(&mut buf) => read,
+        };
+        match read {
             Ok(0) => {
                 log::info!("{} connection closed by remote {}", label, remote);
                 break;

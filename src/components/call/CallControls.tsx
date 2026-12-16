@@ -232,7 +232,7 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
   const heldCalls = activeCalls.filter((c) => c.state === "held");
   const hasMultipleCalls = connectedCalls.length > 1;
   const isInConference = activeCall.conferenceId !== undefined;
-  const canAddCall = activeCall.state === "connected" && !isInConference;
+  const canAddCall = activeCall.state === "connected" && !isInConference && !activeCall.directSip;
   // No Merge: the engine has no mixer, so "merged" calls could hear Aria's
   // user but not each other. It comes back with mixing (or a PBX bridge).
 
