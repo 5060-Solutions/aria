@@ -5,8 +5,8 @@ use rtp_engine::{
     rtp::{
         build_rtcp_sr,
         video::{
-            contains_pli, video_timestamp, H264Packetizer, H264Receiver, SenderClock, VideoStats,
-            Vp8Packetizer, Vp8Receiver, CLOCK_RATE, MAX_FRAME_BYTES,
+            contains_pli, video_timestamp, H264Packetizer, H264Receiver, SenderClock, VideoBatch,
+            VideoStats, Vp8Packetizer, Vp8Receiver, CLOCK_RATE, MAX_FRAME_BYTES,
         },
         RtpPacket, RtpView,
     },
@@ -28,7 +28,7 @@ use tokio::{
     task::JoinHandle,
     time::{interval, timeout, MissedTickBehavior},
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const MAX_AGE: Duration = Duration::from_millis(150);
 const PAYLOAD: usize = 1_100;
@@ -320,6 +320,46 @@ enum Sender {
     H264(H264Packetizer),
     Vp8(Vp8Packetizer),
 }
+impl Sender {
+    fn packetize<'a>(
+        &mut self,
+        ts: u32,
+        frame: &[u8],
+        batch: &'a mut VideoBatch,
+    ) -> Option<&'a [RtpPacket]> {
+        match self {
+            Self::H264(p) => p.packetize_annex_b_into(ts, frame, batch).ok(),
+            Self::Vp8(p) => p.packetize_into(ts, frame, batch).ok(),
+        }
+    }
+}
+
+// Retain fragment storage only for the currently approved camera. The
+// packetizer itself keeps its sequence numbers across stops and restarts.
+struct SendBuffers {
+    camera: u32,
+    batch: VideoBatch,
+    wire: Vec<u8>,
+}
+
+impl SendBuffers {
+    fn new() -> Self {
+        Self {
+            camera: 0,
+            batch: VideoBatch::default(),
+            wire: Vec::with_capacity(WIRE_CAPACITY),
+        }
+    }
+
+    fn sync_camera(&mut self, camera: u32) {
+        if self.camera != camera {
+            self.camera = camera;
+            self.batch = VideoBatch::default();
+            self.wire.zeroize();
+        }
+    }
+}
+
 enum Receiver {
     H264(H264Receiver),
     Vp8(Vp8Receiver),
@@ -418,7 +458,7 @@ impl Worker {
     }
 
     async fn run(mut self) {
-        let mut datagram = Vec::with_capacity(WIRE_CAPACITY);
+        let mut buffers = SendBuffers::new();
         let mut rtp = vec![0u8; 65536];
         let mut rtcp = vec![0u8; 65536];
         let mut tick = interval(Duration::from_millis(12));
@@ -439,9 +479,12 @@ impl Worker {
                 }
                 input = self.to_wire.recv() => {
                     let Some(input) = input else { break };
-                    self.transmit(input, &mut datagram).await;
+                    self.transmit(input, &mut buffers).await;
                 }
                 _ = tick.tick() => {
+                    // Release the last picture even when closing the camera
+                    // means there is no further input on this session.
+                    buffers.sync_camera(self.controls.camera.load(Ordering::Acquire));
                     if !self.controls.paused.load(Ordering::Acquire) { self.poll().await; }
                 }
                 _ = report.tick() => {
@@ -455,7 +498,7 @@ impl Worker {
         self.controls.camera.store(0, Ordering::Release);
     }
 
-    fn packetize(&mut self, frame: &Encoded) -> Option<Vec<RtpPacket>> {
+    fn capture_timestamp(&mut self, frame: &Encoded) -> u32 {
         let now = self.started.elapsed();
         let (first, origin) = *self
             .start_timestamp
@@ -469,14 +512,10 @@ impl Worker {
         } else {
             sample
         };
-        let ts = video_timestamp(self.initial_ts, sample);
-        match &mut self.sender {
-            Sender::H264(p) => p.packetize_annex_b(ts, &frame.bytes).ok(),
-            Sender::Vp8(p) => p.packetize(ts, &frame.bytes).ok(),
-        }
+        video_timestamp(self.initial_ts, sample)
     }
 
-    async fn transmit(&mut self, frame: Encoded, datagram: &mut Vec<u8>) {
+    async fn transmit(&mut self, frame: Encoded, buffers: &mut SendBuffers) {
         if self.controls.camera.load(Ordering::Acquire) != frame.camera {
             return;
         }
@@ -485,12 +524,17 @@ impl Worker {
             self.controls.refresh_encoder.store(true, Ordering::Release);
             return;
         }
-        let Some(packets) = self.packetize(&frame) else {
+        buffers.sync_camera(frame.camera);
+        let timestamp = self.capture_timestamp(&frame);
+        let Some(packets) = self
+            .sender
+            .packetize(timestamp, &frame.bytes, &mut buffers.batch)
+        else {
             self.controls.invalid.fetch_add(1, Ordering::Relaxed);
             self.controls.refresh_encoder.store(true, Ordering::Release);
             return;
         };
-        for (index, packet) in packets.into_iter().enumerate() {
+        for (index, packet) in packets.iter().enumerate() {
             if index > 0 && index % 8 == 0 {
                 tokio::task::yield_now().await;
             }
@@ -499,7 +543,7 @@ impl Worker {
             {
                 return;
             }
-            let Some(data) = write_datagram(&packet, datagram, self.enc.as_mut()) else {
+            let Some(data) = write_datagram(packet, &mut buffers.wire, self.enc.as_mut()) else {
                 self.controls.invalid.fetch_add(1, Ordering::Relaxed);
                 self.controls.refresh_encoder.store(true, Ordering::Release);
                 return;
@@ -766,6 +810,53 @@ mod tests {
                 assert!(UdpSocket::bind(("0.0.0.0", port)).await.is_ok());
                 assert!(UdpSocket::bind(("0.0.0.0", port + 1)).await.is_ok());
             }
+        }
+    }
+
+    #[test]
+    fn both_packetizers_reuse_fragments_without_resending_the_previous_picture() {
+        for codec in [Codec::H264, Codec::Vp8] {
+            let mut sequence = 65_534;
+            let mut sender = match codec {
+                Codec::H264 => {
+                    Sender::H264(H264Packetizer::new(113, 71, sequence, PAYLOAD).unwrap())
+                }
+                Codec::Vp8 => Sender::Vp8(Vp8Packetizer::new(113, 71, sequence, PAYLOAD).unwrap()),
+            };
+            let mut buffers = SendBuffers::new();
+            let mut receiver = Receiver::new(codec, 113, 71).unwrap();
+            let mut allocation = None;
+            for (ts, bytes, fill, count) in [
+                (90_000, 4_000, 0x22, 4),
+                (93_750, 60, 0x44, 1),
+                (97_500, 4_000, 0x66, 4),
+            ] {
+                buffers.sync_camera(37);
+                // A rejected input cannot consume sequence numbers or
+                // cause a subsequent small frame to send stale fragments.
+                assert!(sender.packetize(ts, &[0xff], &mut buffers.batch).is_none());
+                let mut picture = sample(codec, fill);
+                picture.truncate(bytes);
+                let packets = sender.packetize(ts, &picture, &mut buffers.batch).unwrap();
+                assert_eq!(packets.len(), count);
+                let payload = packets[0].payload.as_ptr();
+                assert_eq!(payload, *allocation.get_or_insert(payload));
+                let mut received = Vec::new();
+                for (i, packet) in packets.iter().enumerate() {
+                    assert_eq!(packet.header.sequence, sequence);
+                    sequence = sequence.wrapping_add(1);
+                    assert_eq!(packet.header.timestamp, ts);
+                    assert_eq!(packet.header.marker, i + 1 == count);
+                    let wire = write_datagram(packet, &mut buffers.wire, None).unwrap();
+                    received.extend(receiver.pictures(Some(wire), Duration::ZERO));
+                }
+                assert_eq!(received.len(), 1);
+                assert_eq!(received[0].bytes, picture);
+            }
+            assert!(!buffers.wire.is_empty());
+            buffers.sync_camera(0);
+            assert!(buffers.wire.is_empty());
+            assert!(buffers.wire.capacity() >= WIRE_CAPACITY);
         }
     }
 
