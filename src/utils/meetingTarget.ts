@@ -13,7 +13,15 @@ export function publicAddress(uri: string): string {
 
 export function publicHistory(entry: CallHistoryEntry): CallHistoryEntry {
   const remoteUri = publicAddress(entry.remoteUri);
-  const remoteName = remoteUri === entry.remoteUri && entry.remoteName
-    ? publicAddress(entry.remoteName + "@").slice(0, -1) : undefined;
-  return { ...entry, remoteUri, remoteName };
+  // Some gateways return only the public URI but put the whole
+  // destination inside a display name. Never persist that field either.
+  const echoed = /(?:^|[\s<:"])(?:\d|%3\d)+(?:[.*#]|%2[ae3])/i.test(entry.remoteName ?? "");
+  if (!echoed && remoteUri === entry.remoteUri) return entry;
+  return { ...entry, remoteUri, remoteName: undefined, redactedSip: true };
+}
+
+/** The remaining public prefix could also be a different extension or
+ * user. Ask for an explicit choice before placing another call. */
+export function reviewBeforeDialing(entry: CallHistoryEntry): boolean {
+  return !!(entry.directSip || entry.redactedSip);
 }

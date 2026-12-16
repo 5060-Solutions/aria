@@ -281,6 +281,8 @@ export interface ActiveCall {
 
 export interface CallHistoryEntry {
   id: string;
+  /** A possible meeting passcode was removed. Require review before redial. */
+  redactedSip?: boolean;
   /** The user explicitly dialed the SIP host, bypassing the provider. */
   directSip?: boolean;
   accountId: string;

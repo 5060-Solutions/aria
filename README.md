@@ -323,7 +323,7 @@ Aria honors an explicit port such as `sip:alice@example.org:5070` or uses SIP DN
 2. Confirm **Video via provider**, or choose **Direct video call** for a full SIP address if you enabled direct calling. The camera sends only after the other endpoint accepts video.
 3. When a video call comes in, choose **Answer with audio** or **Answer with video**. During an audio call, **Add video** asks the other person to join. **Keep audio only** declines the request without ending the call.
 
-**Camera off** stops capture independently of the microphone. Hold, losing camera access, hiding the app and ending the call also stop capture. To resume, open the preview and confirm again. Recordings, transcripts and summaries contain audio only. Aria removes embedded passcodes and host keys from numeric meeting addresses in call history and SIP diagnostics.
+**Camera off** stops capture independently of the microphone. Hold, losing camera access, hiding the app and ending the call also stop capture. To resume, open the preview and confirm again. Recordings, transcripts and summaries contain audio only. Aria removes embedded passcodes and host keys from numeric meeting addresses in call history and SIP diagnostics. Choosing a shortened address in Recents opens the dialer for review.
 
 Both parties need compatible audio. If the peer rejects video or the webview lacks the required camera and WebCodecs support, use an audio call. Video currently targets 640 × 360 at 24 fps. Aria prefers H.264 Constrained Baseline level 3.1 with packetization mode 1 and also supports VP8. Availability depends on the OS and webview. Screen sharing, video conferencing and video recording are outside this feature.
 

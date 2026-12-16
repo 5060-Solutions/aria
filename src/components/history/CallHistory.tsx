@@ -35,6 +35,7 @@ import { useAppStore } from "../../stores/appStore";
 import { playRecording, exportCallPcap } from "../../hooks/useSip";
 import { errorText, notifyError } from "../../stores/toastStore";
 import { dialUri } from "../../utils/sipUri";
+import { reviewBeforeDialing } from "../../utils/meetingTarget";
 import { CallTranscript } from "./CallTranscript";
 import { CallerTrustBadge } from "../call/CallerTrustBadge";
 import { parseCallerTrust } from "../../utils/callerTrust";
@@ -148,9 +149,9 @@ export function CallHistory() {
     });
   }, [i18n.language]);
 
-  const handleCallBack = async (uri: string, name?: string, wasDirect?: boolean) => {
-    // A previous direct route is not permission to bypass the provider again.
-    if (wasDirect || !activeAccountId || !activeAccount) {
+  const handleCallBack = async (entry: CallHistoryEntry) => {
+    const { remoteUri: uri, remoteName: name } = entry;
+    if (reviewBeforeDialing(entry) || !activeAccountId || !activeAccount) {
       setDialInput(uri.replace(/^sip:/i, ""));
       setCurrentView("dialer");
       return;
@@ -299,10 +300,10 @@ export function CallHistory() {
                 />
                 <IconButton
                   size="small"
-                  aria-label={entry.directSip ? t("history.openDialer") : t("history.callBack")}
+                  aria-label={reviewBeforeDialing(entry) ? t("history.openDialer") : t("history.callBack")}
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleCallBack(entry.remoteUri, entry.remoteName, entry.directSip);
+                    handleCallBack(entry);
                   }}
                   sx={{
                     color: "primary.main",
@@ -531,7 +532,7 @@ export function CallHistory() {
               </Box>
             </DialogContent>
             <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
-              {activeAccount && !selectedEntry.directSip && (
+              {activeAccount && !reviewBeforeDialing(selectedEntry) && (
                 <CallFromDeviceMenu
                   target={dialUri(selectedEntry.remoteUri, activeAccount, defaultCountry)}
                   size="medium"
@@ -542,12 +543,12 @@ export function CallHistory() {
                 variant="contained"
                 startIcon={<CallIcon />}
                 onClick={() => {
-                  handleCallBack(selectedEntry.remoteUri, selectedEntry.remoteName, selectedEntry.directSip);
+                  handleCallBack(selectedEntry);
                   setSelectedEntry(null);
                 }}
                 sx={{ borderRadius: "12px", py: 1.5 }}
               >
-                {selectedEntry.directSip ? t("history.openDialer") : t("history.callBack")}
+                {reviewBeforeDialing(selectedEntry) ? t("history.openDialer") : t("history.callBack")}
               </Button>
             </DialogActions>
           </>
