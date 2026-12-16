@@ -25,6 +25,47 @@ use crate::sip::{CallEvent, ManagerState, SipEvent};
 /// five-second tick.
 const SAME_PORT_RESTART_WINDOW: Duration = Duration::from_secs(6);
 
+/// An answer may move a peer or re-key it after we have committed to a
+/// local port. In either case re-bind just that pair, outside the state lock.
+async fn start_on_offer_port(
+    state: &Arc<RwLock<ManagerState>>,
+    call_id: &str,
+    plan: &MediaPlan,
+    sdp: &str,
+) -> Option<media::StartedMedia> {
+    let deadline = tokio::time::Instant::now() + SAME_PORT_RESTART_WINDOW;
+    loop {
+        let alive = state
+            .read()
+            .await
+            .find_call(call_id)
+            .is_some_and(|(_, c)| c.is_established());
+        if !alive {
+            return None;
+        }
+        match media::start_call_media(plan, None, sdp).await {
+            Ok(started) => {
+                // Stay muted while waiting for the call lock. set_media
+                // reapplies the latest hold and user mute state on attach.
+                started.session.set_mute(true);
+                return Some(started);
+            }
+            Err(e) if tokio::time::Instant::now() < deadline => {
+                log::debug!(
+                    "Media restart for call {} waiting for its port: {}",
+                    call_id,
+                    e
+                );
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(e) => {
+                log::error!("Could not restart media for call {}: {}", call_id, e);
+                return None;
+            }
+        }
+    }
+}
+
 /// Replace a call's media with a session on `plan`, on the same local port.
 ///
 /// For the 200 OK that answers our offer differently from the 183 that came
@@ -37,34 +78,8 @@ pub(crate) async fn restart_media_on_offer_port(
     plan: MediaPlan,
     sdp: String,
 ) {
-    let deadline = tokio::time::Instant::now() + SAME_PORT_RESTART_WINDOW;
-    let started = loop {
-        let alive = state
-            .read()
-            .await
-            .find_call(&call_id)
-            .is_some_and(|(_, c)| c.is_established());
-        if !alive {
-            return;
-        }
-        // The port the stopped session held, bound by port number: the
-        // early session took the call's held sockets, and its RTCP task
-        // releases them only on its next tick.
-        match media::start_call_media(&plan, None, &sdp).await {
-            Ok(started) => break started,
-            Err(e) if tokio::time::Instant::now() < deadline => {
-                log::debug!(
-                    "Media restart for call {} waiting for its port: {}",
-                    call_id,
-                    e
-                );
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            Err(e) => {
-                log::error!("Could not restart media for call {}: {}", call_id, e);
-                return;
-            }
-        }
+    let Some(started) = start_on_offer_port(&state, &call_id, &plan, &sdp).await else {
+        return;
     };
     let mut s = state.write().await;
     let (account_id, security_changed) = match s.find_call_mut(&call_id) {
@@ -292,19 +307,8 @@ pub(crate) async fn answer_reinvite(
     };
     let remote_hold = unspecified || !builder::offer_direction(offer).mirror().sends();
 
-    let mut tone_event = None;
-    let mut moved = false;
-    let (answer, old, continued_in, security_changed) = {
+    let (answer, replacement) = {
         let mut s = state.write().await;
-        let recordings_dir = s.recordings_dir.clone();
-        let tone_setting = s
-            .find_call(call_id)
-            .map(|(account, _)| consent_tone::ConsentToneSetting::of(&account.config))
-            .unwrap_or_default();
-        let tone_account = s
-            .find_call(call_id)
-            .map(|(account, _)| account.config.id.clone())
-            .unwrap_or_default();
         let caps = s.video_caps;
         let (_, call) = s.find_call_mut(call_id)?;
         if !call.is_established() {
@@ -315,93 +319,247 @@ pub(crate) async fn answer_reinvite(
             .changed_offer(offer, caps, use_srtp, video_session);
         let answer = builder::build_sdp_answer_with_video(offer, &opts, section.as_ref())?;
         call.telephone_event = builder::parse_telephone_event(offer, next.audio.codec.clock_rate());
-        let mut old = None;
-        let mut continued_in = None;
-        let mut security_changed = None;
-        if let Some(started) = replaced {
-            moved = true;
-            old = call.take_media();
-            let was_recording = old.as_ref().is_some_and(|m| m.is_recording());
-            security_changed = security_update(call, started.srtp_active);
-            call.local_rtp_port = local_port;
-            call.srtp_active = started.srtp_active;
-            call.set_remote_rtp(next.addr);
-            call.remote_media = Some(next.clone().for_session(started.srtp_active));
-            if use_srtp {
-                call.local_srtp_key = our_key.clone();
-            }
-            // The recording carries on in the new session, and is joined
-            // onto the part the old session saves below. Registered before
-            // the lock goes, so a hangup that saves the new part first
-            // still waits for the old one.
-            if let (true, Some(dir)) = (was_recording, recordings_dir) {
-                let path = recording_parts::continuation_path(call_id, &dir);
-                match started.session.start_recording(path.clone()) {
-                    Ok(()) => {
-                        recording_parts::expect(&path);
-                        // The new session has no tone of its own yet.
-                        if consent_tone::apply(
-                            tone_setting,
-                            consent_tone::Moment::MediaReplaced,
-                            &started.session,
-                        )
-                        .is_err()
-                        {
-                            tone_event = Some(crate::sip::RecordingEvent {
-                                account_id: tone_account,
-                                call_id: call_id.to_string(),
-                                recording: true,
-                                path: Some(path.to_string_lossy().to_string()),
-                                tone_failed: true,
-                            });
-                        }
-                        continued_in = Some(path);
-                    }
-                    Err(e) => {
-                        log::warn!(
-                            "Could not keep recording call {} after its media moved: {}",
-                            call_id,
-                            e
-                        );
-                    }
-                }
-            }
-            call.set_media(started.session);
-        } else if !unspecified {
+        if !unspecified {
             call.set_remote_rtp(next.addr);
         }
         call.set_remote_hold(remote_hold);
-        (
-            call.stamp_local_sdp(&answer),
+        let answer = call.stamp_local_sdp(&answer);
+        let replacement = replaced.and_then(|started| {
+            replace_media(
+                &mut s,
+                call_id,
+                local_port,
+                &next,
+                our_key.as_deref(),
+                started,
+            )
+        });
+        (answer, replacement)
+    };
+    if let Some(change) = replacement {
+        change.finish(call_id, event_tx).await;
+    }
+    builder::build_200_ok_invite_with_sdp(text, local_addr, tag, Some(username), &answer)
+}
+
+struct MediaChange {
+    old: Option<media::MediaSession>,
+    continued_in: Option<std::path::PathBuf>,
+    tone_event: Option<crate::sip::RecordingEvent>,
+    security_changed: Option<CallEvent>,
+}
+
+/// Install a session for a moved peer. Both sides of a re-INVITE share
+/// mute, recording continuity, consent tones and caption-tap replacement.
+fn replace_media(
+    s: &mut ManagerState,
+    call_id: &str,
+    local_port: u16,
+    next: &media::RemoteMedia,
+    our_key: Option<&str>,
+    started: media::StartedMedia,
+) -> Option<MediaChange> {
+    let mut tone_event = None;
+    let mut continued_in = None;
+    let recordings_dir = s.recordings_dir.clone();
+    let (account, _) = s.find_call(call_id)?;
+    let tone_setting = consent_tone::ConsentToneSetting::of(&account.config);
+    let tone_account = account.config.id.clone();
+
+    let (_, call) = s.find_call_mut(call_id)?;
+    if !call.is_established() {
+        return None;
+    }
+    let old = call.take_media();
+    let detached = if old.is_none() {
+        recording_parts::take_move(call_id)
+    } else {
+        None
+    };
+    let recording_path = detached.or_else(|| {
+        let dir = recordings_dir.as_ref()?;
+        old.as_ref().filter(|m| m.is_recording())?;
+        Some(recording_parts::continuation_path(call_id, dir))
+    });
+    let security_changed = security_update(call, started.srtp_active);
+    call.local_rtp_port = local_port;
+    call.srtp_active = started.srtp_active;
+    call.set_remote_rtp(next.addr);
+    call.remote_media = Some(next.clone().for_session(started.srtp_active));
+    call.local_srtp_key = our_key.map(str::to_string);
+    // The recording carries on in the new session, and is joined
+    // onto the part the old session saves below. Registered before
+    // the lock goes, so a hangup that saves the new part first
+    // still waits for the old one.
+    if let Some(path) = recording_path {
+        match started.session.start_recording(path.clone()) {
+            Ok(()) => {
+                if old.is_some() {
+                    recording_parts::expect(&path);
+                }
+                // The new session has no tone of its own yet.
+                if consent_tone::apply(
+                    tone_setting,
+                    consent_tone::Moment::MediaReplaced,
+                    &started.session,
+                )
+                .is_err()
+                {
+                    tone_event = Some(crate::sip::RecordingEvent {
+                        account_id: tone_account,
+                        call_id: call_id.to_string(),
+                        recording: true,
+                        path: Some(path.to_string_lossy().to_string()),
+                        tone_failed: true,
+                    });
+                }
+                continued_in = Some(path);
+            }
+            Err(e) => {
+                if old.is_none() {
+                    // The first part is already saved. Seal it even if the
+                    // replacement could not make a continuing recording.
+                    let id = call_id.to_string();
+                    tokio::task::spawn_blocking(move || {
+                        let part = recording_parts::join(path);
+                        if part.exists() {
+                            crate::sip::finish_recording(&id, Some(part));
+                        }
+                    });
+                }
+                log::warn!(
+                    "Could not keep recording call {} after its media moved: {}",
+                    call_id,
+                    e
+                );
+            }
+        }
+    }
+    call.set_media(started.session);
+
+    Some(MediaChange {
+        old,
+        continued_in,
+        tone_event,
+        security_changed,
+    })
+}
+
+impl MediaChange {
+    async fn finish(self, call_id: &str, event_tx: &mpsc::UnboundedSender<SipEvent>) {
+        let Self {
             old,
             continued_in,
+            tone_event,
             security_changed,
-        )
-    };
-    if let Some(event) = security_changed {
-        let _ = event_tx.send(SipEvent::CallStateChanged(event));
-    }
-    if let Some(event) = tone_event {
-        let _ = event_tx.send(SipEvent::RecordingStateChanged(event));
-    }
-    if moved {
+        } = self;
+        if let Some(event) = security_changed {
+            let _ = event_tx.send(SipEvent::CallStateChanged(event));
+        }
+        if let Some(event) = tone_event {
+            let _ = event_tx.send(SipEvent::RecordingStateChanged(event));
+        }
         let _ = event_tx.send(SipEvent::MediaReplaced {
             call_id: call_id.to_string(),
         });
-    }
-    // Saving a recording writes it all to disk: not under the lock.
-    match (old, continued_in) {
-        (Some(old), Some(path)) => crate::sip::finish_replaced_media(old, path).await,
-        // Not recording, or the recording could not carry on: the part so
-        // far is all there will be. History only links the recording on
-        // the call's "ended" event, so it is not reported here.
-        (old @ Some(_), None) => {
-            crate::sip::finish_call_media(call_id, old).await;
+        // Saving a recording writes it all to disk: not under the lock.
+        match (old, continued_in) {
+            (Some(old), Some(path)) => crate::sip::finish_replaced_media(old, path).await,
+            // Not recording, or the recording could not carry on: the part so
+            // far is all there will be. History only links the recording on
+            // the call's "ended" event, so it is not reported here.
+            (old @ Some(_), None) => {
+                crate::sip::finish_call_media(call_id, old).await;
+            }
+            // A detached recording was already resolved before the rebind.
+            (None, _) => {}
         }
-        (None, Some(path)) => recording_parts::resolve(&path, None),
-        (None, None) => {}
     }
-    builder::build_200_ok_invite_with_sdp(text, local_addr, tag, Some(username), &answer)
+}
+
+/// Preserve the audio port advertised in an outgoing video upgrade, even
+/// when a PBX assigns a different audio relay or sends a fresh remote key.
+/// Dropping the old session releases its RTP socket. Its recording can
+/// still be claimed by hangup until the new session takes it over.
+pub(in crate::sip) async fn move_answer_audio(
+    state: Arc<RwLock<ManagerState>>,
+    events: mpsc::UnboundedSender<SipEvent>,
+    call_id: String,
+    remote: media::RemoteMedia,
+    answer: String,
+) {
+    let (plan, old, continuation) = {
+        let mut s = state.write().await;
+        let dir = s.recordings_dir.clone();
+        let input_device = s.preferred_input_device.clone();
+        let output_device = s.preferred_output_device.clone();
+        let Some((_, call)) = s.find_call_mut(&call_id) else {
+            return;
+        };
+        let Some(session) = call.take_media() else {
+            call.video.changes.moving_audio = false;
+            call.video.disable();
+            return;
+        };
+        let continuation = dir.filter(|_| session.is_recording()).map(|dir| {
+            let path = recording_parts::continuation_path(&call_id, &dir);
+            recording_parts::begin_move(&call_id, &path);
+            path
+        });
+        let plan = MediaPlan {
+            local_port: call.local_rtp_port,
+            remote,
+            local_srtp_key: if call.srtp_active {
+                call.local_srtp_key.clone()
+            } else {
+                None
+            },
+            input_device,
+            output_device,
+        };
+        session.stop();
+        (plan, session, continuation)
+    };
+    // Playout wakes every 20 ms. The RTCP task may sleep for five
+    // seconds, so wake just its stopped socket with a loopback datagram.
+    if let Ok(wake) = tokio::net::UdpSocket::bind("127.0.0.1:0").await {
+        let _ = wake.send_to(&[], ("127.0.0.1", plan.local_port + 1)).await;
+    }
+    if let Some(path) = continuation {
+        crate::sip::finish_replaced_media(old, path).await;
+    } else {
+        drop(old);
+    }
+    let started = start_on_offer_port(&state, &call_id, &plan, &answer).await;
+    let change = {
+        let mut s = state.write().await;
+        let Some((_, call)) = s.find_call_mut(&call_id) else {
+            return;
+        };
+        call.video.changes.moving_audio = false;
+        if !call.is_established() || call.media().is_some() {
+            return;
+        }
+        let Some(started) = started.filter(|s| s.srtp_active == call.srtp_active) else {
+            call.video.disable();
+            return;
+        };
+        call.video.complete(&answer, started.srtp_active);
+        call.set_remote_hold(!builder::offer_direction(&answer).mirror().sends());
+        call.telephone_event =
+            builder::parse_telephone_event(&answer, plan.remote.audio.codec.clock_rate());
+        replace_media(
+            &mut s,
+            &call_id,
+            plan.local_port,
+            &plan.remote,
+            plan.local_srtp_key.as_deref(),
+            started,
+        )
+    };
+    if let Some(change) = change {
+        change.finish(&call_id, &events).await;
+    }
 }
 
 /// What [`answer_reinvite`] reads from the call and account, under one lock.

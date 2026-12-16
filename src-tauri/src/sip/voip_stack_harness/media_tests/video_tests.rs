@@ -351,3 +351,145 @@ async fn provider_digest_retry_preserves_both_offered_media_streams_and_a_voice_
     }
     mgr.hangup(&id).await.unwrap();
 }
+
+async fn wait_for_offer(mgr: &SipManager, seen: &Arc<Mutex<Seen>>, id: &str) -> String {
+    timeout(Duration::from_secs(3), async {
+        while mgr
+            .state
+            .read()
+            .await
+            .find_call(id)
+            .unwrap()
+            .1
+            .pending_2xx
+            .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        mgr.request_video(id).await.unwrap();
+        loop {
+            if let Some(message) = seen.lock().unwrap().invites.first().cloned() {
+                break message;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn voice_relay_move_or_rekey_in_a_video_answer_keeps_our_port_mute_and_security() {
+    for secure in [false, true] {
+        let mode = if secure {
+            SrtpMode::Required
+        } else {
+            SrtpMode::Disabled
+        };
+        let (mgr, mut rx, seen, sock, pbx, client) = client(mode, InviteReply::Silent).await;
+        enable_video(&mgr).await;
+        let profile = if secure { "RTP/SAVP" } else { "RTP/AVP" };
+        let make_key = || {
+            if secure {
+                format!(
+                    "a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:{}\r\n",
+                    rtp_engine::srtp::SrtpContext::generate().unwrap().1
+                )
+            } else {
+                String::new()
+            }
+        };
+        let first = pbx_sdp(41000, profile, "0", &make_key());
+        let (id, initial) =
+            answered(&mgr, &mut rx, &seen, &sock, (pbx, client), SIP_ID, &first).await;
+        let before = session(&mgr, &id).await.unwrap();
+        mgr.mute(&id, true).await.unwrap();
+        let offer = wait_for_offer(&mgr, &seen, &id).await;
+        let media_port = m_line(&initial).0;
+        assert_eq!(m_line(&offer).0, media_port);
+        let new_port = if secure { 41000 } else { 41008 };
+        let audio_key = make_key();
+        let answer = pbx_sdp(
+            new_port,
+            profile,
+            "0",
+            &format!(
+                "{audio_key}m=video 41802 {profile} 96\r\na=rtpmap:96 VP8/90000\r\n{}",
+                make_key()
+            ),
+        );
+        let response = respond_sdp(
+            &offer,
+            200,
+            "OK",
+            &format!("Contact: <sip:200@{pbx}>"),
+            &answer,
+        );
+        sock.send_to(response.as_bytes(), client).await.unwrap();
+        wait_for_status(&mgr, &id, "codec", json!("vp8")).await;
+        let after = session(&mgr, &id).await.unwrap();
+        assert_eq!(after.remote.port(), new_port);
+        assert_ne!(after.ssrc, before.ssrc);
+        assert!(after.muted);
+        {
+            let s = mgr.state.read().await;
+            let call = s.find_call(&id).unwrap().1;
+            assert_eq!(call.local_rtp_port, media_port);
+            assert_eq!(call.srtp_active, secure);
+            assert_eq!(
+                call.remote_media.as_ref().unwrap().srtp_key,
+                crate::sip::builder::parse_sdp_crypto(&answer)
+            );
+        }
+        // A 200 retransmission is ACKed, never a second restart.
+        sock.send_to(response.as_bytes(), client).await.unwrap();
+        timeout(Duration::from_secs(2), async {
+            while seen.lock().unwrap().acks < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(session(&mgr, &id).await.unwrap(), after);
+        mgr.hangup(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_video_upgrade_cannot_move_encrypted_audio_to_plaintext_or_a_reflected_key() {
+    for reflect in [false, true] {
+        let (mgr, mut rx, seen, sock, pbx, client) =
+            client(SrtpMode::Required, InviteReply::Silent).await;
+        enable_video(&mgr).await;
+        let initial = pbx_sdp(
+            41000,
+            "RTP/SAVP",
+            "0",
+            &format!(
+                "a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:{}\r\n",
+                rtp_engine::srtp::SrtpContext::generate().unwrap().1
+            ),
+        );
+        let (id, _) = answered(&mgr, &mut rx, &seen, &sock, (pbx, client), SIP_ID, &initial).await;
+        let before = session(&mgr, &id).await.unwrap();
+        let offer = wait_for_offer(&mgr, &seen, &id).await;
+        let answer = if reflect {
+            body(&offer).replace(&format!("m=audio {} ", m_line(&offer).0), "m=audio 41008 ")
+        } else {
+            pbx_sdp(41008, "RTP/AVP", "0", &AV.replace("117", "96"))
+        };
+        let response = respond_sdp(
+            &offer,
+            200,
+            "OK",
+            &format!("Contact: <sip:200@{pbx}>"),
+            &answer,
+        );
+        sock.send_to(response.as_bytes(), client).await.unwrap();
+        wait_for_status(&mgr, &id, "pending", json!(false)).await;
+        assert!(status(&mgr, &id).await["session"].is_null());
+        assert_eq!(session(&mgr, &id).await.unwrap(), before);
+        assert!(mgr.state.read().await.find_call(&id).unwrap().1.srtp_active);
+        mgr.hangup(&id).await.unwrap();
+    }
+}

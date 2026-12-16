@@ -22,6 +22,7 @@ struct Incoming {
 
 #[derive(Default)]
 pub(in crate::sip) struct Changes {
+    pub(in crate::sip) moving_audio: bool,
     local: Option<Local>,
     remote: Option<Incoming>,
     reply: Option<(u32, String)>,
@@ -35,7 +36,7 @@ impl Changes {
         self.remote.is_some()
     }
     pub(super) fn local_pending(&self) -> bool {
-        self.local.as_ref().is_some_and(|l| !l.done)
+        self.moving_audio || self.local.as_ref().is_some_and(|l| !l.done)
     }
     pub(in crate::sip) fn matches_local(&self, text: &str) -> bool {
         self.local.as_ref().is_some_and(|l| {
@@ -102,6 +103,7 @@ impl SipManager {
             }
             let (account, call) = s.find_call(id).ok_or("Call ended")?;
             if !call.is_connected()
+                || call.media().is_none()
                 || call.remote_hold
                 || call.srtp_active != secure
                 || call.video.session.is_some()
@@ -196,6 +198,7 @@ impl SipManager {
 
 pub(in crate::sip) async fn response(
     state: &Arc<RwLock<ManagerState>>,
+    events: &mpsc::UnboundedSender<SipEvent>,
     account: &str,
     text: &str,
     status: u16,
@@ -203,6 +206,7 @@ pub(in crate::sip) async fn response(
     let Some(id) = builder::extract_header(text, "Call-ID") else {
         return false;
     };
+    let mut moved = None;
     let (transport, dest, ack) = {
         let mut s = state.write().await;
         let Some((a, call)) = s.find_call_by_header(&id) else {
@@ -249,23 +253,55 @@ pub(in crate::sip) async fn response(
             let (_, call) = s.find_call_by_header_mut(&id).unwrap();
             call.video.changes.local.as_mut().unwrap().done = true;
             let sdp = builder::request_body(text);
-            let audio_stable = call
-                .remote_media
-                .as_ref()
-                .zip(media::remote_media(sdp, None))
-                .is_some_and(|(old, new)| {
-                    !old.needs_restart_for(&new) && !new.addr.ip().is_unspecified()
-                });
-            if status < 300 && call.is_connected() && audio_stable {
-                call.video.complete(sdp, call.srtp_active);
-                call.set_remote_hold(!builder::offer_direction(sdp).mirror().sends());
-            } else {
-                call.video.offer = None;
+            // The upgrade offered exactly the active audio format. An
+            // invalid answer cannot downgrade or redirect that stream.
+            let accepted = media::remote_media(sdp, None).filter(|new| {
+                status < 300
+                    && call.is_established()
+                    && !call.bye_sent
+                    && call
+                        .remote_media
+                        .as_ref()
+                        .is_some_and(|old| new.audio == old.audio)
+                    && new.addr.port() > 0
+                    && new.addr.port() < u16::MAX
+                    && !new.addr.ip().is_unspecified()
+                    && !new.addr.ip().is_multicast()
+                    && !matches!(new.addr.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
+                    && builder::sdp_offers_savp(sdp) == call.srtp_active
+                    && new.srtp_key.is_some() == call.srtp_active
+                    && (!call.srtp_active
+                        || (call.local_srtp_key.is_some() && new.srtp_key != call.local_srtp_key))
+            });
+            match accepted {
+                Some(new)
+                    if call
+                        .remote_media
+                        .as_ref()
+                        .is_some_and(|old| old.needs_restart_for(&new)) =>
+                {
+                    call.video.changes.moving_audio = true;
+                    moved = Some((call.id.clone(), new));
+                }
+                Some(_) => {
+                    call.video.complete(sdp, call.srtp_active);
+                    call.set_remote_hold(!builder::offer_direction(sdp).mirror().sends());
+                }
+                None => call.video.offer = None,
             }
         }
         (transport, dest, ack)
     };
     let _ = transport.send_to(ack.as_bytes(), dest).await;
+    if let Some((call_id, remote)) = moved {
+        tokio::spawn(handlers::media_update::move_answer_audio(
+            state.clone(),
+            events.clone(),
+            call_id,
+            remote,
+            builder::request_body(text).to_owned(),
+        ));
+    }
     true
 }
 

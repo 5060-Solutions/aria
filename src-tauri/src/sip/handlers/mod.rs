@@ -44,7 +44,9 @@ pub async fn handle_response(
     match method.as_str() {
         "REGISTER" => handle_register_response(state, event_tx, text, status, account_id).await,
         "INVITE" => {
-            if !crate::sip::video::upgrade::response(state, account_id, text, status).await {
+            if !crate::sip::video::upgrade::response(state, event_tx, account_id, text, status)
+                .await
+            {
                 handle_invite_response(state, event_tx, text, status).await;
             }
         }

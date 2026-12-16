@@ -30,6 +30,24 @@ enum Earlier {
 /// Continuing parts, by their own path.
 static PARTS: LazyLock<Mutex<HashMap<PathBuf, Earlier>>> = LazyLock::new(Default::default);
 
+/// Rebinding an already advertised port requires dropping the old session
+/// before its replacement can start. During that gap a hangup may have no
+/// session, but it still owns the recording. Exactly one of the replacement
+/// and teardown claims the continuing path, under the SIP state lock.
+static MOVING: LazyLock<Mutex<HashMap<String, PathBuf>>> = LazyLock::new(Default::default);
+
+pub(crate) fn begin_move(id: &str, path: &Path) {
+    expect(path);
+    MOVING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_owned(), path.to_owned());
+}
+
+pub(crate) fn take_move(id: &str) -> Option<PathBuf> {
+    MOVING.lock().unwrap_or_else(|e| e.into_inner()).remove(id)
+}
+
 /// How long [`join`] waits for the earlier part to be saved. A whole call's
 /// audio is written in one go, which takes seconds for a long call.
 const SAVE_WAIT: Duration = Duration::from_secs(60);
@@ -220,6 +238,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[tokio::test]
+    async fn hangup_between_releasing_and_rebinding_a_port_claims_the_recording_once() {
+        let root = dir("between-ports");
+        let id = "moving-recording";
+        let first = root.join("synthetic.wav");
+        let second = continuation_path(id, &root);
+        wav(&first, 8000, &[1, 2, 3, 4]);
+        begin_move(id, &second);
+        resolve(&second, Some(first.clone()));
+        let saved = crate::sip::finish_call_media(id, None).await;
+        assert_eq!(saved.as_deref(), first.to_str());
+        assert!(take_move(id).is_none());
+        assert!(!second.exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

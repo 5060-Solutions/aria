@@ -560,6 +560,10 @@ pub(crate) fn save_recording(
         // The rest of a recording a media restart split: joined onto the
         // first part, which is then the call's recording.
         .map(recording_parts::join);
+    Ok(finish_recording(call_id, path))
+}
+
+fn finish_recording(call_id: &str, path: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
     if let Some(p) = path.as_ref() {
         log::info!("Call recording saved: {}", p.display());
         // Sealed before anything else opens it; readers decrypt as needed.
@@ -568,7 +572,7 @@ pub(crate) fn save_recording(
         // whatever called this.
         crate::ai::maybe_transcribe_in_background(call_id, p);
     }
-    Ok(path)
+    path
 }
 
 /// Stop a call's media and finish its recording. Returns the recording's path
@@ -586,14 +590,28 @@ pub(crate) async fn finish_call_media(
     call_id: &str,
     media: Option<media::MediaSession>,
 ) -> Option<String> {
-    let media = media?;
+    // A BYE can arrive after releasing the old RTP port but before
+    // attaching its replacement. Save and seal the first part in that case.
+    let detached = if media.is_none() {
+        Some(recording_parts::take_move(call_id)?)
+    } else {
+        None
+    };
     let call_id = call_id.to_string();
     tokio::task::spawn_blocking(move || {
-        let path = save_recording(&call_id, &media).unwrap_or_else(|e| {
-            log::warn!("{} for call {}", e, call_id);
-            None
-        });
-        media.stop();
+        let path = if let Some(media) = media {
+            let path = save_recording(&call_id, &media).unwrap_or_else(|e| {
+                log::warn!("{} for call {}", e, call_id);
+                None
+            });
+            media.stop();
+            path
+        } else {
+            finish_recording(
+                &call_id,
+                detached.map(recording_parts::join).filter(|p| p.exists()),
+            )
+        };
         path.map(|p| p.to_string_lossy().into_owned())
     })
     .await
