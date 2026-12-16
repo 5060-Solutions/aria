@@ -78,6 +78,7 @@ async fn inbound_video_requires_feature_and_answer_consent_and_matches_only_its_
             assert_eq!(info["codec"], "vp8");
             assert!(ok.contains(&format!("m=video {} RTP/AVP 117", port(&ok))));
             let track = info["session"].as_u64().unwrap() as u32;
+            wait_for_status(&mgr, &id, "pending", json!(false)).await;
             assert_ne!(mgr.video_camera(&id, track, true).await.unwrap(), 0);
             mgr.set_video_capabilities(Default::default()).await;
             assert!(mgr.video_camera(&id, track, true).await.is_err());
@@ -168,6 +169,7 @@ async fn remote_video_upgrade_allows_decline_cancel_glare_hold_and_downgrade_wit
     let accepted = final_response(&seen, 5).await;
     assert_ne!(port(&accepted), 0);
     let track = status(&mgr, &id).await["session"].as_u64().unwrap() as u32;
+    wait_for_status(&mgr, &id, "pending", json!(false)).await;
     assert_ne!(mgr.video_camera(&id, track, true).await.unwrap(), 0);
     send(request(6, &sdp.replace("m=video", "a=sendonly\r\nm=video"))).await;
     assert_eq!(port(&final_response(&seen, 6).await), port(&accepted));
@@ -585,4 +587,71 @@ async fn an_upgrade_reuses_the_previous_stream_order_and_mids_even_after_answeri
         assert_eq!(session(&mgr, &id).await.unwrap(), baseline);
         mgr.hangup(&id).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn lost_upgrade_reply_retries_and_waits_for_the_right_ack_without_ending_voice() {
+    let (pbx, seen, sock) = start_pbx_with_options(PbxOptions {
+        ack_invite_200: false,
+        ..Default::default()
+    })
+    .await;
+    let (mgr, mut rx, client) = registered_client_with(pbx, &seen, fast_timing()).await;
+    enable_video(&mgr).await;
+    let voice = pbx_sdp(41000, "RTP/AVP", "0", "");
+    let (id, initial) = answered(&mgr, &mut rx, &seen, &sock, (pbx, client), SIP_ID, &voice).await;
+    let baseline = session(&mgr, &id).await.unwrap();
+    let tag = extract_to_tag(&initial).unwrap();
+    sock.send_to(ack_for_200(&initial, pbx, client).as_bytes(), client)
+        .await
+        .unwrap();
+    for seq in [2u32, 3] {
+        let request = invite(
+            pbx,
+            client,
+            SIP_ID,
+            seq,
+            Some(&tag),
+            &format!("{voice}{AV}"),
+        );
+        sock.send_to(request.as_bytes(), client).await.unwrap();
+        wait_for_status(&mgr, &id, "requested", json!(true)).await;
+        mgr.answer_video_request(&id, seq, true).await.unwrap();
+        let ok = final_response(&seen, seq).await;
+        let session_id = status(&mgr, &id).await["session"].as_u64().unwrap() as u32;
+        assert!(mgr.video_camera(&id, session_id, true).await.is_err());
+        let ack = ack_for_200(&ok, pbx, client);
+        sock.send_to(
+            ack.replace("tag=caller1", "tag=somebody").as_bytes(),
+            client,
+        )
+        .await
+        .unwrap();
+        timeout(Duration::from_secs(2), async {
+            while seen
+                .lock()
+                .unwrap()
+                .responses
+                .iter()
+                .filter(|s| **s == ok)
+                .count()
+                < 2
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the final response was retransmitted byte for byte");
+        if seq == 2 {
+            // No ACK by 64 * T1. Release the video pair, never the voice call.
+            wait_for_status(&mgr, &id, "session", Value::Null).await;
+            assert!(mgr.video_camera(&id, session_id, true).await.is_err());
+        } else {
+            sock.send_to(ack.as_bytes(), client).await.unwrap();
+            wait_for_status(&mgr, &id, "pending", json!(false)).await;
+            assert_ne!(mgr.video_camera(&id, session_id, true).await.unwrap(), 0);
+        }
+        assert_eq!(session(&mgr, &id).await.unwrap(), baseline);
+    }
+    mgr.hangup(&id).await.unwrap();
 }

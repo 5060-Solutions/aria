@@ -183,7 +183,16 @@ pub(crate) struct Status {
     stats: Statistics,
 }
 
+fn pending(call: &CallFSM) -> bool {
+    call.video.offer.is_some()
+        || call.video.changes.negotiating()
+        || (call.video.session.is_some() && call.pending_2xx.is_some())
+}
+
 fn active_session(call: &CallFSM, session_id: u32) -> Result<&Session, String> {
+    if pending(call) {
+        return Err("Video negotiation in progress".into());
+    }
     call.video
         .session
         .as_ref()
@@ -230,7 +239,7 @@ impl SipManager {
                     account.config.srtp_mode,
                 )
             }),
-            pending: call.video.offer.is_some() || call.video.changes.local_pending(),
+            pending: pending(call),
             requested: call.video.changes.remote_pending(),
             request_id: call.video.changes.request_id(),
             paused: call.is_held() || call.remote_hold,
@@ -241,8 +250,9 @@ impl SipManager {
             info.codec = Some(session.peer.codec);
             info.encrypted = session.encrypted();
             info.paused |= session.paused();
-            info.can_send = !info.paused && session.peer.direction.mirror().sends();
-            info.can_receive = !info.paused && session.peer.direction.sends();
+            info.can_send =
+                !info.pending && !info.paused && session.peer.direction.mirror().sends();
+            info.can_receive = !info.pending && !info.paused && session.peer.direction.sends();
             info.camera_open = session.camera_active();
             info.stats = session.statistics();
         }

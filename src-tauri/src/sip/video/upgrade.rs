@@ -5,7 +5,7 @@ use crate::sip::{
     builder, cseq_number, handlers, media, transaction, ManagerState, SipEvent, SipManager,
 };
 use std::{net::SocketAddr, sync::Arc, time::Duration};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, oneshot, RwLock};
 
 const DECISION_TIME: Duration = Duration::from_secs(25);
 
@@ -44,7 +44,9 @@ pub(in crate::sip) struct Changes {
     pub(in crate::sip) moving_audio: bool,
     local: Option<Local>,
     remote: Option<Incoming>,
+    answering: Option<u32>,
     reply: Option<(u32, String)>,
+    awaiting_ack: Option<oneshot::Sender<()>>,
 }
 
 impl Changes {
@@ -59,8 +61,23 @@ impl Changes {
     pub(in crate::sip) fn remote_pending(&self) -> bool {
         self.remote.is_some()
     }
-    pub(super) fn local_pending(&self) -> bool {
-        self.moving_audio || self.local.as_ref().is_some_and(|l| !l.done)
+    pub(super) fn negotiating(&self) -> bool {
+        self.moving_audio
+            || self.local.as_ref().is_some_and(|l| !l.done)
+            || self.answering.is_some()
+            || self.awaiting_ack.is_some()
+    }
+
+    fn outstanding(&self, cseq: u32) -> bool {
+        self.awaiting_ack.is_some() && self.reply.as_ref().is_some_and(|(seq, _)| *seq == cseq)
+    }
+
+    pub(in crate::sip) fn acknowledge(&mut self, cseq: u32) {
+        if self.outstanding(cseq) {
+            if let Some(tx) = self.awaiting_ack.take() {
+                let _ = tx.send(());
+            }
+        }
     }
     pub(in crate::sip) fn matches_local(&self, text: &str) -> bool {
         self.local.as_ref().is_some_and(|l| {
@@ -131,7 +148,7 @@ impl SipManager {
                 || call.remote_hold
                 || call.srtp_active != secure
                 || call.video.session.is_some()
-                || call.video.changes.local_pending()
+                || call.video.changes.negotiating()
                 || call.video.changes.remote_pending()
                 || call.pending_2xx.is_some()
                 || !crate::sip::dial_target::video_target(&call.remote_uri)
@@ -372,10 +389,11 @@ pub(in crate::sip) async fn offer(
                 return builder::build_simple_response(text, 500, "CSeq Out of Order");
             }
         }
-        if changes.remote.as_ref().is_some_and(|p| p.cseq == seq) {
+        if changes.answering == Some(seq) || changes.remote.as_ref().is_some_and(|p| p.cseq == seq)
+        {
             return builder::build_simple_response(text, 100, "Trying");
         }
-        if changes.local_pending() || changes.remote_pending() {
+        if changes.negotiating() || changes.remote_pending() {
             return builder::build_simple_response(text, 491, "Request Pending");
         }
         let new_track = call.video.session.is_none()
@@ -431,6 +449,7 @@ async fn answer_pending(
             .remote
             .take()
             .ok_or("Video request no longer pending")?;
+        call.video.changes.answering = Some(expected);
         (account, transport, pending)
     };
     let reply = handlers::media_update::answer_reinvite(
@@ -441,15 +460,61 @@ async fn answer_pending(
         &pending.request,
         accept,
     )
-    .await
-    .ok_or("Cannot answer video request")?;
-    {
+    .await;
+    let (acknowledge, ack) = oneshot::channel();
+    let (reply, timing) = {
         let mut s = state.write().await;
         let (_, call) = s.find_call_mut(id).ok_or("Call ended")?;
-        if !call.is_established() {
+        if !call.is_established() || call.video.changes.answering != Some(expected) {
             return Err("Call ended".into());
         }
-        call.video.changes.reply = Some((pending.cseq, reply.clone()));
+        call.video.changes.answering = None;
+        let reply = reply.ok_or("Cannot answer video request")?;
+        call.video.changes.reply = Some((expected, reply.clone()));
+        call.video.changes.awaiting_ack = Some(acknowledge);
+        (reply, s.timing)
+    };
+    let destination = pending.source;
+    if let Err(e) = transport.send_to(reply.as_bytes(), destination).await {
+        expire_reply(state, id, expected).await;
+        return Err(e);
     }
-    transport.send_to(reply.as_bytes(), pending.source).await
+
+    // The 100 Trying already stopped INVITE retries. Deliver this final
+    // response until its ACK arrives, just as on initial answer. An ACK
+    // or teardown also releases a reliable transport immediately.
+    let state = state.clone();
+    let id = id.to_owned();
+    tokio::spawn(async move {
+        let retry = crate::sip::retransmit_response_until_ack(
+            &state,
+            &id,
+            &reply,
+            &transport,
+            destination,
+            timing,
+            |call| call.is_established() && call.video.changes.outstanding(expected),
+        );
+        tokio::select! {
+            _ = ack => {}
+            delivered = retry => {
+                if !delivered {
+                    expire_reply(&state, &id, expected).await;
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+async fn expire_reply(state: &Arc<RwLock<ManagerState>>, id: &str, expected: u32) {
+    let mut state = state.write().await;
+    if let Some((_, call)) = state.find_call_mut(id) {
+        if call.video.changes.outstanding(expected) {
+            // The previously confirmed voice dialog is still usable.
+            call.video.changes.awaiting_ack = None;
+            call.video.changes.reply = None;
+            call.video.disable();
+        }
+    }
 }

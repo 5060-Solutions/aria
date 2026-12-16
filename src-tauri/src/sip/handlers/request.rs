@@ -567,7 +567,21 @@ pub async fn handle_incoming_request(
             let call_id = extract_header(text, "Call-ID").unwrap_or_default();
             let cseq = crate::sip::cseq_number(text);
             let mut s = state.write().await;
-            if let Some((_, call)) = s.find_call_by_header_mut(&call_id) {
+            if let Some((owner, call)) = s.find_call_by_header_mut(&call_id) {
+                if owner != account_id {
+                    return;
+                }
+                let (ours, theirs) = call.dialog_tags();
+                let same_dialog = builder::extract_to_tag(text).as_deref() == Some(ours.as_str())
+                    && builder::extract_from_tag(text).as_deref() == Some(theirs.as_str());
+                if same_dialog {
+                    if let Some(seq) = cseq {
+                        call.video.changes.acknowledge(seq);
+                    }
+                } else if call.video.session.is_some() {
+                    // An unrelated ACK must never open a new camera track.
+                    return;
+                }
                 if call
                     .pending_2xx
                     .as_ref()
