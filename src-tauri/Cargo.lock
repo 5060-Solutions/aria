@@ -4920,8 +4920,9 @@ dependencies = [
 
 [[package]]
 name = "rtp-engine"
-version = "0.1.0"
-source = "git+https://github.com/5060-Solutions/rtp-engine.git#2a9a00a5565b267e57f853ea9249655b90d533ff"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db0170c477b9634990d0c32c3857ed501791b60fe5671d9ca667514b4c21cc45"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",
