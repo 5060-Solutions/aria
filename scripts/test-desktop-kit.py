@@ -17,6 +17,23 @@ SPEC.loader.exec_module(kit)
 
 
 class KitTests(unittest.TestCase):
+    def test_msvc_only_compiles_the_probe(self):
+        with (
+            mock.patch.object(kit, "sha_file", return_value="digest"),
+            mock.patch.object(kit.shutil, "copyfile"),
+            mock.patch.object(kit.subprocess, "run") as run,
+        ):
+            run.return_value.returncode = 0
+            kit.check_link(Path("kit"), "x86_64-pc-windows-msvc", "digest")
+            command = run.call_args_list[0].args[0]
+            compiler = command[: command.index("/link")]
+            linker = command[command.index("/link") + 1 :]
+            self.assertIn("probe.c", compiler)
+            self.assertFalse(any(arg.endswith(".lib") for arg in compiler))
+            self.assertTrue(any(arg.endswith("aria_voice_v1.lib") for arg in linker))
+            self.assertIn("/WX", compiler)
+            self.assertIn("/WX", linker)
+
     def test_identity_is_independent_of_windows_code_page(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

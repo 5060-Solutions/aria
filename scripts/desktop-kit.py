@@ -226,9 +226,12 @@ def check_link(kit, target, expected):
                 "/W4",
                 "/WX",
                 "/MD",
-                "/TC",
                 "/I.",
                 "probe.c",
+                # Only probe.c is C source. Pass every archive directly to link.exe.
+                "/link",
+                "/WX",
+                "/OUT:probe.exe",
                 str(lib),
                 "kernel32.lib",
                 "ntdll.lib",
@@ -238,9 +241,6 @@ def check_link(kit, target, expected):
                 "synchronization.lib",
                 "bcrypt.lib",
                 "advapi32.lib",
-                "/link",
-                "/WX",
-                "/OUT:probe.exe",
             ]
         else:
             command = ["cc", "-I.", "-std=c11", "-Wall", "-Wextra", "-Werror"]
