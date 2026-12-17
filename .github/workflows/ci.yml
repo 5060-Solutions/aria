@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
   pull_request:
     branches: [main]
 
@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   check:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -99,3 +100,54 @@ jobs:
       - name: Test Rust
         working-directory: src-tauri
         run: cargo test --features ai-summaries
+
+  # Only trusted release branches use the short-lived, read-only kit URL.
+  # PRs (including same-repository PRs) always exercise the public source alone.
+  voice-candidate:
+    if: github.repository == '5060-Solutions/aria' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    environment: desktop-voice
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Install and probe the pinned AI Voice kit
+        env:
+          ARIA_VOICE_KIT_URL: ${{ secrets.ARIA_VOICE_KIT_URL }}
+        run: python scripts/desktop-kit.py install ${{ matrix.target }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+      - run: pip install meson ninja
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "CARGO_TARGET_DIR=C:/t" >> $env:GITHUB_ENV
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libudev-dev libssl-dev libgtk-3-dev xvfb
+      - run: pnpm install --frozen-lockfile
+      - name: Compile the application without signing or uploading
+        run: pnpm tauri build --ci --no-bundle --target ${{ matrix.target }} --features ai-summaries
+      - name: Verify AI Voice in the finished app
+        run: python scripts/desktop-kit.py verify ${{ matrix.target }}
+      - name: Launch the candidate
+        shell: bash
+        run: scripts/smoke-launch.sh ${{ matrix.target }}
