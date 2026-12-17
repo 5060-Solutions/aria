@@ -37,7 +37,10 @@ function RemoteVideo({ callId, session, codec }: { callId: string; session: numb
         style={{ display: "block", width: "100%", height: "100%", objectFit: "contain", opacity: seen ? 1 : 0 }}
       />
       {!seen && (
-        <Box sx={{ position: "absolute", inset: 0, display: "grid", placeContent: "center", justifyItems: "center", gap: 0.5 }}>
+        <Box sx={{
+          position: "absolute", inset: 0, display: "grid", placeContent: "center", justifyItems: "center", gap: 0.5,
+          "@container (max-height: 144px)": { "& svg": { display: "none" } },
+        }}>
           <VideocamOffOutlinedIcon />
           <Typography variant="caption">{t("video.waiting")}</Typography>
         </Box>
@@ -54,7 +57,8 @@ export function VideoView({ callId }: { callId: string }) {
   if (status?.paused || (!receiving && !stream)) return null;
   return (
     <Box sx={{
-      minHeight: 0, position: "relative", overflow: "hidden", width: "100%", flex: "1 1 0",
+      // Leave room for captions even with a device handoff banner.
+      containerType: "size", minHeight: 84, position: "relative", overflow: "hidden", width: "100%", flex: "1 1 0",
       borderRadius: "16px", bgcolor: "#10151b", color: "#e1eaf4", maxHeight: "52vh",
     }}>
       {receiving && status?.session && status.codec && (
@@ -63,6 +67,7 @@ export function VideoView({ callId }: { callId: string }) {
       {stream && (
         <Box sx={receiving ? {
           position: "absolute", right: 8, bottom: 8, width: "29%", maxWidth: 168,
+          "@supports (height: 1cqh)": { width: "min(29%, 55cqh)" },
           aspectRatio: "16 / 9", border: "1px solid #ffffff88", borderRadius: "9px", overflow: "hidden",
           boxShadow: "0 2px 12px #0008",
         } : { width: "100%", height: "100%", "& video": { objectFit: "contain !important" } }}>

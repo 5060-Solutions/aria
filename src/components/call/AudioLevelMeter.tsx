@@ -39,7 +39,7 @@ function LevelBar({ level, color }: { level: number; color: string }) {
   );
 }
 
-export function AudioLevelMeter({ compact }: { compact?: boolean }) {
+export function AudioLevelMeter({ compact, inline }: { compact?: boolean; inline?: boolean }) {
   const theme = useTheme();
   const [levels, setLevels] = useState<AudioLevels | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -67,7 +67,10 @@ export function AudioLevelMeter({ compact }: { compact?: boolean }) {
 
   if (compact) {
     return (
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, width: "100%" }}>
+      <Box sx={{
+        display: "flex", flexDirection: inline ? "row" : "column", gap: inline ? 2 : 0.5, width: "100%",
+        "& > div": { flex: 1, minWidth: 0 },
+      }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <MicIcon sx={{ fontSize: 14, color: "text.secondary" }} />
           <LevelBar level={levels.tx} color={theme.palette.primary.main} />

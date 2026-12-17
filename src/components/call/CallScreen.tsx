@@ -2,11 +2,13 @@ import { CallerLabel } from "./CallerLabel";
 import { Box, Typography, Avatar, alpha, useTheme, Tooltip } from "@mui/material";
 import LockIcon from "@mui/icons-material/Lock";
 import LockOpenIcon from "@mui/icons-material/LockOpen";
+import VideocamOffOutlinedIcon from "@mui/icons-material/VideocamOffOutlined";
 import PersonIcon from "@mui/icons-material/Person";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
+import { useCaptionsStore } from "../../stores/captionsStore";
 import { useVideoStatus, useVideoStore } from "../../video/camera";
 import { VideoView } from "../../video/VideoView";
 import { CallControls } from "./CallControls";
@@ -37,40 +39,21 @@ const stateMessageKeys: Record<string, string> = {
   ended: "call.ended",
 };
 
-/**
- * Sizes and spacing for the call screen. The sizes are CSS variables on its
- * root so the avatar and the controls shrink together as the window gets
- * shorter. The thresholds are the window's height, which includes the status
- * bar above the call screen. Kept in one object: a second "@media" key in the
- * same sx would silently replace these.
- */
+// The action area stays at the bottom. The space above it is measured
+// independently of the window so device banners and captions also fit.
 const callScreenLayout = {
-  "--call-avatar": "88px",
+  "--call-avatar": "80px",
   "--call-avatar-font": "2rem",
-  // Room above the avatar for its ringing pulse: a 20px ring plus the 6%
-  // scale. The caller block clips its overflow, so without it the top of the
-  // ring was cut off.
-  "--call-avatar-ring": "24px",
-  "--call-control": "52px",
+  "--call-control": "50px",
   "--call-hangup": "64px",
-  gap: 3,
-  pt: 2,
+  gap: 2,
+  pt: 1.5,
   pb: 2.5,
   "@media (max-height: 680px)": {
-    "--call-avatar": "64px",
+    "--call-avatar": "60px",
     "--call-avatar-font": "1.5rem",
-    "--call-control": "46px",
+    "--call-control": "44px",
     "--call-hangup": "56px",
-    gap: 1.5,
-    pt: 1.5,
-    pb: 2,
-  },
-  "@media (max-height: 540px)": {
-    "--call-avatar": "48px",
-    "--call-avatar-font": "1.15rem",
-    "--call-avatar-ring": "16px",
-    "--call-control": "40px",
-    "--call-hangup": "52px",
     gap: 1,
     pt: 1,
     pb: 1.5,
@@ -129,9 +112,10 @@ function EncryptionIndicator({
           display: "inline-flex",
           alignItems: "center",
           gap: 0.5,
-          px: 1.2,
+          px: 0.875,
           py: 0.3,
           borderRadius: "12px",
+          minHeight: 24,
           bgcolor: alpha(palette.main, 0.1),
           border: "1px solid",
           borderColor: alpha(palette.main, 0.25),
@@ -160,6 +144,7 @@ function EncryptionIndicator({
 
 export function CallScreen() {
   const { t } = useTranslation();
+  const captions = useCaptionsStore((s) => s.enabled);
   const activeCall = useAppStore((s) => s.activeCall);
   const video = useVideoStatus(activeCall?.id);
   const notice = useVideoStore((s) => s.notice?.callId === activeCall?.id ? s.notice?.key : null);
@@ -199,207 +184,207 @@ export function CallScreen() {
     activeCall.state === "dialing" || activeCall.state === "ringing";
   const isOnHold = activeCall.held;
   const showVideo = !isOnHold && !video?.paused && !layout.showKeypad && (sharing || !!video?.canReceive);
-  const showAvatar = layout.showAvatar && !showVideo;
+  const inlineIdentity = showVideo || layout.showKeypad;
+  const compact = inlineIdentity || (isConnected && captions);
+  // Leave room for the transcript, all twelve keys and verification warnings.
+  const showAvatar = layout.showAvatar && !compact && !(isConnected && activeCall.callerTrust === "failed");
   const accountSrtpMode: SrtpMode =
     accounts.find((a) => a.id === activeCall.accountId)?.srtpMode ?? "disabled";
 
-  // A flex column that fits the space it is given, centred as one group so
-  // a tall window does not open a gap between the caller and the controls.
-  // When space runs out the caller details give way first (min-height 0,
-  // clipped); the meter and the controls never shrink, so hang-up stays on
-  // screen. This used to be a space-between column with fixed sizes and 64px
-  // of padding whose content was taller than a 720pt window: the overflow
-  // went into the view's scroll area, where a hidden macOS scrollbar left
-  // hang-up cut off.
   return (
     <Box
       sx={{
         ...callScreenLayout,
-        ...(showVideo && { gap: 1.25, pt: 1, pb: 1.5 }),
         height: "100%",
-        minHeight: 0,
-        boxSizing: "border-box",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        px: 3,
-        overflow: "hidden",
+        px: 2,
         background: `radial-gradient(ellipse at 50% 0%, ${alpha(theme.palette.primary.main, 0.1)} 0%, transparent 70%)`,
       }}
     >
-      <Box
-        sx={{
-          // With the keypad open the caller never gives way: the keypad does.
-          flex: layout.showKeypad ? "0 0 auto" : "0 1 auto",
-          minHeight: 0,
-          width: "100%",
-          overflow: "hidden",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 1,
-          pt: showAvatar ? "var(--call-avatar-ring)" : 0,
-          ...(showVideo && { gap: 0.5 }),
-        }}
-      >
-        {showAvatar && (
-        <motion.div
-          animate={
-            isRinging
-              ? {
-                  scale: [1, 1.06, 1],
-                  boxShadow: [
-                    `0 0 0 0 ${alpha(theme.palette.primary.main, 0.3)}`,
-                    `0 0 0 20px ${alpha(theme.palette.primary.main, 0)}`,
-                    `0 0 0 0 ${alpha(theme.palette.primary.main, 0)}`,
-                  ],
-                }
-              : {}
-          }
-          transition={isRinging ? { duration: 1.5, repeat: Infinity } : {}}
-          style={{ borderRadius: "50%", flexShrink: 0 }}
+      {/* Only this area may scroll at extreme text sizes. The keypad, badges
+          and call controls must never be clipped to make the avatar fit. */}
+      <Box sx={{
+        width: "100%", minHeight: 0, flex: "1 1 auto", maxHeight: showVideo ? "none" : 500,
+        overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center",
+        gap: compact ? 0.5 : 1.75,
+        "& > :first-child": { mt: "auto" },
+        "& > :last-child": { mb: "auto" },
+      }}>
+        <Box
+          sx={{
+            flexShrink: layout.showKeypad ? 1 : 0,
+            overflowY: layout.showKeypad ? "auto" : "visible",
+            width: "100%", display: "flex", flexDirection: "column",
+            alignItems: "center", gap: compact ? 0.25 : 0.875,
+            "& > *": { flexShrink: 0 },
+            pt: showAvatar ? (isRinging ? 3 : 1) : 0,
+            pb: layout.showKeypad ? 0 : 0.5,
+          }}
         >
-          <Avatar
-            src={photo ?? undefined}
-            alt={photo ? who.primary : undefined}
-            sx={{
-              width: "var(--call-avatar)",
-              height: "var(--call-avatar)",
-              bgcolor: alpha(theme.palette.primary.main, 0.12),
-              color: "primary.main",
-              fontSize: "var(--call-avatar-font)",
-              fontWeight: 400,
-              fontFamily: '"Google Sans", sans-serif',
-              mb: 0.5,
-            }}
-          >
-            {initials ?? (
-              <PersonIcon
-                aria-hidden
-                sx={{ fontSize: "calc(var(--call-avatar) * 0.55)" }}
-              />
+          {showAvatar && (
+            <motion.div
+              animate={
+                isRinging
+                  ? {
+                      scale: [1, 1.06, 1],
+                      boxShadow: [
+                        `0 0 0 0 ${alpha(theme.palette.primary.main, 0.3)}`,
+                        `0 0 0 20px ${alpha(theme.palette.primary.main, 0)}`,
+                        `0 0 0 0 ${alpha(theme.palette.primary.main, 0)}`,
+                      ],
+                    }
+                  : {}
+              }
+              transition={isRinging ? { duration: 1.5, repeat: Infinity } : {}}
+              style={{ borderRadius: "50%", flexShrink: 0 }}
+            >
+              <Avatar
+                src={photo ?? undefined}
+                alt={photo ? who.primary : undefined}
+                sx={{
+                  width: "var(--call-avatar)",
+                  height: "var(--call-avatar)",
+                  bgcolor: alpha(theme.palette.primary.main, 0.12),
+                  color: "primary.main",
+                  fontSize: "var(--call-avatar-font)",
+                  fontWeight: 400,
+                  fontFamily: "inherit",
+                  mb: 0.5,
+                }}
+              >
+                {initials ?? (
+                  <PersonIcon
+                    aria-hidden
+                    sx={{ fontSize: "calc(var(--call-avatar) * 0.55)" }}
+                  />
+                )}
+              </Avatar>
+            </motion.div>
+          )}
+
+          {/* Reserve room for the timer beside the name in compact views.
+              Allow SIP addresses to wrap so the domain stays visible. */}
+          <Box sx={inlineIdentity ? {
+            display: "flex", flexWrap: who.primary.includes("@") ? "wrap" : "nowrap",
+            alignItems: "center", justifyContent: "center", width: "100%", columnGap: 1.5, rowGap: 0.25,
+          } : { display: "contents" }}>
+            <Typography
+              variant="h5"
+              noWrap={!who.primary.includes("@")}
+              title={cleaned}
+              sx={{
+                maxWidth: "100%",
+                ...(inlineIdentity ? { fontSize: "1.1rem" } : {}),
+                ...(who.primary.includes("@") && {
+                  overflowWrap: "anywhere", overflow: "hidden", display: "-webkit-box",
+                  WebkitBoxOrient: "vertical", WebkitLineClamp: 2,
+                }),
+                flexShrink: inlineIdentity ? 1 : 0,
+                fontWeight: 500,
+                color: "text.primary",
+                textAlign: "center",
+                letterSpacing: "-0.01em",
+                "@media (max-height: 680px)": { fontSize: inlineIdentity ? "1rem" : "1.25rem" },
+              }}
+            >
+              <CallerLabel text={who.primary} />
+            </Typography>
+            {who.secondary && !inlineIdentity && (
+              <Typography
+                variant="body2"
+                title={who.secondary}
+                noWrap
+                sx={{ maxWidth: "100%", flexShrink: 0, color: "text.secondary", mt: -0.5, fontVariantNumeric: "tabular-nums" }}
+              >
+                {who.secondary}
+              </Typography>
             )}
-          </Avatar>
-        </motion.div>
-        )}
 
-        <Typography
-          variant="h5"
-          noWrap={!who.primary.includes("@")}
-          title={cleaned}
-          sx={{
-            maxWidth: "100%",
-            ...(showVideo && { fontSize: "1.05rem" }),
-            ...(who.primary.includes("@") && {
-              overflowWrap: "anywhere", overflow: "hidden", display: "-webkit-box",
-              WebkitBoxOrient: "vertical", WebkitLineClamp: 2,
-            }),
-            flexShrink: 0,
-            fontWeight: 400,
-            color: "text.primary",
-            textAlign: "center",
-            letterSpacing: "-0.01em",
-            "@media (max-height: 680px)": { fontSize: "1.25rem" },
-          }}
-        >
-          <CallerLabel text={who.primary} />
-        </Typography>
-        {who.secondary && !showVideo && (
-          <Typography
-            variant="body2"
-            title={who.secondary}
-            noWrap
-            sx={{ maxWidth: "100%", flexShrink: 0, color: "text.secondary", mt: -0.5, fontVariantNumeric: "tabular-nums" }}
-          >
-            {who.secondary}
-          </Typography>
-        )}
+            <Box sx={{ display: "flex", flexWrap: "wrap", flexShrink: 0, maxWidth: "100%", gap: 1, alignItems: "center", justifyContent: "center" }}>
+              <Typography
+                variant="body2"
+                sx={{
+                  flexShrink: 0,
+                  color: isConnected ? "primary.main" : "text.secondary",
+                  fontVariantNumeric: "tabular-nums",
+                  fontWeight: isConnected ? 500 : 400,
+                }}
+              >
+                {activeCall.directSip && <>{t("dialer.directSip")} · </>}
+                {comingBack
+                  ? t(comingBack)
+                  : activeCall.state === "incoming" && activeCall.moveId
+                  ? activeCall.moveAuto
+                    ? t("callMove.moving")
+                    : t("callMove.movingFrom", { device: activeCall.moveFrom || t("callMove.anotherDevice") })
+                  : activeCall.state === "ended" && activeCall.movedTo
+                  ? t("callMove.movedTo", { device: activeCall.movedTo })
+                  : isOnHold
+                  ? t("call.onHold")
+                  : isConnected
+                    ? elapsed
+                    : stateMessageKeys[activeCall.state]
+                      ? t(stateMessageKeys[activeCall.state])
+                      : ""}
+              </Typography>
+              {activeCall.recording && <RecordingIndicator />}
+            </Box>
+          </Box>
 
-        <Typography
-          variant="body2"
-          sx={{
-            flexShrink: 0,
-            color: isConnected ? "primary.main" : "text.secondary",
-            fontVariantNumeric: "tabular-nums",
-            fontWeight: isConnected ? 500 : 400,
-          }}
-        >
-          {activeCall.directSip && <>{t("dialer.directSip")} · </>}
-          {comingBack
-            ? t(comingBack)
-            : activeCall.state === "incoming" && activeCall.moveId
-            ? activeCall.moveAuto
-              ? t("callMove.moving")
-              : t("callMove.movingFrom", { device: activeCall.moveFrom || t("callMove.anotherDevice") })
-            : activeCall.state === "ended" && activeCall.movedTo
-            ? t("callMove.movedTo", { device: activeCall.movedTo })
-            : isOnHold
-            ? t("call.onHold")
-            : isConnected
-              ? elapsed
-              : stateMessageKeys[activeCall.state]
-                ? t(stateMessageKeys[activeCall.state])
-                : ""}
-        </Typography>
+          {notice && isConnected && !(layout.showKeypad && notice === "video.audioOnly") && (
+            <Typography role="status" variant="caption" color="text.secondary" align="center"
+              sx={{ display: "flex", alignItems: "center", gap: 0.75, lineHeight: 1.35 }}>
+              <VideocamOffOutlinedIcon sx={{ fontSize: 16 }} />
+              {t(notice)}
+            </Typography>
+          )}
 
-        {notice && isConnected && (
-          <Typography role="status" variant="caption" color="text.secondary" align="center">
-            {t(notice)}
-          </Typography>
-        )}
+          {isConnected && (
+            <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", alignItems: "flex-start", justifyContent: "center", flexShrink: 0 }}>
+              <EncryptionIndicator
+                srtpMode={accountSrtpMode}
+                srtpActive={activeCall.srtpActive}
+                signalingTls={activeCall.signalingTls}
+              />
+              <CallQualityIndicator reading={health} />
+            </Box>
+          )}
 
-        {isConnected && (
-          <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", justifyContent: "center", flexShrink: 0 }}>
-            <EncryptionIndicator
-              srtpMode={accountSrtpMode}
-              srtpActive={activeCall.srtpActive}
-              signalingTls={activeCall.signalingTls}
-            />
-            <CallQualityIndicator reading={health} />
+          {activeCall.callerTrust && (
+            <CallerTrustBadge trust={activeCall.callerTrust} attestation={activeCall.attestation} />
+          )}
+        </Box>
+
+        {showVideo && <VideoView callId={activeCall.id} />}
+
+        {isConnected && layout.showMeter && !showVideo && (
+          <Box sx={{ width: "100%", maxWidth: 270, px: 1, flexShrink: 0 }}>
+            <AudioLevelMeter compact inline />
           </Box>
         )}
 
-        {/* Ringing and in the call alike: who is on the line still matters once answered. */}
-        {activeCall.callerTrust && (
-          <Box sx={{ mt: 0.5, flexShrink: 0 }}>
-            <CallerTrustBadge
-              trust={activeCall.callerTrust}
-              attestation={activeCall.attestation}
-            />
-          </Box>
-        )}
+        {isConnected && layout.showMeter && <CaptionPanel callId={activeCall.id} />}
 
-        {activeCall.recording && (
-          <Box sx={{ mt: 0.5, flexShrink: 0 }}>
-            <RecordingIndicator variant="full" />
-          </Box>
+        {layout.showKeypad && (
+          <InCallKeypad
+            digits={sentDigits}
+            onDigit={(d) => {
+              setSent((prev) => appendSent(prev, activeCall.id, d));
+              sipSendDtmf(activeCall.id, d).catch(() => {});
+            }}
+          />
         )}
       </Box>
 
-      {showVideo && <VideoView callId={activeCall.id} />}
-
-      {isConnected && layout.showMeter && !showVideo && (
-        <Box sx={{ width: "100%", maxWidth: 280, px: 1, flexShrink: 0 }}>
-          <AudioLevelMeter compact />
-        </Box>
-      )}
-
-      {isConnected && layout.showMeter && <CaptionPanel callId={activeCall.id} />}
-
-      {layout.showKeypad && (
-        <InCallKeypad
-          digits={sentDigits}
-          onDigit={(d) => {
-            setSent((prev) => appendSent(prev, activeCall.id, d));
-            sipSendDtmf(activeCall.id, d).catch(() => {});
-          }}
-        />
-      )}
-
       <Box sx={{ width: "100%", maxWidth: 360, flexShrink: 0 }}>
-        <CallControls keypadOpen={keypadOpen} onToggleKeypad={() => setKeypadOpen((open) => !open)} />
+        <CallControls
+          compact={compact}
+          keypadOpen={keypadOpen}
+          onToggleKeypad={() => setKeypadOpen((open) => !open)}
+        />
       </Box>
     </Box>
   );

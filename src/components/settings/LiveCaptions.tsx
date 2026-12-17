@@ -1,41 +1,11 @@
-import { useEffect, useState } from "react";
-import { Box, Switch, Typography } from "@mui/material";
 import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
+import { Box } from "@mui/material";
+import { SettingsSwitch } from "./SettingsSwitch";
 import { useTranslation } from "react-i18next";
 import { useCaptionsStore } from "../../stores/captionsStore";
 
-interface RowProps {
-  id: string;
-  label: string;
-  hint: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (on: boolean) => void;
-}
-
-function Row({ id, label, hint, checked, disabled, onChange }: RowProps) {
-  return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, py: 0.75 }}>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography id={`${id}-label`} variant="body2">
-          {label}
-        </Typography>
-        <Typography id={`${id}-hint`} variant="caption" sx={{ color: "text.secondary", display: "block" }}>
-          {hint}
-        </Typography>
-      </Box>
-      <Switch
-        size="small"
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-        slotProps={{ input: { "aria-labelledby": `${id}-label`, "aria-describedby": `${id}-hint` } }}
-      />
-    </Box>
-  );
-}
-
-/** The live captions switches, both off by default. Shown inside the transcription section. */
+/** The live captions switches, both off by default. Shown alongside the recording settings. */
 export function LiveCaptions() {
   const { t } = useTranslation();
   const enabled = useCaptionsStore((s) => s.enabled);
@@ -53,7 +23,7 @@ export function LiveCaptions() {
 
   return (
     <Box sx={{ mt: 1 }}>
-      <Row
+      <SettingsSwitch
         id="captions-enable"
         label={t("captions.enable")}
         hint={built ? t("captions.enableHint") : t("captions.notBuiltHint")}
@@ -61,7 +31,7 @@ export function LiveCaptions() {
         disabled={!built}
         onChange={(on) => void setEnabled(on)}
       />
-      <Row
+      <SettingsSwitch
         id="captions-mine"
         label={t("captions.includeMine")}
         hint={t("captions.includeMineHint")}

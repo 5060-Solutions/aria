@@ -19,11 +19,13 @@ export function CaptionPanel({ callId }: { callId: string }) {
   const lines = useCaptionsStore((s) => s.lines[callId]) ?? EMPTY;
   const code = useCaptionsStore((s) => s.notice[callId]);
   const stats = useCaptionsStore((s) => s.stats[callId]);
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const panel = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [lines.length]);
+    // Scroll just the transcript. scrollIntoView can also scroll the caller
+    // out of the call screen when the available height changes.
+    if (panel.current) panel.current.scrollTop = panel.current.scrollHeight;
+  }, [lines]);
 
   if (!enabled) return null;
   const noticeKey = code ? captionNotice(code) : null;
@@ -31,6 +33,7 @@ export function CaptionPanel({ callId }: { callId: string }) {
 
   return (
     <Box
+      ref={panel}
       role="log"
       aria-live="polite"
       aria-relevant="additions"
@@ -39,10 +42,9 @@ export function CaptionPanel({ callId }: { callId: string }) {
         width: "100%",
         maxWidth: 420,
         flexShrink: 1,
-        minHeight: 0,
+        minHeight: 60,
         maxHeight: 112,
         overflowY: "auto",
-        mt: 1,
         px: 1.5,
         py: 1,
         borderRadius: "12px",
@@ -73,7 +75,6 @@ export function CaptionPanel({ callId }: { callId: string }) {
           {t("captions.missed")}
         </Typography>
       )}
-      <div ref={endRef} />
     </Box>
   );
 }
