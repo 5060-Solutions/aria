@@ -565,7 +565,9 @@ pub(crate) fn save_recording(
 
 fn finish_recording(call_id: &str, path: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
     if let Some(p) = path.as_ref() {
-        log::info!("Call recording saved: {}", p.display());
+        // Recording paths can include a caller-supplied ID. Keep both the path
+        // and any I/O errors that may contain it out of application logs.
+        log::info!("Call recording saved");
         // Sealed before anything else opens it; readers decrypt as needed.
         crate::at_rest::protect_new_recording(p);
         // Runs on its own thread, so a slow transcription cannot hold up
@@ -600,8 +602,8 @@ pub(crate) async fn finish_call_media(
     let call_id = call_id.to_string();
     tokio::task::spawn_blocking(move || {
         let path = if let Some(media) = media {
-            let path = save_recording(&call_id, &media).unwrap_or_else(|e| {
-                log::warn!("{} for call {}", e, call_id);
+            let path = save_recording(&call_id, &media).unwrap_or_else(|_| {
+                log::warn!("Could not save recording at the end of a call");
                 None
             });
             media.stop();
@@ -615,8 +617,8 @@ pub(crate) async fn finish_call_media(
         path.map(|p| p.to_string_lossy().into_owned())
     })
     .await
-    .unwrap_or_else(|e| {
-        log::error!("Media teardown task failed: {}", e);
+    .unwrap_or_else(|_| {
+        log::error!("Media teardown task failed");
         None
     })
 }
@@ -641,12 +643,12 @@ pub(crate) async fn finish_replaced_media(
     .await;
     let earlier = match saved {
         Ok(Ok(path)) => path,
-        Ok(Err(e)) => {
-            log::warn!("Could not save the first part of a recording: {}", e);
+        Ok(Err(_)) => {
+            log::warn!("Could not save the first part of a recording");
             None
         }
-        Err(e) => {
-            log::error!("Media teardown task failed: {}", e);
+        Err(_) => {
+            log::error!("Media teardown task failed");
             None
         }
     };
@@ -680,21 +682,17 @@ impl ManagerState {
         // unset we would have to guess at a path, so skip recording rather
         // than write to the wrong directory.
         let Some(recordings_dir) = self.recordings_dir.as_ref() else {
-            log::warn!(
-                "Auto-record enabled but no recordings directory is configured; \
-                 skipping recording for call {}",
-                call_id
-            );
+            log::warn!("Skipping auto-recording because no directory is configured");
             return None;
         };
 
         let output_path = rtp_engine::generate_recording_filename(call_id, recordings_dir);
-        if let Err(e) = media.start_recording(output_path.clone()) {
-            log::warn!("Failed to start auto-recording: {}", e);
+        if media.start_recording(output_path.clone()).is_err() {
+            log::warn!("Failed to start auto-recording");
             return None;
         }
 
-        log::info!("Auto-recording started for call {}", call_id);
+        log::info!("Auto-recording started");
         let tone_failed = account.is_some_and(|account| {
             consent_tone::apply(
                 consent_tone::ConsentToneSetting::of(account),
@@ -2160,7 +2158,7 @@ impl SipManager {
     /// correctly for the current bundle identifier and platform.
     pub async fn set_recordings_dir(&self, dir: std::path::PathBuf) {
         let mut s = self.state.write().await;
-        log::info!("Recordings directory set: {}", dir.display());
+        log::info!("Recordings directory configured");
         s.recordings_dir = Some(dir);
     }
 
@@ -2531,7 +2529,7 @@ impl SipManager {
                 .with_sip_call_id(&sip_call_id_header),
         ));
 
-        log::info!("Sending INVITE for call {}", id);
+        log::info!("Sending INVITE");
         if let Err(e) = send_invite(
             &self.state,
             &self.event_tx,
@@ -3200,7 +3198,7 @@ impl SipManager {
         call_id: &str,
         recordings_dir: &std::path::Path,
     ) -> Result<String, String> {
-        log::info!("Starting recording for call {}", call_id);
+        log::info!("Starting call recording");
         let s = self.state.read().await;
         let (account, call) = s.find_call(call_id).ok_or("Call not found")?;
         if let Some(media) = call.media() {
@@ -3240,7 +3238,7 @@ impl SipManager {
     /// SIP for the length of the write. The session is lifted out of the call
     /// for the duration instead; the call stays up throughout.
     pub async fn stop_recording(&self, call_id: &str) -> Result<Option<String>, String> {
-        log::info!("Stopping recording for call {}", call_id);
+        log::info!("Stopping call recording");
         let media = {
             let mut s = self.state.write().await;
             let (_, call) = s.find_call_mut(call_id).ok_or("Call not found")?;
