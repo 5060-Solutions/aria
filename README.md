@@ -50,9 +50,15 @@
 
 ### AI Voice
 
-On a desktop call, open **AI Voice** to filter your microphone, incoming audio or both. Turn on sound labels to see what Aria is reducing as you talk. Processing stays on your computer.
+Quiet your microphone, incoming audio or both. **AI Voice** runs on your computer. Turn on sound labels to see what Aria reduces as you talk.
 
-**What gets quieter?** Here are the sounds Aria identified in a test call with prerecorded audio. Times are estimates.
+**Unmute and press play.** Listen for the rooster, the dogs and the music. Each clip plays three times so you can hear the original, the filtered voice and what the filter took out.
+
+https://github.com/user-attachments/assets/23ee6746-2ce6-462e-a67b-4dcb04fe1270
+
+[**Switch tracks mid-sentence in the interactive demo**](https://aria-softphone.com/#ai-voice) · [Recordings and credits](https://aria-softphone.com/audio-credits/)
+
+**What did Aria reduce?** In a separate two-way test call, the built-in filter logged these sounds.
 
 | Where | Sounds reduced |
 | --- | --- |
@@ -71,7 +77,7 @@ On a desktop call, open **AI Voice** to filter your microphone, incoming audio o
   </picture>
 </p>
 
-During the call, the meters show **voice in purple** and **reduced noise in gray**. Afterward, **Sounds reduced** lists the totals for each side, including other noise. Find the same breakdown in **Recents**.
+The live meters show **voice in purple** and **reduced noise in gray**. After the call, **Sounds reduced** shows counts and durations for each side. You can open the same breakdown in **Recents**.
 
 <details>
 <summary><b>Choose what to clean during a call</b></summary>
