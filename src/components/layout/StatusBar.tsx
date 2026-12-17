@@ -12,7 +12,7 @@ import { dialUri } from "../../utils/sipUri";
 import { log } from "../../utils/log";
 import { ConnectionPanel } from "./ConnectionPanel";
 import { voicemailButton } from "../../utils/preferences";
-import { mailboxFor } from "../../utils/voicemail";
+import { useAccountServices } from "../../hooks/usePbxAccountInfo";
 import { stateColors, stateLabelsKeys } from "./statusChip";
 
 export function StatusBar() {
@@ -34,7 +34,7 @@ export function StatusBar() {
 
   const vm = activeAccountId ? voicemail[activeAccountId] : undefined;
   const vmButton = voicemailButton(activeAccount, vm);
-  const visualVoicemail = mailboxFor(activeAccount) !== null;
+  const { voicemail: phoneVoicemail, visualVoicemail } = useAccountServices();
   const setCurrentView = useAppStore((s) => s.setCurrentView);
 
   const handleCallVoicemail = async () => {
@@ -175,7 +175,7 @@ export function StatusBar() {
         </Box>
       )}
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0, ml: 1 }}>
-        {vmButton.visible && (
+        {phoneVoicemail && vmButton.visible && (
           <Tooltip
             title={
               vmButton.waiting

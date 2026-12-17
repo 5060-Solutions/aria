@@ -2439,16 +2439,16 @@ pub async fn voicemail_list(
     state.list(&mailbox, &password).await
 }
 
-/// The company's calling country, the default for formatting dialled numbers.
+/// Country and effective calling services for the active account.
 #[tauri::command]
-pub async fn pbx_calling_country(
+pub async fn pbx_account_info(
     mailbox: Mailbox,
     bindings: State<'_, std::sync::Arc<PbxBindings>>,
     state: State<'_, std::sync::Arc<VoicemailState>>,
-) -> Result<Option<String>, VoicemailError> {
+) -> Result<crate::voicemail::AccountInfo, VoicemailError> {
     let mailbox = bindings.resolve(&mailbox.account_id)?;
     let password = voicemail_password(&mailbox.account_id).await?;
-    state.calling_country(&mailbox, &password).await
+    state.account_info(&mailbox, &password).await
 }
 
 #[tauri::command]

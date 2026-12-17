@@ -20,7 +20,7 @@ use std::time::Duration;
 
 /// Which mailbox: the account's PBX API and the extension it is signed in as.
 /// `domain` is the SIP domain, which on an Aria PBX is the tenant's domain.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Mailbox {
     pub account_id: String,
@@ -88,8 +88,18 @@ impl VoicemailError {
 impl Serialize for VoicemailError {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut s = serializer.serialize_struct("VoicemailError", 2)?;
+        let mut s = serializer.serialize_struct(
+            "VoicemailError",
+            if matches!(self, Self::Status(_)) {
+                3
+            } else {
+                2
+            },
+        )?;
         s.serialize_field("kind", self.kind())?;
+        if let Self::Status(status) = self {
+            s.serialize_field("status", status)?;
+        }
         s.serialize_field("message", &self.to_string())?;
         s.end()
     }
@@ -150,6 +160,9 @@ pub(crate) fn route(api: &reqwest::Url, segments: &[&str]) -> reqwest::Url {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Session {
+    // Editing an account can keep the same ID while changing its credentials'
+    // destination. A token or box ID belongs only to the original binding.
+    owner: Mailbox,
     pub(crate) jwt: String,
     pub(crate) extension_id: String,
     pub(crate) tenant_id: String,
@@ -176,6 +189,40 @@ struct MeReply {
     role: String,
     #[serde(default)]
     calling_country: Option<String>,
+    // An older PBX may not advertise seat capabilities. Preserve discovery
+    // through the existing endpoints in that case.
+    seat: Option<Vec<String>>,
+    acting_extension: Option<String>,
+    tenant_id: Option<String>,
+}
+
+/// A small, account-scoped view of /me. No credentials, mailbox IDs or
+/// unrelated permissions are sent to the webview.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountInfo {
+    country: Option<String>,
+    voicemail: Option<bool>,
+    visual_voicemail: Option<bool>,
+    messaging: Option<bool>,
+}
+
+impl MeReply {
+    fn capabilities(&self, session: &Session) -> AccountInfo {
+        let mut info = AccountInfo::default();
+        if self.acting_extension.as_ref() != Some(&session.extension_id)
+            || self.tenant_id.as_ref() != Some(&session.tenant_id)
+        {
+            return info;
+        }
+        if let Some(seat) = &self.seat {
+            let has = |key: &str| seat.iter().any(|s| s == key);
+            info.voicemail = Some(has("voicemail"));
+            info.visual_voicemail = Some(has("voicemail") && has("voicemail.visual"));
+            info.messaging = Some(has("messaging.sms"));
+        }
+        info
+    }
 }
 
 fn normalize_country(raw: &str) -> Option<String> {
@@ -186,6 +233,7 @@ fn normalize_country(raw: &str) -> Option<String> {
 #[derive(Deserialize)]
 struct BoxReply {
     id: String,
+    enabled: Option<bool>,
 }
 
 /// Sessions per account, shared by every voicemail command.
@@ -227,11 +275,12 @@ impl VoicemailState {
         }
     }
 
-    fn cached(&self, account_id: &str) -> Option<Session> {
+    fn cached(&self, mailbox: &Mailbox) -> Option<Session> {
         self.sessions
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .get(account_id)
+            .get(&mailbox.account_id)
+            .filter(|s| &s.owner == mailbox)
             .cloned()
     }
 
@@ -275,6 +324,7 @@ impl VoicemailState {
         }
         let login: LoginReply = reply.json().await.map_err(|_| VoicemailError::Malformed)?;
         Ok(Session {
+            owner: mailbox.clone(),
             jwt: login.token,
             extension_id: login.extension_id,
             tenant_id: login.tenant_id,
@@ -289,7 +339,7 @@ impl VoicemailState {
         mailbox: &Mailbox,
         password: &str,
     ) -> Result<Session, VoicemailError> {
-        if let Some(session) = self.cached(&mailbox.account_id) {
+        if let Some(session) = self.cached(mailbox) {
             return Ok(session);
         }
         let session = self.login(api, mailbox, password).await?;
@@ -329,10 +379,18 @@ impl VoicemailState {
     async fn box_id(&self, mailbox: &Mailbox, password: &str) -> Result<String, VoicemailError> {
         if let Some(Session {
             box_id: Some(id), ..
-        }) = self.cached(&mailbox.account_id)
+        }) = self.cached(mailbox)
         {
             return Ok(id);
         }
+        self.lookup_box(mailbox, password).await
+    }
+
+    async fn lookup_box(
+        &self,
+        mailbox: &Mailbox,
+        password: &str,
+    ) -> Result<String, VoicemailError> {
         let reply = self
             .send(mailbox, password, &|http, api, session| {
                 http.get(route(
@@ -354,11 +412,18 @@ impl VoicemailState {
             s => return Err(status_error(s)),
         }
         let vbox: BoxReply = reply.json().await.map_err(|_| VoicemailError::Malformed)?;
+        if vbox.enabled == Some(false) {
+            return Err(VoicemailError::NoMailbox);
+        }
+        if vbox.id.trim().is_empty() {
+            return Err(VoicemailError::Malformed);
+        }
         if let Some(session) = self
             .sessions
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get_mut(&mailbox.account_id)
+            .filter(|s| &s.owner == mailbox)
         {
             session.box_id = Some(vbox.id.clone());
         }
@@ -371,11 +436,11 @@ impl VoicemailState {
     /// null, and only for an admin, of `calling/settings` (admin-only, so a
     /// seat never makes the call and never draws a 403). `None` means the PBX
     /// did not say: the caller keeps the device region.
-    pub async fn calling_country(
+    pub async fn account_info(
         &self,
         mailbox: &Mailbox,
         password: &str,
-    ) -> Result<Option<String>, VoicemailError> {
+    ) -> Result<AccountInfo, VoicemailError> {
         let reply = self
             .send(mailbox, password, &|http, api, session| {
                 http.get(route(api, &["api", "v1", "me"]))
@@ -386,11 +451,33 @@ impl VoicemailState {
             return Err(status_error(reply.status()));
         }
         let me: MeReply = reply.json().await.map_err(|_| VoicemailError::Malformed)?;
-        if let Some(country) = me.calling_country.as_deref().and_then(normalize_country) {
-            return Ok(Some(country));
+        let session = self.cached(mailbox).ok_or(VoicemailError::NotBound)?;
+        let mut info = me.capabilities(&session);
+        info.country = me.calling_country.as_deref().and_then(normalize_country);
+        if info.visual_voicemail == Some(true) {
+            // Check configuration without fetching messages. A failed login
+            // or interrupted connection is not evidence of a disabled box.
+            if matches!(
+                self.lookup_box(mailbox, password).await,
+                Err(VoicemailError::NoMailbox)
+            ) {
+                info.voicemail = Some(false);
+                info.visual_voicemail = Some(false);
+                if let Some(current) = self
+                    .sessions
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get_mut(&mailbox.account_id)
+                    .filter(|s| &s.owner == mailbox)
+                {
+                    current.box_id = None;
+                }
+            }
         }
-        if !matches!(me.role.as_str(), "tenant_admin" | "admin" | "superadmin") {
-            return Ok(None);
+        if info.country.is_some()
+            || !matches!(me.role.as_str(), "tenant_admin" | "admin" | "superadmin")
+        {
+            return Ok(info);
         }
         let reply = self
             .send(mailbox, password, &|http, api, session| {
@@ -410,12 +497,13 @@ impl VoicemailState {
             .await?;
         match reply.status() {
             s if s.is_success() => {}
-            reqwest::StatusCode::FORBIDDEN => return Ok(None),
+            reqwest::StatusCode::FORBIDDEN => return Ok(info),
             s => return Err(status_error(s)),
         }
         let settings: CallingCountryReply =
             reply.json().await.map_err(|_| VoicemailError::Malformed)?;
-        Ok(normalize_country(&settings.country))
+        info.country = normalize_country(&settings.country);
+        Ok(info)
     }
 
     /// The mailbox's messages as the PBX orders them (newest first).
@@ -425,20 +513,36 @@ impl VoicemailState {
         password: &str,
     ) -> Result<Vec<Message>, VoicemailError> {
         let box_id = self.box_id(mailbox, password).await?;
-        let reply = self
-            .send(mailbox, password, &|http, api, session| {
-                let mut url = route(
-                    api,
-                    &["api", "v1", "voicemail", "boxes", &box_id, "messages"],
-                );
-                url.query_pairs_mut().append_pair("limit", "100");
-                http.get(url).bearer_auth(&session.jwt)
-            })
-            .await?;
+        let mut reply = self.list_box(mailbox, password, &box_id).await?;
+        if reply.status() == reqwest::StatusCode::NOT_FOUND {
+            // A mailbox can be replaced while a client stays signed in.
+            // Re-resolve once and retry only if the extension now has a different box.
+            let current = self.lookup_box(mailbox, password).await?;
+            if current != box_id {
+                reply = self.list_box(mailbox, password, &current).await?;
+            }
+        }
         if !reply.status().is_success() {
             return Err(status_error(reply.status()));
         }
         reply.json().await.map_err(|_| VoicemailError::Malformed)
+    }
+
+    async fn list_box(
+        &self,
+        mailbox: &Mailbox,
+        password: &str,
+        box_id: &str,
+    ) -> Result<reqwest::Response, VoicemailError> {
+        self.send(mailbox, password, &|http, api, session| {
+            let mut url = route(
+                api,
+                &["api", "v1", "voicemail", "boxes", box_id, "messages"],
+            );
+            url.query_pairs_mut().append_pair("limit", "100");
+            http.get(url).bearer_auth(&session.jwt)
+        })
+        .await
     }
 
     pub async fn mark_read(
@@ -833,9 +937,10 @@ mod tests {
         let hits = Arc::new(Mutex::new(0usize));
         let stub = Stub::start(country_pbx(me, hits.clone())).await;
         let country = VoicemailState::new()
-            .calling_country(&mailbox(&stub), "pw")
+            .account_info(&mailbox(&stub), "pw")
             .await
-            .unwrap();
+            .unwrap()
+            .country;
         let n = *hits.lock().unwrap();
         (country, n)
     }
@@ -860,6 +965,110 @@ mod tests {
         assert_eq!((country, settings), (None, 0));
         let (country, settings) = country_for(r#"{"role":"user"}"#).await;
         assert_eq!((country, settings), (None, 0));
+    }
+
+    #[tokio::test]
+    async fn account_info_distinguishes_unknown_disabled_and_managed_features() {
+        for (me, code, body, expected) in [
+            (r#"{"role":"user"}"#, 200, "{}", (None, None, None)),
+            (
+                r#"{"tenant_id":"other","acting_extension":"ext-1","seat":[]}"#,
+                200,
+                "{}",
+                (None, None, None),
+            ),
+            (
+                r#"{"tenant_id":"t-1","acting_extension":"ext-1","seat":[]}"#,
+                200,
+                "{}",
+                (Some(false), Some(false), Some(false)),
+            ),
+            (
+                r#"{"tenant_id":"t-1","acting_extension":"ext-1","seat":["voicemail","messaging.sms"]}"#,
+                200,
+                "{}",
+                (Some(true), Some(false), Some(true)),
+            ),
+            (
+                r#"{"tenant_id":"t-1","acting_extension":"ext-1","seat":["voicemail","voicemail.visual"]}"#,
+                200,
+                r#"{"id":"b","enabled":true}"#,
+                (Some(true), Some(true), Some(false)),
+            ),
+            (
+                r#"{"tenant_id":"t-1","acting_extension":"ext-1","seat":["voicemail","voicemail.visual"]}"#,
+                200,
+                r#"{"id":"b","enabled":false}"#,
+                (Some(false), Some(false), Some(false)),
+            ),
+            (
+                r#"{"tenant_id":"t-1","acting_extension":"ext-1","seat":["voicemail","voicemail.visual"]}"#,
+                404,
+                "{}",
+                (Some(false), Some(false), Some(false)),
+            ),
+            (
+                r#"{"tenant_id":"t-1","acting_extension":"ext-1","seat":["voicemail","voicemail.visual"]}"#,
+                503,
+                "{}",
+                (Some(true), Some(true), Some(false)),
+            ),
+        ] {
+            let pass = test_password();
+            let inner = pbx(&["token"], pass.clone());
+            let stub = Stub::start(Arc::new(move |req| match req.path.as_str() {
+                "/api/v1/me" => json(200, me),
+                "/api/v1/extensions/ext-1/voicemail" => json(code, body),
+                _ => inner(req),
+            }))
+            .await;
+            let info = VoicemailState::new()
+                .account_info(&mailbox(&stub), &pass)
+                .await
+                .unwrap();
+            assert_eq!(
+                (info.voicemail, info.visual_voicemail, info.messaging),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn changing_the_api_origin_under_the_same_id_cannot_reuse_the_previous_session() {
+        let pass = test_password();
+        let first = Stub::start(pbx(&["old"], pass.clone())).await;
+        let second = Stub::start(pbx(&["new"], pass.clone())).await;
+        let vm = VoicemailState::new();
+        vm.list(&mailbox(&first), &pass).await.unwrap();
+        vm.list(&mailbox(&second), &pass).await.unwrap();
+        let requests = second.seen.lock().unwrap();
+        assert_eq!(requests[0].path, "/api/v1/auth/extension-login");
+        assert!(requests
+            .iter()
+            .all(|req| req.authorization.as_deref() != Some("Bearer old")));
+    }
+
+    #[tokio::test]
+    async fn replaced_mailbox_gets_resolved_again_on_a_missing_message_list() {
+        let pass = test_password();
+        let inner = pbx(&["token"], pass.clone());
+        let lookup = std::sync::atomic::AtomicBool::new(false);
+        let stub = Stub::start(Arc::new(move |req| match req.path.as_str() {
+            "/api/v1/extensions/ext-1/voicemail"
+                if lookup.swap(true, std::sync::atomic::Ordering::SeqCst) =>
+            {
+                json(200, r#"{"id":"b2","enabled":true}"#)
+            }
+            "/api/v1/voicemail/boxes/b1/messages?limit=100" => json(404, "{}"),
+            "/api/v1/voicemail/boxes/b2/messages?limit=100" => json(200, "[]"),
+            _ => inner(req),
+        }))
+        .await;
+        let result = VoicemailState::new()
+            .list(&mailbox(&stub), &pass)
+            .await
+            .unwrap();
+        assert!(result.is_empty());
     }
 
     #[tokio::test]

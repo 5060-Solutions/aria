@@ -8,7 +8,7 @@ import GraphicEqIcon from "@mui/icons-material/GraphicEq";
 import SettingsIcon from "@mui/icons-material/Settings";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
-import { mailboxFor } from "../../utils/voicemail";
+import { useAccountServices } from "../../hooks/usePbxAccountInfo";
 import { showMessagesNav } from "../../utils/messaging";
 import { unreadConversations, useMessagingStore } from "../../stores/messagingStore";
 import { showRecordingsNav } from "../../utils/recordings";
@@ -66,16 +66,16 @@ export function NavRail() {
   const voicemail = useAppStore((s) => s.voicemail);
   const callHistory = useAppStore((s) => s.callHistory);
   const theme = useTheme();
-  const hasMailbox = mailboxFor(accounts.find((a) => a.id === activeAccountId)) !== null;
+  const services = useAccountServices();
   const hasRecordings = showRecordingsNav(callHistory, accounts);
   const newVoicemail = activeAccountId ? voicemail[activeAccountId]?.newMessages ?? 0 : 0;
   const texting = useMessagingStore((s) => (activeAccountId ? s.byAccount[activeAccountId] : undefined));
   const readAt = useMessagingStore((s) => s.readAt);
   const newTexts = unreadConversations(texting, readAt);
-  const hasMessages = hasMailbox && showMessagesNav(texting);
+  const hasMessages = services.messaging && showMessagesNav(texting);
   const items = navItems.filter(
     (item) =>
-      (item.id !== "voicemail" || hasMailbox) &&
+      (item.id !== "voicemail" || services.visualVoicemail) &&
       (item.id !== "messages" || hasMessages) &&
       (item.id !== "recordings" || hasRecordings),
   );

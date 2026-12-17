@@ -712,3 +712,35 @@ async fn a_new_account_id_that_is_already_taken_is_refused_before_redeeming() {
     assert_eq!(r.map(|(l, _)| l), Err(ProvisionError::AccountIdInUse));
     assert!(stub.methods().is_empty(), "the link must not be used up");
 }
+
+#[test]
+fn setup_links_separate_the_hosted_api_from_the_issuer_only_for_the_exact_origin() {
+    for (host, expected) in [
+        ("provision.ariaroute.com", "https://api.ariaroute.com"),
+        ("PROVISION.ARIAROUTE.COM:443", "https://api.ariaroute.com"),
+        (
+            "provision.ariaroute.com:8443",
+            "https://provision.ariaroute.com:8443",
+        ),
+        (
+            "provision.ariaroute.com.example.org",
+            "https://provision.ariaroute.com.example.org",
+        ),
+        (
+            "provision.customer.invalid",
+            "https://provision.customer.invalid",
+        ),
+        ("api.ariaroute.com", "https://api.ariaroute.com"),
+    ] {
+        let url = validate_redeem_url(&format!("https://{host}/provision/softphone/token"), false)
+            .unwrap();
+        let issuer = server_host(&url);
+        assert_eq!(account_api_origin(&url), expected);
+        assert_eq!(server_host(&url), issuer);
+    }
+    assert!(validate_redeem_url(
+        "https://user@provision.ariaroute.com/provision/softphone/token",
+        false
+    )
+    .is_err());
+}

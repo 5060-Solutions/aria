@@ -24,6 +24,7 @@ export interface VoicemailMessage {
 export interface VoicemailError {
   kind: "invalidUrl" | "unauthorized" | "noMailbox" | "network" | "status" | "malformed" | "noPassword" | "notBound";
   message: string;
+  status?: number;
 }
 
 export function isVoicemailError(e: unknown): e is VoicemailError {

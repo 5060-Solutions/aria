@@ -1,3 +1,5 @@
+import { useAccountServices } from "../../hooks/usePbxAccountInfo";
+import { sameMailbox, serviceProblem } from "../../utils/pbxServices";
 import { useEffect, useMemo, useState } from "react";
 import {
   Badge,
@@ -57,10 +59,13 @@ export function Messages() {
   const contacts = useAppStore((s) => s.contacts);
   const defaultCountry = useAppStore((s) => s.defaultCountry);
   const account = accounts.find((a) => a.id === activeAccountId);
-  const mailbox = useMemo(() => messagingMailboxFor(account), [account]);
+  const { messaging, pending } = useAccountServices();
+  const mailbox = useMemo(() => messaging ? messagingMailboxFor(account) : null, [account, messaging]);
+  const showSettings = () => useAppStore.getState().setCurrentView("settings");
   const people = useDirectoryPeople(account?.id);
 
-  const entry = useMessagingStore((s) => (mailbox ? s.byAccount[mailbox.accountId] : undefined));
+  const cached = useMessagingStore((s) => (mailbox ? s.byAccount[mailbox.accountId] : undefined));
+  const entry = sameMailbox(cached?.mailbox, mailbox) ? cached : undefined;
   const readAt = useMessagingStore((s) => s.readAt);
   const refresh = useMessagingStore((s) => s.refresh);
 
@@ -124,6 +129,8 @@ export function Messages() {
     </Box>
   );
 
+  if (pending) return <Box sx={{ m: "auto" }}><CircularProgress size={24} /></Box>;
+
   if (!mailbox || !account) {
     return <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>{notice(t("messages.noNumbers"))}</Box>;
   }
@@ -134,12 +141,13 @@ export function Messages() {
 
   const inboxError = inbox ? entry?.inboxErrors[inbox.did_id] : undefined;
   const error = entry?.error ?? inboxError;
-  const errorText =
-    error?.kind === "unauthorized" || error?.kind === "noPassword"
-      ? t("messages.signInFailed")
-      : error
-        ? `${t("messages.loadFailed")} ${error.message}`
-        : "";
+  const problem = serviceProblem(error);
+  const errorText = problem === "unavailable" || problem === "noMailbox"
+    ? t("messages.unavailable")
+    : t(`accountServices.${problem}`);
+  const action = problem === "address" || problem === "signIn"
+    ? { label: t("accountServices.settings"), onClick: showSettings }
+    : { label: t("messages.retry"), onClick: () => void refresh(mailbox) };
 
   const row = (c: Conversation) => {
     const unread = isUnread(c, readAt[`${mailbox.accountId}|${inbox?.did_id}|${c.remote_number}`], entry?.baseline ?? "");
@@ -225,7 +233,7 @@ export function Messages() {
       )}
 
       {error ? (
-        notice(errorText, { label: t("messages.retry"), onClick: () => void refresh(mailbox) })
+        notice(errorText, action)
       ) : !entry?.loaded ? (
         <Box sx={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
           <CircularProgress size={28} />

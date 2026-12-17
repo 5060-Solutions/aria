@@ -30,7 +30,7 @@ import { useCallMove } from "./hooks/useCallMove";
 import { useFocusDnd } from "./hooks/useFocusDnd";
 import { useHeadsetControl } from "./hooks/useHeadsetControl";
 import { useLiveCaptions } from "./hooks/useLiveCaptions";
-import { usePbxCountry } from "./hooks/usePbxCountry";
+import { usePbxAccountInfo } from "./hooks/usePbxAccountInfo";
 import { provisionFlow } from "./components/provision/provisionApi";
 import i18n from "./i18n";
 import { notifyError } from "./stores/toastStore";
@@ -68,7 +68,7 @@ function MainApp() {
   useHeadsetControl();
   useFocusDnd();
   useLiveCaptions();
-  usePbxCountry();
+  usePbxAccountInfo();
 
   const directSipEnabled = useAppStore((s) => s.directSipEnabled);
   useEffect(() => {

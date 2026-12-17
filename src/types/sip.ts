@@ -140,7 +140,7 @@ export interface SipAccount {
   provisionedFrom?: string;
   /**
    * The Aria PBX REST API (`https://host[:port]`) for visual voicemail. Set
-   * from the setup link's origin, or by hand in Advanced; unset means the
+   * by one-click setup or in account settings. Without this address the
    * voicemail button dials the mailbox instead.
    */
   pbxApiUrl?: string;

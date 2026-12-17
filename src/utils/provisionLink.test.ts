@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isProvisionLink, parseProvisionLink } from "./provisionLink";
+import { isProvisionLink, parseProvisionLink, restoredPbxApiUrl } from "./provisionLink";
 import { deepLinkTarget } from "./deepLink";
 
 const REDEEM = "https://api.ariaroute.com/provision/softphone/tok_ABC123";
@@ -125,5 +125,21 @@ describe("isProvisionLink", () => {
 
   it("is never mistaken for a dial target", () => {
     expect(deepLinkTarget(link(REDEEM))).toBeNull();
+  });
+});
+
+describe("upgrading account API addresses", () => {
+  const issuer = "provision.ariaroute.com";
+  const old = "https://" + issuer;
+  it("repairs the previous hosted setup default without changing the issuer", () => {
+    expect(restoredPbxApiUrl(issuer, old)).toBe("https://api.ariaroute.com");
+    expect(restoredPbxApiUrl(issuer, old + "/")).toBe("https://api.ariaroute.com");
+  });
+  it("preserves manual accounts, custom origins and explicit overrides", () => {
+    expect(restoredPbxApiUrl(undefined, old)).toBe(old);
+    expect(restoredPbxApiUrl("self.example", old)).toBe(old);
+    for (const value of [undefined, "", old + ":8443", old + ".example", old + "/custom", "https://pbx.example", "https://api.ariaroute.com"]) {
+      expect(restoredPbxApiUrl(issuer, value)).toBe(value);
+    }
   });
 });

@@ -18,6 +18,7 @@ import type {
   VoicemailStatus,
   TransferStatus,
 } from "../types/sip";
+import { restoredPbxApiUrl } from "../utils/provisionLink";
 import type { ConnectionReport, RetryPlan } from "../types/connection";
 import { storeCredential, getCredential, deleteCredential } from "../utils/credentials";
 import { log } from "../utils/log";
@@ -844,7 +845,12 @@ function fromStoredAccount(stored: StoredAccount): SipAccount {
   } else if (srtpMode === ("dtls" as string)) {
     srtpMode = "disabled";
   }
-  return { ...stored, srtpMode, password: "" };
+  return {
+    ...stored,
+    pbxApiUrl: restoredPbxApiUrl(stored.provisionedFrom, stored.pbxApiUrl),
+    srtpMode,
+    password: "",
+  };
 }
 
 function loadAccounts(): StoredAccountData {

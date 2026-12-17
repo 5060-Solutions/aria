@@ -1,3 +1,5 @@
+import { useAccountServices } from "../../hooks/usePbxAccountInfo";
+import { sameMailbox, serviceProblem } from "../../utils/pbxServices";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchUiStore } from "../../stores/searchStore";
 import {
@@ -74,9 +76,12 @@ export function Voicemail() {
   const people = useDirectoryPeople();
   const defaultCountry = useAppStore((s) => s.defaultCountry);
   const account = accounts.find((a) => a.id === activeAccountId);
-  const mailbox = useMemo(() => mailboxFor(account), [account]);
+  const { visualVoicemail, pending } = useAccountServices();
+  const mailbox = useMemo(() => visualVoicemail ? mailboxFor(account) : null, [account, visualVoicemail]);
+  const showSettings = () => useAppStore.getState().setCurrentView("settings");
 
-  const entry = useVoicemailStore((s) => (mailbox ? s.byAccount[mailbox.accountId] : undefined));
+  const cached = useVoicemailStore((s) => (mailbox ? s.byAccount[mailbox.accountId] : undefined));
+  const entry = sameMailbox(cached?.mailbox, mailbox) ? cached : undefined;
   const refresh = useVoicemailStore((s) => s.refresh);
   const markRead = useVoicemailStore((s) => s.markRead);
   const remove = useVoicemailStore((s) => s.remove);
@@ -274,15 +279,16 @@ export function Voicemail() {
   );
 
   const errorNotice = (error: VoicemailError) => {
-    const text =
-      error.kind === "noMailbox"
-        ? t("voicemail.noMailbox")
-        : error.kind === "unauthorized" || error.kind === "noPassword"
-          ? t("voicemail.signInFailed")
-          : `${t("voicemail.loadFailed")} ${error.message}`;
-    const retry = error.kind === "noMailbox" || !mailbox ? undefined : { label: t("voicemail.retry"), onClick: () => void refresh(mailbox) };
-    return notice(text, retry);
+    const problem = serviceProblem(error);
+    if (problem === "noMailbox" || !mailbox) return notice(t("voicemail.noMailbox"));
+    if (problem === "unavailable") return notice(t("voicemail.unavailable"));
+    if (problem === "signIn" || problem === "address") {
+      return notice(t(`accountServices.${problem}`), { label: t("accountServices.settings"), onClick: showSettings });
+    }
+    return notice(t(`accountServices.${problem}`), { label: t("voicemail.retry"), onClick: () => void refresh(mailbox) });
   };
+
+  if (pending) return <Box sx={{ m: "auto" }}><CircularProgress size={24} /></Box>;
 
   if (!mailbox || !account) {
     // Only reachable if the active account changed under an open view.

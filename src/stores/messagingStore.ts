@@ -1,3 +1,4 @@
+import { sameMailbox } from "../utils/pbxServices";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { log } from "../utils/log";
@@ -129,7 +130,7 @@ function baselineFor(accountId: string): string {
 
 /** Refreshes in flight per account, and those asked for meanwhile. */
 const running = new Map<string, Promise<void>>();
-const again = new Set<string>();
+const again = new Map<string, Mailbox>();
 /** The newest thread load per thread: an older one finishing later is dropped. */
 const threadGeneration = new Map<string, number>();
 /** The notification just raised, for a click that arrives as the window gaining focus. */
@@ -140,7 +141,8 @@ const NOTICE_WINDOW_MS = 30_000;
 export const useMessagingStore = create<MessagingStoreState>((set, get) => {
   const patch = (accountId: string, mailbox: Mailbox, change: (a: AccountMessaging) => Partial<AccountMessaging>) =>
     set((s) => {
-      const current = s.byAccount[accountId] ?? blank(mailbox, baselineFor(accountId));
+      const prior = s.byAccount[accountId];
+      const current = sameMailbox(prior?.mailbox, mailbox) ? prior : blank(mailbox, baselineFor(accountId));
       return { byAccount: { ...s.byAccount, [accountId]: { ...current, mailbox, ...change(current) } } };
     });
 
@@ -156,6 +158,7 @@ export const useMessagingStore = create<MessagingStoreState>((set, get) => {
         inboxes.map((i) => invoke<Conversation[]>("messaging_conversations", { mailbox, didId: i.did_id })),
       );
       const before = get().byAccount[id];
+      if (!sameMailbox(before?.mailbox, mailbox)) return;
       const conversations: Record<string, Conversation[]> = {};
       const inboxErrors: Record<string, MessagingError> = {};
       inboxes.forEach((inbox, n) => {
@@ -177,7 +180,9 @@ export const useMessagingStore = create<MessagingStoreState>((set, get) => {
     } catch (e) {
       const error = asError(e);
       log.warn("[messaging] load failed:", error.kind, error.message);
-      patch(id, mailbox, () => ({ loading: false, loaded: true, error }));
+      if (sameMailbox(get().byAccount[id]?.mailbox, mailbox)) {
+        patch(id, mailbox, () => ({ loading: false, loaded: true, error }));
+      }
     }
   };
 
@@ -211,14 +216,16 @@ export const useMessagingStore = create<MessagingStoreState>((set, get) => {
       const id = mailbox.accountId;
       const current = running.get(id);
       if (current) {
-        again.add(id);
+        again.set(id, mailbox);
         return current;
       }
       const run = (async () => {
-        do {
+        let next: Mailbox | undefined = mailbox;
+        while (next) {
           again.delete(id);
-          await reload(mailbox);
-        } while (again.has(id));
+          await reload(next);
+          next = again.get(id);
+        }
       })().finally(() => running.delete(id));
       running.set(id, run);
       return run;

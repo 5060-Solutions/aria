@@ -1,3 +1,4 @@
+import { serviceProblem } from "../../utils/pbxServices";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, CircularProgress, IconButton, Link, TextField, Tooltip, Typography, alpha, useTheme } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -162,7 +163,7 @@ export function Thread({ mailbox, account, inbox, number, onBack }: ThreadProps)
   const { body, attachment, sending } = draft;
   const [uploading, setUploading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ReturnType<typeof serviceProblem> | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -170,7 +171,7 @@ export function Thread({ mailbox, account, inbox, number, onBack }: ThreadProps)
     () =>
       loadThread(mailbox, inbox.did_id, number)
         .then(() => setLoadError(null))
-        .catch((e) => setLoadError(messagingErrorText(e))),
+        .catch((e) => setLoadError(serviceProblem(e))),
     [loadThread, mailbox, inbox.did_id, number],
   );
 
@@ -262,7 +263,9 @@ export function Thread({ mailbox, account, inbox, number, onBack }: ThreadProps)
       </Box>
 
       <Box sx={{ flex: 1, overflow: "auto", px: 2, py: 1, display: "flex", flexDirection: "column", gap: 1 }}>
-        {loadError && <Alert severity="error">{t("messages.loadFailed")} {loadError}</Alert>}
+        {loadError && <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => void reload()}>{t("messages.retry")}</Button>}>
+          {t(`accountServices.${loadError === "noMailbox" ? "unavailable" : loadError}`)}
+        </Alert>}
         {!thread && !loadError && <CircularProgress size={24} sx={{ alignSelf: "center", mt: 4 }} />}
         {thread && messages.length === 0 && (
           <Typography variant="body2" sx={{ color: "text.secondary", textAlign: "center", mt: 4 }}>

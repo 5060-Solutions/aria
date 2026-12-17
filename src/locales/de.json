@@ -564,11 +564,21 @@
     "narrowband": "Dieser Anruf wurde mit 8 kHz übertragen, daher ist das Transkript ungenauer.",
     "close": "Schließen"
   },
+  "accountServices": {
+    "settings": "Einstellungen öffnen",
+    "signIn": "Anmeldung fehlgeschlagen. Prüfe die Zugangsdaten in den Kontoeinstellungen.",
+    "address": "Der Kontodienst wurde nicht gefunden. Prüfe in den Einstellungen die Adresse der Aria-PBX-API.",
+    "connection": "Keine Verbindung. Prüfe die Verbindung und versuche es erneut.",
+    "busy": "Zu viele Anfragen. Bitte warte einen Moment und versuche es erneut.",
+    "temporary": "Der Dienst ist vorübergehend nicht verfügbar. Versuche es gleich noch einmal.",
+    "unavailable": "Für dieses Konto ist der Dienst nicht verfügbar."
+  },
   "voicemail": {
+    "unavailable": "Für diese Nebenstelle ist die visuelle Mailbox nicht aktiviert.",
     "title": "Mailbox",
     "refresh": "Aktualisieren",
     "empty": "Keine Nachrichten in der Mailbox.",
-    "noMailbox": "Diese Nebenstelle hat keine Mailbox auf der PBX.",
+    "noMailbox": "Für diese Nebenstelle ist keine Mailbox eingerichtet.",
     "loadFailed": "Die Mailbox konnte nicht geladen werden.",
     "signInFailed": "Die PBX hat das Passwort dieser Nebenstelle nicht akzeptiert.",
     "retry": "Erneut versuchen",
@@ -592,6 +602,7 @@
     "transcribedHere": "Auf diesem Gerät transkribiert"
   },
   "messages": {
+    "unavailable": "Für diese Nebenstelle sind Textnachrichten nicht aktiviert.",
     "title": "Nachrichten",
     "newConversation": "Neue Nachricht",
     "refresh": "Aktualisieren",
