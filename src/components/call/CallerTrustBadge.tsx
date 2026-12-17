@@ -29,7 +29,10 @@ export function CallerTrustBadge({
       variant={callerTrustVariant(trust)}
       color={callerTrustColor(trust)}
       label={label}
-      sx={{ borderRadius: "8px", flexShrink: 0 }}
+      sx={{
+        borderRadius: "8px", maxWidth: "100%", height: "auto", minHeight: 24,
+        "& .MuiChip-label": { whiteSpace: "normal", textAlign: "center", py: 0.25 },
+      }}
     />
   );
 }

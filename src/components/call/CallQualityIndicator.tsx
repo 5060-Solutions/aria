@@ -121,6 +121,7 @@ export function CallQualityIndicator({ reading }: { reading: CallHealthReading |
             px: 1.2,
             py: 0.3,
             borderRadius: "12px",
+            minHeight: 24,
             font: "inherit",
             cursor: "pointer",
             bgcolor: alpha(color, 0.1),

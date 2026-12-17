@@ -73,10 +73,10 @@ export function DialerButton({ digit, letters, onPress, onLongPress }: DialerBut
       >
         <Box
           sx={{
-            fontSize: "1.7rem",
+            fontSize: "min(1.7rem, calc(var(--dial-key, 76px) * 0.54))",
             fontWeight: 300,
             lineHeight: 1.1,
-            fontFamily: '"Google Sans", sans-serif',
+            fontFamily: "inherit",
           }}
         >
           {digit}

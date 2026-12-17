@@ -54,7 +54,7 @@ export function VideoView({ callId }: { callId: string }) {
   if (status?.paused || (!receiving && !stream)) return null;
   return (
     <Box sx={{
-      minHeight: 0, position: "relative", overflow: "hidden", width: "100%", flex: "1 1 0",
+      minHeight: 128, position: "relative", overflow: "hidden", width: "100%", flex: "1 1 0",
       borderRadius: "16px", bgcolor: "#10151b", color: "#e1eaf4", maxHeight: "52vh",
     }}>
       {receiving && status?.session && status.codec && (

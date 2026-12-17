@@ -99,7 +99,7 @@ AI Voice comes with the [official desktop app](https://github.com/5060-Solutions
 
 ### Video calls
 
-Turn on **Settings → Video calling** on desktop. Start a **Video call** from the dialer or choose **Add video** while you’re talking. Preview your camera privately, then confirm. Sharing starts once the other person accepts video.
+In desktop **Settings**, enable **Video calling**. In the [searchable menu](docs/desktop-calling.md#find-a-setting), it’s under **Calls & video**. Start a **Video call** from the dialer or choose **Add video** while you’re talking. Preview your camera privately, then confirm. Sharing starts once the other person accepts video.
 
 <p align="center">
   <picture>
@@ -269,7 +269,7 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
       </picture>
     </td>
     <td width="44%">
-      Record any call with one click, or turn on auto-record per account. Aria transcribes recordings with speaker labels and summarizes them into a headline and the points that matter, entirely on your computer. You download the models in Settings when you want them; nothing is uploaded.
+      Choose <b>Record</b> in the call controls or under <b>More</b>. You can also turn on auto-record for an account. Aria transcribes recordings with speaker labels and summarizes them into a headline and the points that matter, entirely on your computer. Download the models in Settings when you want them. Transcription runs locally.
       <br/><br/>
       <b>Live captions</b> during a call (off by default), <b>follow-ups</b> from a summary (copy the list, add a reminder or send a text), and an optional <b>consent tone</b> when a recording starts.
     </td>
@@ -528,7 +528,7 @@ pnpm tauri build --target universal-apple-darwin  # macOS universal
 pnpm tauri build --features ai-summaries          # on-device transcription and summaries
 ```
 
-Official installers include transcription and call summaries. Download their separate models in **Settings → Transcription** to enable them.
+Official installers include transcription and call summaries. Download their models from **Transcription** in Settings. In the searchable menu, open **Recordings & captions**.
 
 AI Voice uses a proprietary, statically linked component and compiled controls supplied to the official release build. A checkout of this repository builds the rest of Aria without private credentials. To use AI Voice, install the signed release through the normal desktop updater.
 

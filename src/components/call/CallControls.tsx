@@ -2,12 +2,13 @@ import { useState, useEffect } from "react";
 import {
   Box, IconButton, alpha, useTheme, Typography, Dialog, DialogTitle,
   DialogContent, TextField, Button, Popover, List, ListItemButton,
-  ListItemIcon, ListItemText, Divider,
+  ListItemIcon, ListItemText, Divider, ButtonBase, Menu, MenuItem,
 } from "@mui/material";
 import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
 import VideocamOffOutlinedIcon from "@mui/icons-material/VideocamOffOutlined";
 import { openPreview, stopCamera, useVideoStatus, useVideoStore, videoEligible } from "../../video/camera";
 import { useAppLockStore } from "../../stores/appLockStore";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
 import PauseIcon from "@mui/icons-material/Pause";
@@ -51,70 +52,123 @@ interface ControlButtonProps {
   icon: React.ReactNode;
   label: string;
   active?: boolean;
-  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  menuOpen?: boolean;
+  onClick: (anchor: HTMLButtonElement) => void;
 }
 
-function ControlButton({ icon, label, active, onClick }: ControlButtonProps) {
+function ControlButton({ icon, label, active, menuOpen, onClick }: ControlButtonProps) {
   const theme = useTheme();
   return (
-    <Box
+    <ButtonBase
+      onClick={(e) => onClick(e.currentTarget)}
+      aria-label={label}
+      aria-pressed={active}
+      aria-haspopup={menuOpen !== undefined ? "menu" : undefined}
+      aria-expanded={menuOpen}
       sx={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: 0.5,
-        minWidth: 0,
+        flex: 1, minWidth: 0, alignSelf: "stretch", flexDirection: "column", gap: 0.5, py: 0.5,
+        borderRadius: "16px",
+        "&:hover .action-icon": {
+          bgcolor: active ? "primary.light" : alpha(theme.palette.text.primary, 0.13),
+        },
+        "&:active .action-icon": { transform: "scale(0.93)" },
+        "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "primary.main" },
       }}
     >
-      <motion.div whileTap={{ scale: 0.88 }}>
-        <IconButton
-          onClick={onClick}
-          aria-label={label}
-          aria-pressed={active}
-          sx={{
-            // Set by CallScreen, smaller in a short window.
-            width: "var(--call-control, 52px)",
-            height: "var(--call-control, 52px)",
-            borderRadius: "50%",
-            bgcolor: active
-              ? "primary.main"
-              : alpha(theme.palette.text.primary, 0.06),
-            color: active ? "primary.contrastText" : "text.primary",
-            transition: "all 0.15s ease",
-            "&:hover": {
-              bgcolor: active
-                ? "primary.dark"
-                : alpha(theme.palette.text.primary, 0.1),
-            },
-          }}
-        >
-          {icon}
-        </IconButton>
-      </motion.div>
+      <Box
+        component="span"
+        className="action-icon"
+        sx={{
+          width: "var(--call-control)", height: "var(--call-control)", borderRadius: "50%",
+          display: "grid", placeItems: "center", flexShrink: 0,
+          bgcolor: active ? "primary.main" : alpha(theme.palette.text.primary, 0.07),
+          color: active ? "primary.contrastText" : "text.primary",
+          transition: "background-color 150ms, transform 100ms",
+        }}
+      >
+        {icon}
+      </Box>
       <Typography
         variant="caption"
-        noWrap
-        title={label}
-        sx={{
-          fontSize: "0.65rem",
-          lineHeight: 1.3,
-          color: "text.secondary",
-          maxWidth: "100%",
-        }}
+        sx={{ fontWeight: 500, lineHeight: 1.25, color: "text.secondary", overflowWrap: "anywhere" }}
       >
         {label}
       </Typography>
+    </ButtonBase>
+  );
+}
+
+type CallAction = ControlButtonProps & { key: string };
+
+/** Keep the camera and recording stop actions in reach, even on a call
+ * with video, transfer, a second line and a device handoff available. */
+function CallActions({ primary, secondary, compact }: {
+  primary: CallAction[]; secondary: CallAction[]; compact: boolean;
+}) {
+  const { t } = useTranslation();
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const overflow = secondary.length > 3 ? secondary.slice(2) : [];
+  const row = overflow.length ? secondary.slice(0, 2) : secondary;
+  const open = !!anchor && overflow.length > 0;
+  const button = ({ key, ...props }: CallAction) => <ControlButton key={key} {...props} />;
+
+  return (
+    <Box sx={{
+      display: "flex", flexDirection: "column", gap: 0.5,
+      ...(compact && {
+        // Reclaim space for the call without removing call actions.
+        "& > div": { gap: 0.5 },
+        "& button": {
+          flexDirection: "row", px: 0.5, minHeight: 40, borderRadius: "12px", bgcolor: "action.hover",
+          "&:hover": { bgcolor: "action.selected" },
+          "&[aria-pressed=true]": { bgcolor: "primary.main", "& span": { color: "primary.contrastText" } },
+          "&:hover .action-icon, & .action-icon": { width: 18, height: 18, bgcolor: "transparent" },
+          "& svg": { fontSize: 18 },
+        },
+      }),
+    }}>
+      <Box sx={{ display: "flex" }}>{primary.map(button)}</Box>
+      <Box sx={{ display: "flex" }}>
+        {row.map(button)}
+        {overflow.length > 0 && (
+          <ControlButton icon={<MoreHorizIcon />} label={t("call.more")} menuOpen={open} onClick={setAnchor} />
+        )}
+      </Box>
+      <Menu
+        anchorEl={anchor}
+        open={open}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "top", horizontal: "right" }}
+        transformOrigin={{ vertical: "bottom", horizontal: "right" }}
+        slotProps={{
+          list: { "aria-label": t("call.more") },
+          paper: { sx: { width: 220, borderRadius: "16px" } },
+        }}
+      >
+        {overflow.map(({ key, label, icon, onClick }) => (
+          <MenuItem key={key} onClick={() => {
+            setAnchor(null);
+            // The audio picker needs a persistent anchor after the menu closes.
+            if (anchor) onClick(anchor);
+          }}>
+            <ListItemIcon>{icon}</ListItemIcon>
+            <ListItemText>{label}</ListItemText>
+          </MenuItem>
+        ))}
+      </Menu>
     </Box>
   );
 }
 
 interface CallControlsProps {
+  /** Use horizontal labels to leave room for video, captions or DTMF. */
+  compact?: boolean;
   /** The in-call keypad is open (it is part of the call screen's layout, not a popover). */
   keypadOpen: boolean;
   onToggleKeypad: () => void;
 }
 
-export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) {
+export function CallControls({ keypadOpen, onToggleKeypad, compact = keypadOpen }: CallControlsProps) {
   const { t } = useTranslation();
   const activeCall = useAppStore((s) => s.activeCall);
   const video = useVideoStatus(activeCall?.id);
@@ -409,7 +463,7 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
     audioDevices.inputDevices.length > 1 || audioDevices.outputDevices.length > 1
   );
 
-  const controls: (ControlButtonProps & { key: string })[] = [
+  const primary: CallAction[] = [
     {
       key: "mute",
       icon: activeCall.muted ? <MicOffIcon /> : <MicIcon />,
@@ -425,31 +479,26 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
       onClick: onToggleKeypad,
     },
     {
-      key: "audio",
-      icon: <HeadsetMicIcon />,
-      label: t("call.audio"),
-      onClick: (e) => setAudioAnchor(e.currentTarget),
-    },
-    {
       key: "hold",
       icon: activeCall.held ? <PlayArrowIcon /> : <PauseIcon />,
       label: activeCall.held ? t("call.resume") : t("call.hold"),
       active: activeCall.held,
       onClick: handleHold,
     },
-    {
-      key: "record",
-      icon: activeCall.recording ? <StopIcon /> : <FiberManualRecordIcon />,
-      label: activeCall.recording ? t("call.stopRec") : t("call.record"),
-      active: activeCall.recording,
-      onClick: handleRecord,
-    },
   ];
+  const secondary: CallAction[] = [];
+  const record: CallAction = {
+    key: "record",
+    icon: activeCall.recording ? <StopIcon /> : <FiberManualRecordIcon />,
+    label: activeCall.recording ? t("call.stopRec") : t("call.record"),
+    active: activeCall.recording,
+    onClick: handleRecord,
+  };
   const canOfferVideo = videoReady && activeCall.state === "connected" && !isInConference &&
     !activeCall.held && !activeCall.originateId && videoEligible(activeCall.remoteUri) &&
     video && !video.pending && !video.requested && !video.paused && (!video.session || video.canSend);
   if (sharing || canOfferVideo) {
-    controls.splice(1, 0, {
+    secondary.push({
       key: "video",
       icon: sharing ? <VideocamOffOutlinedIcon /> : <VideocamOutlinedIcon />,
       label: t(sharing ? "video.stop" : video?.session ? "video.start" : "video.request"),
@@ -462,68 +511,39 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
       },
     });
   }
+  if (activeCall.recording) secondary.push(record);
+  if (hasMultipleCalls && heldCalls.some((c) => c.id !== activeCall.id)) {
+    secondary.push({
+      key: "swap", icon: <SwapCallsIcon />, label: t("call.swap"), onClick: handleSwap,
+    });
+  }
   if (canAddCall) {
-    controls.push(
-      {
-        key: "add",
-        icon: <AddIcCallIcon />,
-        label: t("call.addCall"),
-        onClick: () => setAddCallDialogOpen(true),
-      },
-      {
-        key: "transfer",
-        icon: <PhoneForwardedIcon />,
-        label: t("call.transfer"),
-        onClick: () => setTransferDialogOpen(true),
-      },
-    );
+    secondary.push({
+      key: "transfer", icon: <PhoneForwardedIcon />, label: t("call.transfer"),
+      onClick: () => setTransferDialogOpen(true),
+    });
+  }
+  if (!activeCall.recording) secondary.push(record);
+  if (canAddCall) {
+    secondary.push({
+      key: "add", icon: <AddIcCallIcon />, label: t("call.addCall"),
+      onClick: () => setAddCallDialogOpen(true),
+    });
     if (moveMailbox) {
-      controls.push({
-        key: "moveTo",
-        icon: <DevicesIcon />,
-        label: t("callMove.moveTo"),
+      secondary.push({
+        key: "moveTo", icon: <DevicesIcon />, label: t("callMove.moveTo"),
         onClick: () => setMoveToOpen(true),
       });
     }
   }
-  if (hasMultipleCalls && heldCalls.length > 0) {
-    controls.push({
-      key: "swap",
-      icon: <SwapCallsIcon />,
-      label: t("call.swap"),
-      onClick: handleSwap,
-    });
-  }
-  // As few rows as fit, each as full as possible: four across for seven or
-  // eight buttons, three for five or six. A short last row is centred rather
-  // than left hanging under the first column.
-  const columns = controls.length <= 4 ? controls.length : controls.length <= 6 ? 3 : 4;
+  secondary.push({
+    key: "audio", icon: <HeadsetMicIcon />, label: t("call.audio"), onClick: setAudioAnchor,
+  });
 
   return (
     <>
-      <Box
-        sx={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 2.5,
-          "@media (max-height: 680px)": { gap: 1.5 },
-        }}
-      >
-        <Box
-          sx={{
-            display: "flex",
-            flexWrap: "wrap",
-            justifyContent: "center",
-            rowGap: 1.5,
-            "@media (max-height: 680px)": { rowGap: 1 },
-          }}
-        >
-          {controls.map(({ key, ...button }) => (
-            <Box key={key} sx={{ width: `${100 / columns}%`, minWidth: 0, px: 0.25 }}>
-              <ControlButton {...button} />
-            </Box>
-          ))}
-        </Box>
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.75, "@media (max-height: 680px)": { gap: 1 } }}>
+        <CallActions key={activeCall.id} primary={primary} secondary={secondary} compact={compact} />
 
         {/* Conference indicator */}
         {isInConference && (
@@ -534,26 +554,21 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
           </Box>
         )}
 
-        <Box sx={{ display: "flex", justifyContent: "center" }}>
-          <motion.div whileTap={{ scale: 0.88 }}>
-            <IconButton
-              onClick={handleHangup}
-              aria-label={t("call.hangUp")}
-              sx={{
-                width: "var(--call-hangup, 64px)",
-                height: "var(--call-hangup, 64px)",
-                borderRadius: "50%",
-                bgcolor: "error.main",
-                color: "#fff",
-                boxShadow: (theme) =>
-                  `0 6px 24px ${alpha(theme.palette.error.main, 0.4)}`,
-                "&:hover": { bgcolor: "error.dark" },
-              }}
-            >
-              <CallEndIcon sx={{ fontSize: 28 }} />
-            </IconButton>
-          </motion.div>
-        </Box>
+        <Button
+          onClick={handleHangup}
+          aria-label={t("call.hangUp")}
+          variant="contained"
+          color="error"
+          disableElevation
+          startIcon={<CallEndIcon />}
+          sx={{
+            alignSelf: "center", minWidth: "56%", borderRadius: "30px", minHeight: 46,
+            fontWeight: 600, color: "error.contrastText",
+            "&.Mui-focusVisible": { outline: "2px solid", outlineOffset: 3, outlineColor: "error.main" },
+          }}
+        >
+          {t("call.hangUp")}
+        </Button>
       </Box>
 
       {/* Audio device picker popover */}
@@ -599,7 +614,7 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
             <List dense disablePadding>
               {audioDevices.inputDevices.map((device) => {
                 const isSelected = selectedInputDevice === device.name
-                  || (!selectedInputDevice && device.isDefault);
+                  || ((!selectedInputDevice || selectedInputDevice === "default") && device.isDefault);
                 return (
                   <ListItemButton
                     key={device.name}
@@ -653,7 +668,7 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
             <List dense disablePadding>
               {audioDevices.outputDevices.map((device) => {
                 const isSelected = selectedOutputDevice === device.name
-                  || (!selectedOutputDevice && device.isDefault);
+                  || ((!selectedOutputDevice || selectedOutputDevice === "default") && device.isDefault);
                 return (
                   <ListItemButton
                     key={device.name}
@@ -688,19 +703,6 @@ export function CallControls({ keypadOpen, onToggleKeypad }: CallControlsProps) 
               })}
             </List>
 
-            <Typography
-              variant="caption"
-              sx={{
-                display: "block",
-                px: 2,
-                pt: 1,
-                pb: 0.5,
-                fontSize: "0.6rem",
-                color: "text.disabled",
-              }}
-            >
-              {t("settings.audioNote")}
-            </Typography>
           </Box>
         )}
       </Popover>

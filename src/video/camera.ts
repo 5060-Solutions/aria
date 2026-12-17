@@ -36,6 +36,16 @@ export function videoEligible(uri: string): boolean {
   } catch { return false; }
 }
 
+// Feedback for a single attempt. A retry or a different call may already
+// have replaced it by the time this timer fires.
+function showNotice(callId: string, key: NonNullable<VideoState["notice"]>["key"]) {
+  const notice = { callId, key };
+  useVideoStore.setState({ notice });
+  setTimeout(() => {
+    if (useVideoStore.getState().notice === notice) useVideoStore.setState({ notice: null });
+  }, 5000);
+}
+
 let generation = 0;
 let approved: { active: boolean; session?: number; started?: boolean } | undefined;
 let stopSending: (() => void) | undefined;
@@ -83,7 +93,7 @@ export async function openPreview(preview: Preview, deviceId?: string) {
       if (generation === current) {
         const { owner } = useVideoStore.getState();
         stopCamera();
-        if (owner) useVideoStore.setState({ notice: { callId: owner, key: "video.stopped" } });
+        if (owner) showNotice(owner, "video.stopped");
         else useVideoStore.setState({ preview, error: true });
       }
     };
@@ -134,7 +144,7 @@ export async function reconcileVideo(next: CallStatus, connected: boolean) {
   if (!approved.active || !connected || next.pending) return;
   if (!next.session || !next.codec || !next.canSend) {
     stopCamera();
-    if (!next.session) useVideoStore.setState({ notice: { callId: owner, key: "video.audioOnly" } });
+    if (!next.session) showNotice(owner, "video.audioOnly");
     return;
   }
   if (approved.started) {
@@ -148,7 +158,7 @@ export async function reconcileVideo(next: CallStatus, connected: boolean) {
   const failure = () => {
     if (current === generation) {
       stopCamera();
-      useVideoStore.setState({ notice: { callId: owner, key: "video.stopped" } });
+      showNotice(owner, "video.stopped");
     }
   };
   try {

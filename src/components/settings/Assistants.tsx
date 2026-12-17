@@ -149,6 +149,7 @@ export function Assistants() {
         </Typography>
         <Switch
           size="small"
+          slotProps={{ input: { "aria-label": t("mcp.enableRead") } }}
           checked={status.enabled}
           disabled={working}
           onChange={(e) =>
@@ -167,12 +168,13 @@ export function Assistants() {
           <Typography variant="body2" sx={{ fontSize: "0.85rem" }}>
             {t("mcp.enableControl")}
           </Typography>
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          <Typography id="mcp-control-note" variant="caption" sx={{ color: "text.secondary" }}>
             {t("mcp.enableControlNote")}
           </Typography>
         </Box>
         <Switch
           size="small"
+          slotProps={{ input: { "aria-label": t("mcp.enableControl"), "aria-describedby": "mcp-control-note" } }}
           checked={status.enabled && status.allowCallControl}
           disabled={!status.enabled || working}
           onChange={(e) =>
@@ -191,7 +193,7 @@ export function Assistants() {
           <Typography variant="body2" sx={{ fontSize: "0.85rem" }}>
             {t("mcp.port")}
           </Typography>
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          <Typography id="mcp-port-note" variant="caption" sx={{ color: "text.secondary" }}>
             {t("mcp.portNote")}
           </Typography>
         </Box>
@@ -211,7 +213,10 @@ export function Assistants() {
               });
             }
           }}
-          slotProps={{ htmlInput: { inputMode: "numeric", style: { width: 72, textAlign: "right" } } }}
+          slotProps={{ htmlInput: {
+            inputMode: "numeric", style: { width: 72, textAlign: "right" },
+            "aria-label": t("mcp.port"), "aria-describedby": "mcp-port-note",
+          } }}
           sx={{ "& .MuiOutlinedInput-root": { borderRadius: "10px" } }}
         />
       </Box>

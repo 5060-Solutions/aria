@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from "react";
 import {
   Box,
   Typography,
-  Switch,
   Button,
   LinearProgress,
   CircularProgress,
@@ -18,6 +17,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranslation } from "react-i18next";
+import { SettingsSwitch } from "./SettingsSwitch";
 import { log } from "../../utils/log";
 
 /** The standard downloads, which are built with transcription. */
@@ -211,22 +211,14 @@ export function Transcription() {
         </Typography>
       )}
 
-      {/* Transcribing a recording is a separate decision from making one, so
-          this is its own opt-in rather than riding on auto-record. */}
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <Box>
-          <Typography variant="body2">{t("transcription.autoTitle")}</Typography>
-          <Typography variant="caption" sx={{ color: "text.disabled" }}>
-            {sttInstalled ? t("transcription.autoNote") : t("transcription.autoNeedsModel")}
-          </Typography>
-        </Box>
-        <Switch
-          checked={autoTranscribe && sttInstalled}
-          disabled={!sttInstalled}
-          onChange={(e) => void toggleAuto(e.target.checked)}
-          size="small"
-        />
-      </Box>
+      <SettingsSwitch
+        id="transcribe-recordings"
+        label={t("transcription.autoTitle")}
+        hint={sttInstalled ? t("transcription.autoNote") : t("transcription.autoNeedsModel")}
+        checked={autoTranscribe && sttInstalled}
+        disabled={!sttInstalled}
+        onChange={(on) => void toggleAuto(on)}
+      />
 
       <Typography variant="subtitle2">{t("transcription.models")}</Typography>
       {models.map((m) => {
@@ -237,7 +229,7 @@ export function Transcription() {
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <Box>
                 <Typography variant="body2">{m.displayName}</Typography>
-                <Typography variant="caption" sx={{ color: "text.disabled" }}>
+                <Typography variant="caption" sx={{ color: "text.secondary" }}>
                   {(m.kind === "llm" ? t("transcription.kindSummaries") : t("transcription.kindSpeech")) +
                     " · " +
                     humanBytes(m.sizeBytes)}
@@ -285,7 +277,7 @@ export function Transcription() {
         {t("transcription.transcripts")}
       </Typography>
       {insights.length === 0 ? (
-        <Typography variant="caption" sx={{ color: "text.disabled" }}>
+        <Typography variant="caption" sx={{ color: "text.secondary" }}>
           {t("transcription.noTranscripts")}
         </Typography>
       ) : (
@@ -309,7 +301,7 @@ export function Transcription() {
               }}
             >
               <Typography variant="body2">{formatTimestamp(row.createdAt)}</Typography>
-              <Typography variant="caption" sx={{ color: "text.disabled" }}>
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>
                 {row.durationSecs}s{row.status !== "complete" ? ` · ${row.status}` : ""}
               </Typography>
             </Box>
@@ -336,7 +328,7 @@ export function Transcription() {
           {/* An 8 kHz call is materially less accurate, and the user has to be
               told rather than left to wonder why the text is rough. */}
           {open?.narrowband && (
-            <Typography variant="caption" sx={{ color: "text.disabled", display: "block", mb: 1 }}>
+            <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mb: 1 }}>
               {t("transcription.narrowband")}
             </Typography>
           )}

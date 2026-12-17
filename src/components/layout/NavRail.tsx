@@ -103,13 +103,14 @@ export function NavRail() {
       {items.map(({ id, icon: Icon, labelKey }) => {
         const active = currentView === id;
         const label = t(labelKey);
+        const count = id === "voicemail" ? newVoicemail : id === "messages" ? newTexts : 0;
         return (
           <Tooltip key={id} title={label} placement="right">
             {/* One button for the icon and the word under it: the label used
                 to be plain text, so clicking it did nothing. */}
             <ButtonBase
               onClick={() => setCurrentView(id)}
-              aria-label={label}
+              aria-label={count ? `${label} (${count})` : label}
               aria-current={active ? "page" : undefined}
               focusRipple
               sx={{
@@ -147,7 +148,7 @@ export function NavRail() {
                 }}
               >
                 <Badge
-                  badgeContent={id === "voicemail" ? newVoicemail : id === "messages" ? newTexts : 0}
+                  badgeContent={count || undefined}
                   color="error"
                   max={99}
                   overlap="circular"

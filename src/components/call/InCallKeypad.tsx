@@ -8,32 +8,21 @@ interface InCallKeypadProps {
   onDigit: (digit: string) => void;
 }
 
-/**
- * The DTMF keypad, in the call screen's own column between the caller and the
- * controls (it used to float over the call info). It takes the height that is
- * left: the keys are sized from the window, never below 30px, and the grid
- * clips before it pushes the caller or the controls out.
- */
+/** Size all twelve keys from the actual space between the caller and
+ * the call controls. Allow the parent to scroll below the minimum size. */
 export function InCallKeypad({ digits, onDigit }: InCallKeypadProps) {
   return (
     <Box
       data-testid="in-call-keypad"
       sx={{
-        // Window height less the status bar, caller block, digits line and
-        // controls, shared by four rows of keys. The call screen's own
-        // spacing tightens below 680px of height (see callScreenLayout), so
-        // the amount taken off does too.
-        "--dial-key": "clamp(30px, calc((100vh - 520px) / 4), 60px)",
-        "@media (max-height: 680px)": { "--dial-key": "clamp(30px, calc((100vh - 460px) / 4), 56px)" },
+        containerType: "size",
         width: "100%",
-        flex: "1 1 auto",
-        minHeight: 0,
+        flex: "1 0 190px",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
         gap: 0.5,
-        overflow: "hidden",
       }}
     >
       <Typography
@@ -59,12 +48,13 @@ export function InCallKeypad({ digits, onDigit }: InCallKeypadProps) {
       </Typography>
       <Box
         sx={{
-          minHeight: 0,
+          // Digit line (24px), its gap (4px) and three 6px key gaps.
+          "--dial-key": "36px",
+          "@supports (height: 1cqh)": { "--dial-key": "clamp(36px, calc((100cqh - 46px) / 4), 60px)" },
           display: "grid",
           gridTemplateColumns: "repeat(3, var(--dial-key))",
           gap: "6px",
           justifyContent: "center",
-          overflow: "hidden",
         }}
       >
         {KEYPAD_KEYS.map(({ digit, letters }) => (

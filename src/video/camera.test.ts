@@ -31,7 +31,7 @@ describe("camera consent", () => {
     send.mockReturnValue(terminate);
     useVideoStore.setState({ feature: "ready", status: null });
   });
-  afterEach(() => { stopCamera(); vi.unstubAllGlobals(); });
+  afterEach(() => { stopCamera(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
   it("keeps the camera off while disabled or on receipt of a video request", async () => {
     useVideoStore.setState({ feature: "off" });
@@ -85,6 +85,29 @@ describe("camera consent", () => {
     expect(track.stop).toHaveBeenCalled();
     expect(terminate).toHaveBeenCalled();
     expect(useVideoStore.getState().owner).toBeNull();
+  });
+
+  it("clears the audio fallback without hiding a more recent notice or restarting the camera", async () => {
+    vi.useFakeTimers();
+    getUserMedia.mockResolvedValue(device().stream);
+    await openPreview(preview);
+    confirmPreview(preview, "a")?.();
+    await reconcileVideo(state({ session: null }), true);
+    expect(useVideoStore.getState().notice?.key).toBe("video.audioOnly");
+    expect(useVideoStore.getState().owner).toBeNull();
+    vi.advanceTimersByTime(3000);
+
+    const retry = device();
+    getUserMedia.mockResolvedValue(retry.stream);
+    await openPreview(preview);
+    confirmPreview(preview, "a")?.();
+    retry.track.dispatchEvent(new Event("ended"));
+    vi.advanceTimersByTime(3000);
+    expect(useVideoStore.getState().notice?.key).toBe("video.stopped");
+    vi.advanceTimersByTime(3000);
+    expect(useVideoStore.getState().notice).toBeNull();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("refuses emergency numbers and feature codes after URI decoding", () => {

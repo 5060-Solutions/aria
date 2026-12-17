@@ -1,38 +1,57 @@
 import { useRef, useState } from "react";
-import { Box, Button, CircularProgress, Typography, alpha, useTheme } from "@mui/material";
+import {
+  Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  IconButton, Tooltip, Typography, alpha,
+} from "@mui/material";
+import CameraAltOutlinedIcon from "@mui/icons-material/CameraAltOutlined";
 import PersonIcon from "@mui/icons-material/Person";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
 import { useDirectoryStore } from "../../stores/directoryStore";
 import { useAccountDirectory, useActiveMailbox } from "../../hooks/useDirectory";
+import { callerInitials } from "../../utils/callerAvatar";
 import { ownEntry, photoProblem, PHOTO_TYPES } from "../../utils/directory";
 import { errorText } from "../../stores/toastStore";
 import { DirectoryAvatar } from "../contacts/DirectoryAvatar";
 
-/**
- * The signed-in user's photo in the company directory: what coworkers see
- * when this extension calls them. Shown only when the PBX has a directory.
- */
-export function YourPhoto() {
+/** A single profile image. Editing is available only on the active account
+ * and only after its company directory has loaded. */
+export function YourPhoto({ editable = false }: { editable?: boolean }) {
   const { t } = useTranslation();
-  const theme = useTheme();
   const mailbox = useActiveMailbox();
   const account = useAppStore((s) => s.accounts.find((a) => a.id === s.activeAccountId));
   const directory = useAccountDirectory();
   const uploadPhoto = useDirectoryStore((s) => s.uploadPhoto);
   const removePhoto = useDirectoryStore((s) => s.removePhoto);
   const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!mailbox || !account || directory?.status !== "ready") return null;
-  const me = ownEntry(directory.people, account.username, directory.ownExtensionId);
+  const me = mailbox && account && directory?.status === "ready"
+    ? ownEntry(directory.people, account.username, directory.ownExtensionId) : null;
+  const avatar = (size: number) => (
+    <DirectoryAvatar
+      person={me}
+      accountId={account?.id}
+      size={size > 48 ? 192 : 96}
+      alt={t("yourPhoto.title")}
+      sx={{
+        width: size, height: size, fontSize: size * 0.39, fontWeight: 600,
+        bgcolor: (theme) => alpha(theme.palette.primary.main, 0.14), color: "primary.main",
+      }}
+    >
+      {callerInitials(account?.displayName) ?? <PersonIcon />}
+    </DirectoryAvatar>
+  );
+  if (!editable || !mailbox || !account || directory?.status !== "ready") return avatar(36);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
     try {
       await work();
+      setOpen(false);
     } catch (e) {
       setError(t("yourPhoto.failed", { error: errorText(e) }));
     } finally {
@@ -52,69 +71,45 @@ export function YourPhoto() {
   };
 
   return (
-    <Box
-      sx={{
-        mx: 0.5,
-        mb: 1,
-        p: 1.5,
-        borderRadius: "16px",
-        border: `1px solid ${alpha(theme.palette.divider, 0.12)}`,
-        display: "flex",
-        alignItems: "flex-start",
-        gap: 1.5,
-      }}
-    >
-      <DirectoryAvatar
-        person={me}
-        size={192}
-        alt={t("yourPhoto.title")}
-        sx={{ width: 48, height: 48, bgcolor: alpha(theme.palette.primary.main, 0.12), color: "primary.main" }}
-      >
-        <PersonIcon />
-      </DirectoryAvatar>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography id="your-photo-title" variant="body2" sx={{ fontWeight: 500 }}>
-          {t("yourPhoto.title")}
-        </Typography>
-        <Typography
-          variant="caption"
-          role={error ? "alert" : undefined}
-          sx={{ color: error ? "error.main" : "text.secondary", display: "block", lineHeight: 1.3 }}
-        >
-          {error ?? t("yourPhoto.hint")}
-        </Typography>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
-          <input
-            ref={input}
-            type="file"
-            accept={PHOTO_TYPES.join(",")}
-            hidden
-            aria-labelledby="your-photo-title"
-            onChange={(e) => picked(e.target.files?.[0])}
-          />
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={busy}
-            onClick={() => input.current?.click()}
-            sx={{ textTransform: "none", borderRadius: "10px", flexShrink: 0 }}
+    <>
+      <Box sx={{ position: "relative", p: 0.25 }}>
+        {avatar(40)}
+        <Tooltip title={t("settings.menu.editPhoto")}>
+          <IconButton
+            aria-label={t("settings.menu.editPhoto")}
+            onClick={() => { setError(null); setOpen(true); }}
+            sx={{ position: "absolute", inset: 0 }}
           >
-            {me?.photo ? t("yourPhoto.change") : t("yourPhoto.upload")}
-          </Button>
-          {me?.photo && (
-            <Button
-              size="small"
-              color="error"
-              disabled={busy}
-              onClick={() => void run(() => removePhoto(mailbox))}
-              sx={{ textTransform: "none", borderRadius: "10px", flexShrink: 0 }}
-            >
-              {t("yourPhoto.remove")}
-            </Button>
-          )}
-          {busy && <CircularProgress size={18} aria-label={t("yourPhoto.saving")} />}
-        </Box>
+            <CameraAltOutlinedIcon sx={{
+              position: "absolute", bottom: 0, right: 0, p: "3px", fontSize: 19, borderRadius: "50%",
+              bgcolor: "primary.main", color: "primary.contrastText",
+            }} />
+          </IconButton>
+        </Tooltip>
       </Box>
-    </Box>
+      <Dialog open={open} onClose={() => !busy && setOpen(false)} aria-labelledby="your-photo-title">
+        <DialogTitle id="your-photo-title">{t("yourPhoto.title")}</DialogTitle>
+        <DialogContent sx={{ display: "flex", alignItems: "center", gap: 2, flexDirection: "column" }}>
+          {avatar(88)}
+          <Typography variant="body2" color="text.secondary">{t("yourPhoto.hint")}</Typography>
+          {error && <Typography role="alert" color="error" variant="body2">{error}</Typography>}
+          <input ref={input} type="file" accept={PHOTO_TYPES.join(",")} hidden
+            aria-labelledby="your-photo-title" onChange={(e) => picked(e.target.files?.[0])} />
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+            <Button variant="outlined" disabled={busy} onClick={() => input.current?.click()} sx={{ px: 2, py: 0.75 }}>
+              {me?.photo ? t("yourPhoto.change") : t("yourPhoto.upload")}
+            </Button>
+            {me?.photo && (
+              <Button color="error" disabled={busy} onClick={() => void run(() => removePhoto(mailbox))}
+                sx={{ px: 1.5, py: 0.75 }}>{t("yourPhoto.remove")}</Button>
+            )}
+            {busy && <CircularProgress size={18} aria-label={t("yourPhoto.saving")} />}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={busy} onClick={() => setOpen(false)}>{t("common.close")}</Button>
+        </DialogActions>
+      </Dialog>
+    </>
   );
 }
