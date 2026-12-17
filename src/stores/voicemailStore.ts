@@ -12,6 +12,8 @@ export interface MailboxState {
   mailbox: Mailbox;
   messages: VoicemailMessage[];
   loading: boolean;
+  /** Stays with an in-flight refresh when a read or delete updates the list. */
+  refreshId?: symbol;
   /** The last failure; cleared by a refresh that succeeds. */
   error: VoicemailError | null;
   /** Whether a load has ever finished, so an empty list is not a spinner. */
@@ -59,20 +61,34 @@ export const useVoicemailStore = create<VoicemailStoreState>((set, get) => ({
   refresh: async (mailbox) => {
     const id = mailbox.accountId;
     const cached = get().byAccount[id];
+    const refreshId = Symbol();
     const pending: MailboxState = {
       ...(sameMailbox(cached?.mailbox, mailbox) ? cached : { messages: [], error: null, loaded: false }),
       mailbox,
       loading: true,
+      refreshId,
     };
     set((s) => ({ byAccount: { ...s.byAccount, [id]: pending } }));
     const finish = (result: Partial<MailboxState>) => set((s) => {
       // Another reload, a lost permission or an account change wins.
-      if (s.byAccount[id] !== pending) return s;
-      return { byAccount: { ...s.byAccount, [id]: { ...pending, ...result, loading: false, loaded: true } } };
+      const current = s.byAccount[id];
+      if (current?.refreshId !== refreshId) return s;
+      const next = { ...current, ...result, loading: false, loaded: true };
+      delete next.refreshId;
+      if (result.messages && current.messages !== pending.messages) {
+        // The server snapshot can predate successful local writes. Preserve
+        // those changes while still accepting newly arrived messages.
+        const before = new Map(pending.messages.map((m) => [m.id, m]));
+        const after = new Map(current.messages.map((m) => [m.id, m]));
+        next.messages = result.messages
+          .filter((m) => !before.has(m.id) || after.has(m.id))
+          .map((m) => before.get(m.id)?.read === false && after.get(m.id)?.read ? { ...m, read: true } : m);
+      }
+      return { byAccount: { ...s.byAccount, [id]: next } };
     });
     try {
       await ensureBound(mailbox);
-      if (get().byAccount[id] !== pending) return;
+      if (get().byAccount[id]?.refreshId !== refreshId) return;
       const messages = await invoke<VoicemailMessage[]>("voicemail_list", { mailbox });
       finish({ messages, error: null });
     } catch (e) {

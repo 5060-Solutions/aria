@@ -88,6 +88,25 @@ describe("voicemail after reconfiguring the same account", () => {
     expect(current.messages.map((m) => m.id)).toEqual(["fresh"]);
   });
 
+  it("finishes a refresh without undoing reads or deletes made while waiting", async () => {
+    const box = mailbox("same");
+    const { refresh, markRead, remove } = useVoicemailStore.getState();
+    const old = [message("kept"), message("gone")];
+    invoke.mockResolvedValueOnce(old);
+    await refresh(box);
+    let complete!: (messages: VoicemailMessage[]) => void;
+    invoke.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    const loading = refresh(box);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    await markRead(box, "kept");
+    await remove(box, "gone");
+    complete([...old, message("new")]);
+    await loading;
+    const entry = useVoicemailStore.getState().byAccount.same;
+    expect(entry.loading).toBe(false);
+    expect(entry.messages).toEqual([{ ...message("kept"), read: true }, message("new")]);
+  });
+
   it("clears a removed mailbox but preserves messages through a brief outage", async () => {
     const { refresh } = useVoicemailStore.getState();
     const box = mailbox("same");
