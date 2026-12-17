@@ -18,6 +18,23 @@ Open **Settings** and type part of a label, such as “microphone”, “noise�
 
 On 0.8.13 these controls are on one Settings page. Search and the grouped menu are in the newer layout.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/desktop-settings-menu-dark.webp" />
+    <img src="images/desktop-settings-menu-light.webp" alt="Settings with the search field above Accounts, Calling and App" width="226" />
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/desktop-active-call-dark.webp" />
+    <img src="images/desktop-active-call-light.webp" alt="Connected call with two rows of controls and a separate Hang up button" width="226" />
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/desktop-more-dark.webp" />
+    <img src="images/desktop-more-light.webp" alt="More menu with Record, Add Call, Move to and Audio" width="226" />
+  </picture>
+</p>
+
 ## During a call
 
 **Mute**, **Keypad** and **Hold** stay in the first row. Use **More** for actions that don’t fit in the second row, including **Record**, **Add Call** and **Audio**. Audio device changes apply to the next call. When recording or sharing your camera, the controls to stop them stay visible. **Hang up** stays at the bottom even when you open the keypad.
