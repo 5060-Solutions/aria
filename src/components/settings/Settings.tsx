@@ -129,10 +129,16 @@ export function Settings() {
     },
     {
       id: "recordings", group: "calling", title: t("settings.menu.recordings"),
-      icon: <RecordVoiceOverOutlined fontSize="inherit" />, content: <RecordingSettings />,
-      terms: [t("captions.enable"), t("captions.includeMine"), t("settings.callRecordings"), t("recordings.openFolder"),
-        t("transcription.autoTitle"), t("transcription.transcripts"), t("transcription.kindSpeech"),
-        t("transcription.kindSummaries"), t("transcription.models"), t("transcription.download")],
+      icon: <RecordVoiceOverOutlined fontSize="inherit" />,
+      content: (section) => <RecordingSettings initial={section} />,
+      terms: [
+        t("captions.enable"), t("captions.includeMine"), t("settings.callRecordings"), t("recordings.openFolder"),
+        { id: "transcripts", label: t("transcription.transcripts"), terms: [] },
+        { id: "models", label: t("transcription.models"), terms: [
+          t("transcription.autoTitle"), t("transcription.kindSpeech"), t("transcription.kindSummaries"),
+          t("transcription.download"),
+        ] },
+      ],
     },
     {
       id: "headset", group: "calling", title: t("settings.menu.headset"),

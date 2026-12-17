@@ -230,6 +230,7 @@
       "privacy": "Confidentialité",
       "dnd": "Ne pas déranger (DND)",
       "headphones": "Écouteurs",
+      "general": "Général",
       "codecs": "Codecs",
       "switchAccount": "Changer de compte"
     },
@@ -557,6 +558,7 @@
     "download": "Télécharger",
     "cancel": "Annuler",
     "transcripts": "Transcriptions",
+    "deleteTitle": "Supprimer cette transcription ?",
     "noTranscripts": "Aucune transcription pour l'instant.",
     "noSpeech": "Aucune parole reconnue dans cet appel.",
     "narrowband": "Cet appel a été transmis à 8 kHz ; la transcription est donc moins précise.",
@@ -851,7 +853,7 @@
   },
   "captions": {
     "enable": "Sous-titres en direct",
-    "enableHint": "Sous-titre votre interlocuteur sur l'écran d'appel avec le modèle vocal de l'appareil de la Transcription. Rien n'est enregistré. Désactivé par défaut.",
+    "enableHint": "Affiche les paroles de votre interlocuteur. Téléchargez un modèle vocal dans Modèles. Les sous-titres sont générés sur cet appareil et ne sont pas enregistrés.",
     "includeMine": "Sous-titrer aussi ma voix",
     "includeMineHint": "Sous-titre aussi ce que capte votre micro. Cela transcrit votre propre voix, uniquement sur cet ordinateur. Désactivé par défaut.",
     "notBuiltHint": "Cette version a été créée sans transcription sur l'appareil.",

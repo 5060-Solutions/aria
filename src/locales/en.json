@@ -230,6 +230,7 @@
       "privacy": "Privacy",
       "dnd": "Do Not Disturb (DND)",
       "headphones": "Headphones",
+      "general": "General",
       "codecs": "Codecs",
       "switchAccount": "Change account"
     },
@@ -557,6 +558,7 @@
     "download": "Download",
     "cancel": "Cancel",
     "transcripts": "Transcripts",
+    "deleteTitle": "Delete this transcript?",
     "noTranscripts": "No transcripts yet.",
     "noSpeech": "No speech was recognised in this call.",
     "narrowband": "This call was carried at 8 kHz, so the transcript is less accurate.",
@@ -851,7 +853,7 @@
   },
   "captions": {
     "enable": "Live captions",
-    "enableHint": "Caption the other person on the call screen, using the on-device speech model from Transcription. Nothing is saved. Off by default.",
+    "enableHint": "Show what the other person says during a call. Download a speech model under Models. Captions run on this device and aren’t saved.",
     "includeMine": "Caption my side too",
     "includeMineHint": "Also caption what your microphone picks up. This transcribes your own voice, on this computer only. Off by default.",
     "notBuiltHint": "This build was made without on-device transcription.",

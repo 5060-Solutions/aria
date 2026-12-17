@@ -13,7 +13,9 @@ Open **Settings** and type part of a label, such as “microphone”, “noise�
 | Microphone, speaker or echo cancellation | **Audio devices** |
 | Optional voice filter in the official app | **AI Voice** |
 | Camera, direct SIP or moving a call | **Calls & video** |
-| Captions, transcripts and models | **Recordings & captions** |
+| Live captions and the recordings folder | **Recordings & captions → General** |
+| Speech and summary models | **Recordings & captions → Models** |
+| Saved transcripts | **Recordings & captions → Transcripts** |
 | Desktop updates and diagnostics | **About & updates** |
 
 On 0.8.13 these controls are on one Settings page. Search and the grouped menu are in the newer layout.

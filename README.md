@@ -528,7 +528,7 @@ pnpm tauri build --target universal-apple-darwin  # macOS universal
 pnpm tauri build --features ai-summaries          # on-device transcription and summaries
 ```
 
-Official installers include transcription and call summaries. Download their models from **Transcription** in Settings. In the searchable menu, open **Recordings & captions**.
+Official installers include transcription and call summaries. Download their models from **Transcription** in Settings. In the searchable menu, open **Recordings & captions → Models**.
 
 AI Voice uses a proprietary, statically linked component and compiled controls supplied to the official release build. A checkout of this repository builds the rest of Aria without private credentials. To use AI Voice, install the signed release through the normal desktop updater.
 

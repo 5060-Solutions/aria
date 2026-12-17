@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Box,
   Typography,
   Button,
   LinearProgress,
+  ListItemButton,
   CircularProgress,
   IconButton,
   Dialog,
@@ -73,10 +74,6 @@ function humanBytes(n: number): string {
   return `${Math.round(n / 1000)} KB`;
 }
 
-function formatTimestamp(epochSeconds: number): string {
-  return new Date(epochSeconds * 1000).toLocaleString();
-}
-
 /**
  * On-device transcription: manage models, opt in, and read past transcripts.
  *
@@ -84,8 +81,12 @@ function formatTimestamp(epochSeconds: number): string {
  * written to disk, so nothing is uploaded and nothing extra happens during a
  * call.
  */
-export function Transcription() {
-  const { t } = useTranslation();
+export function Transcription({ view }: { view: "models" | "transcripts" }) {
+  const { t, i18n } = useTranslation();
+  const dateTime = useMemo(() => new Intl.DateTimeFormat(i18n.language, {
+    dateStyle: "medium", timeStyle: "short",
+  }), [i18n.language]);
+  const formatTimestamp = (seconds: number) => dateTime.format(seconds * 1000);
 
   const [supported, setSupported] = useState<boolean | null>(null);
   const [models, setModels] = useState<AiModel[]>([]);
@@ -93,38 +94,45 @@ export function Transcription() {
   const [autoTranscribe, setAutoTranscribe] = useState(false);
   const [insights, setInsights] = useState<AiInsightSummary[]>([]);
   const [open, setOpen] = useState<AiInsight | null>(null);
+  const [removing, setRemoving] = useState<AiInsightSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const sttInstalled = models.some((m) => m.kind === "stt" && m.installed);
 
   const refresh = useCallback(async () => {
     try {
-      const [m, a, i] = await Promise.all([
-        invoke<AiModel[]>("ai_models"),
-        invoke<boolean>("ai_auto_transcribe"),
-        invoke<AiInsightSummary[]>("ai_insights", { limit: 100, offset: 0 }),
-      ]);
-      setModels(m);
-      setAutoTranscribe(a);
-      setInsights(i);
+      // Reading past calls is separate from changing a download preference.
+      if (view === "transcripts") {
+        setInsights(await invoke<AiInsightSummary[]>("ai_insights", { limit: 100, offset: 0 }));
+      } else {
+        const [m, a] = await Promise.all([
+          invoke<AiModel[]>("ai_models"),
+          invoke<boolean>("ai_auto_transcribe"),
+        ]);
+        setModels(m);
+        setAutoTranscribe(a);
+      }
     } catch (e) {
       setError(String(e));
     }
-  }, []);
+  }, [view]);
 
   useEffect(() => {
+    let cancelled = false;
     invoke<boolean>("ai_available")
       .then((ok) => {
+        if (cancelled) return;
         setSupported(ok);
         if (ok) void refresh();
       })
-      .catch(() => setSupported(false));
+      .catch(() => { if (!cancelled) setSupported(false); });
+    return () => { cancelled = true; };
   }, [refresh]);
 
   // Downloads report progress by polling rather than pushing, so this is the
   // UI's own timer. It stops as soon as nothing is in flight.
   useEffect(() => {
-    if (!supported) return;
+    if (!supported || view !== "models") return;
     const pending = models.filter((m) => !m.installed);
     if (pending.length === 0) return;
 
@@ -146,7 +154,7 @@ export function Transcription() {
       })();
     }, 1000);
     return () => clearInterval(timer);
-  }, [supported, models, refresh]);
+  }, [supported, models, refresh, view]);
 
   const toggleAuto = async (on: boolean) => {
     setAutoTranscribe(on);
@@ -199,128 +207,140 @@ export function Transcription() {
     );
   }
 
-  return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2, p: 1 }}>
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
-        {t("transcription.intro")}
-      </Typography>
-
-      {error && (
-        <Typography variant="body2" color="error">
-          {error}
+  if (view === "models") {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, pt: 1 }}>
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          {t("transcription.intro")}
         </Typography>
-      )}
 
-      <SettingsSwitch
-        id="transcribe-recordings"
-        label={t("transcription.autoTitle")}
-        hint={sttInstalled ? t("transcription.autoNote") : t("transcription.autoNeedsModel")}
-        checked={autoTranscribe && sttInstalled}
-        disabled={!sttInstalled}
-        onChange={(on) => void toggleAuto(on)}
-      />
+        {error && (
+          <Typography variant="body2" color="error">
+            {error}
+          </Typography>
+        )}
 
-      <Typography variant="subtitle2">{t("transcription.models")}</Typography>
-      {models.map((m) => {
-        const p = progress[m.id];
-        const downloading = p && (p.state === "downloading" || p.state === "queued" || p.state === "verifying");
-        return (
-          <Box key={m.id} sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <Box>
-                <Typography variant="body2">{m.displayName}</Typography>
-                <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                  {(m.kind === "llm" ? t("transcription.kindSummaries") : t("transcription.kindSpeech")) +
-                    " · " +
-                    humanBytes(m.sizeBytes)}
-                  {m.unavailableReason ? ` · ${m.unavailableReason}` : ""}
-                </Typography>
+        <SettingsSwitch
+          id="transcribe-recordings"
+          label={t("transcription.autoTitle")}
+          hint={sttInstalled ? t("transcription.autoNote") : t("transcription.autoNeedsModel")}
+          checked={autoTranscribe && sttInstalled}
+          disabled={!sttInstalled}
+          onChange={(on) => void toggleAuto(on)}
+        />
+
+        <Typography variant="subtitle2">{t("transcription.models")}</Typography>
+        {models.map((m) => {
+          const p = progress[m.id];
+          const downloading = p && (p.state === "downloading" || p.state === "queued" || p.state === "verifying");
+          return (
+            <Box key={m.id} sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                  <Typography variant="body2">{m.displayName}</Typography>
+                  <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                    {(m.kind === "llm" ? t("transcription.kindSummaries") : t("transcription.kindSpeech")) +
+                      " · " +
+                      humanBytes(m.sizeBytes)}
+                    {m.unavailableReason ? ` · ${m.unavailableReason}` : ""}
+                  </Typography>
+                </Box>
+                {m.installed ? (
+                  <IconButton size="small" aria-label={`${t("common.delete")} ${m.displayName}`} onClick={() => void deleteModel(m.id)}>
+                    <DeleteIcon fontSize="small" />
+                  </IconButton>
+                ) : downloading ? (
+                  <Button
+                    size="small"
+                    onClick={() => void invoke("ai_cancel_download", { modelId: m.id })}
+                  >
+                    {t("transcription.cancel")}
+                  </Button>
+                ) : (
+                  <Button
+                    size="small"
+                    startIcon={<DownloadIcon />}
+                    disabled={!m.available}
+                    onClick={() => void invoke("ai_start_download", { modelId: m.id })}
+                  >
+                    {t("transcription.download")}
+                  </Button>
+                )}
               </Box>
-              {m.installed ? (
-                <IconButton size="small" onClick={() => void deleteModel(m.id)}>
-                  <DeleteIcon fontSize="small" />
-                </IconButton>
-              ) : downloading ? (
-                <Button
-                  size="small"
-                  onClick={() => void invoke("ai_cancel_download", { modelId: m.id })}
-                >
-                  {t("transcription.cancel")}
-                </Button>
-              ) : (
-                <Button
-                  size="small"
-                  startIcon={<DownloadIcon />}
-                  disabled={!m.available}
-                  onClick={() => void invoke("ai_start_download", { modelId: m.id })}
-                >
-                  {t("transcription.download")}
-                </Button>
+              {downloading && p.totalBytes > 0 && (
+                <LinearProgress
+                  aria-label={m.displayName}
+                  variant="determinate"
+                  value={(p.downloadedBytes / p.totalBytes) * 100}
+                />
+              )}
+              {p?.error && (
+                <Typography variant="caption" color="error">
+                  {p.error}
+                </Typography>
               )}
             </Box>
-            {downloading && p.totalBytes > 0 && (
-              <LinearProgress
-                variant="determinate"
-                value={(p.downloadedBytes / p.totalBytes) * 100}
-              />
-            )}
-            {p?.error && (
-              <Typography variant="caption" color="error">
-                {p.error}
-              </Typography>
-            )}
-          </Box>
-        );
-      })}
+          );
+        })}
+      </Box>
+    );
+  }
 
-      <Typography variant="subtitle2" sx={{ mt: 1 }}>
-        {t("transcription.transcripts")}
-      </Typography>
-      {insights.length === 0 ? (
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 1 }}>
+      {error && <Typography variant="body2" color="error">{error}</Typography>}
+      {insights.length === 0 && !error && (
+        <Typography variant="caption" color="text.secondary">
           {t("transcription.noTranscripts")}
         </Typography>
-      ) : (
-        insights.map((row) => (
-          <Box
-            key={row.callId}
-            sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}
-          >
-            <Box
-              sx={{ cursor: "pointer" }}
-              role="button"
-              tabIndex={0}
-              onClick={() =>
-                void invoke<AiInsight | null>("ai_insight", { callId: row.callId }).then(setOpen)
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  void invoke<AiInsight | null>("ai_insight", { callId: row.callId }).then(setOpen);
-                }
-              }}
-            >
-              <Typography variant="body2">{formatTimestamp(row.createdAt)}</Typography>
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                {row.durationSecs}s{row.status !== "complete" ? ` · ${row.status}` : ""}
-              </Typography>
-            </Box>
-            <IconButton
-              size="small"
-              onClick={() =>
-                void invoke("ai_delete_insight", { callId: row.callId }).then(() => refresh())
-              }
-            >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          </Box>
-        ))
       )}
+      {insights.map((row) => (
+        <Box key={row.callId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+          <ListItemButton
+            component="button"
+            type="button"
+            sx={{ px: 1, py: 0.75, borderRadius: "10px", flexDirection: "column", alignItems: "flex-start" }}
+            onClick={() => {
+              void invoke<AiInsight | null>("ai_insight", { callId: row.callId })
+                .then(setOpen)
+                .catch(e => setError(String(e)));
+            }}
+          >
+            <Typography component="span" variant="body2">{formatTimestamp(row.createdAt)}</Typography>
+            <Typography component="span" variant="caption" color="text.secondary">
+              {Math.floor(row.durationSecs / 60)}:{String(row.durationSecs % 60).padStart(2, "0")}
+              {row.status !== "complete" && ` · ${row.status}`}
+            </Typography>
+          </ListItemButton>
+          <IconButton
+            size="small"
+            color="default"
+            aria-label={`${t("common.delete")} ${formatTimestamp(row.createdAt)}`}
+            onClick={() => setRemoving(row)}
+          >
+            <DeleteIcon fontSize="small" />
+          </IconButton>
+        </Box>
+      ))}
+      <Dialog open={!!removing} onClose={() => setRemoving(null)} aria-labelledby="delete-transcript">
+        <DialogTitle id="delete-transcript">{t("transcription.deleteTitle")}</DialogTitle>
+        <DialogContent>{removing && formatTimestamp(removing.createdAt)}</DialogContent>
+        <DialogActions>
+          <Button autoFocus onClick={() => setRemoving(null)}>{t("common.cancel")}</Button>
+          <Button color="error" onClick={() => {
+            if (!removing) return;
+            void invoke("ai_delete_insight", { callId: removing.callId })
+              .then(() => refresh())
+              .catch(e => setError(String(e)));
+            setRemoving(null);
+          }}>{t("common.delete")}</Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={open !== null} onClose={() => setOpen(null)} fullWidth maxWidth="sm">
         <DialogTitle sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           {open ? formatTimestamp(open.createdAt) : ""}
-          <IconButton size="small" onClick={() => setOpen(null)}>
+          <IconButton size="small" aria-label={t("transcription.close")} onClick={() => setOpen(null)}>
             <CloseIcon fontSize="small" />
           </IconButton>
         </DialogTitle>

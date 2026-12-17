@@ -230,6 +230,7 @@
       "privacy": "Datenschutz",
       "dnd": "Nicht stören (DND)",
       "headphones": "Kopfhörer",
+      "general": "Allgemein",
       "codecs": "Codecs",
       "switchAccount": "Konto wechseln"
     },
@@ -557,6 +558,7 @@
     "download": "Herunterladen",
     "cancel": "Abbrechen",
     "transcripts": "Transkripte",
+    "deleteTitle": "Dieses Transkript löschen?",
     "noTranscripts": "Noch keine Transkripte.",
     "noSpeech": "In diesem Anruf wurde keine Sprache erkannt.",
     "narrowband": "Dieser Anruf wurde mit 8 kHz übertragen, daher ist das Transkript ungenauer.",
@@ -851,7 +853,7 @@
   },
   "captions": {
     "enable": "Live-Untertitel",
-    "enableHint": "Untertitelt die Gegenseite auf dem Anrufbildschirm mit dem Sprachmodell des Geräts aus der Transkription. Es wird nichts gespeichert. Standardmäßig aus.",
+    "enableHint": "Zeigt im Anruf an, was dein Gegenüber sagt. Lade dazu unter Modelle ein Sprachmodell herunter. Untertitel werden auf diesem Gerät erstellt und nicht gespeichert.",
     "includeMine": "Auch meine Seite untertiteln",
     "includeMineHint": "Untertitelt auch, was Ihr Mikrofon aufnimmt. Dabei wird Ihre eigene Stimme transkribiert, nur auf diesem Computer. Standardmäßig aus.",
     "notBuiltHint": "Diese Version wurde ohne Transkription auf dem Gerät erstellt.",

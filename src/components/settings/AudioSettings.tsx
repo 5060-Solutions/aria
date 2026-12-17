@@ -30,7 +30,7 @@ function DevicePicker({ kind, devices, device, onChange }: {
   const { t } = useTranslation();
   const label = t(`settings.${kind}`);
   const defaultDevice = devices.find(d => d.isDefault);
-  const systemLabel = defaultDevice ? `${defaultDevice.name} ${t("settings.default")}` : t("settings.systemDefault");
+  const systemLabel = t("settings.systemDefault");
   const missing = device !== "default" && !devices.some(d => d.name === device);
   const Icon = kind === "microphone" ? MicIcon : VolumeUpIcon;
   return (
@@ -40,12 +40,16 @@ function DevicePicker({ kind, devices, device, onChange }: {
         value={device}
         labelId={`audio-${kind}`}
         label={label}
-        renderValue={value => value === "default" ? systemLabel : value}
+        renderValue={value => value === "default" ? defaultDevice?.name ?? systemLabel : value}
+        title={device === "default" ? systemLabel : device}
         onChange={e => onChange(e.target.value)}
         startAdornment={<Icon sx={{ fontSize: 18, mr: 1, color: "text.secondary" }} />}
         sx={{ borderRadius: "12px", fontSize: "0.875rem", minHeight: 40 }}
       >
-        <MenuItem value="default">{t("settings.systemDefault")}</MenuItem>
+        <MenuItem value="default" sx={{ flexDirection: "column", alignItems: "flex-start" }}>
+          {systemLabel}
+          {defaultDevice && <Typography variant="caption" color="text.secondary">{defaultDevice.name}</Typography>}
+        </MenuItem>
         {missing && <MenuItem value={device} disabled>{device}</MenuItem>}
         {devices.map(d => (
           <MenuItem key={d.name} value={d.name} sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>
