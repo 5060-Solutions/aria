@@ -40,8 +40,8 @@ impl DiagnosticLog {
             account_id: account_id.to_string(),
             direction: MessageDirection::App,
             remote_addr: "aria".to_string(),
-            summary: summary.to_string(),
-            raw: detail.to_string(),
+            summary: redact_meetings(summary),
+            raw: redact_meetings(detail),
             call_id: None,
         }
     }
@@ -66,13 +66,14 @@ pub fn extract_sip_call_id(msg: &str) -> Option<String> {
 ///
 /// Diagnostic traces are rendered in the debug window and written verbatim to
 /// disk by the export commands, and users are encouraged to send them to
-/// support. Two things in a SIP trace are credential-equivalent:
+/// support. Credential material that must stay out of a trace includes:
 ///
 /// * the `response="…"` field of an `Authorization` / `Proxy-Authorization`
 ///   header — a valid digest proof for that nonce, and the input to an offline
 ///   dictionary attack on the SIP password;
 /// * the `inline:` key material of an SDP `a=crypto` line — the SDES-SRTP
-///   master key, which decrypts the call's media.
+///   master key, which decrypts the call's media;
+/// * a meeting passcode or host key inside a SIP destination.
 ///
 /// Everything else (realm, nonce, URIs, tags, codecs) is preserved so the trace
 /// stays useful for debugging.
@@ -95,6 +96,53 @@ pub fn redact_sip(msg: &str) -> String {
         }
     }
 
+    redact_meetings(&out)
+}
+
+/// Meeting gateways accept a numeric id followed by a passcode and/or
+/// host key. A destination can occur repeatedly, including in Digest uri=.
+/// Work on the trace copy only. The exact URI is essential on the wire.
+pub(crate) fn redact_meetings(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    for (at, _) in text.match_indices('@') {
+        let left = &text[start..at];
+        let user = left
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, ':' | '<' | '"' | '@'))
+            .next()
+            .unwrap_or_default();
+        // An equals sign can be part of the passcode itself. Only skip
+        // an attribute prefix before the first digit of the destination.
+        let user = if user.starts_with(|c: char| c.is_ascii_digit() || c == '%') {
+            user
+        } else {
+            user.split_once('=').map_or(user, |(_, value)| value)
+        };
+        let mut prefix = user;
+        while let Some(&c) = prefix.as_bytes().first() {
+            if c.is_ascii_digit() {
+                prefix = &prefix[1..];
+            } else if c == b'%'
+                && prefix.as_bytes().get(1) == Some(&b'3')
+                && prefix.as_bytes().get(2).is_some_and(u8::is_ascii_digit)
+            {
+                prefix = &prefix[3..];
+            } else {
+                break;
+            }
+        }
+        if prefix.len() != user.len()
+            && (prefix.starts_with(['.', '*', '#'])
+                || prefix
+                    .get(..3)
+                    .is_some_and(|s| matches!(s, "%2E" | "%2e" | "%2A" | "%2a" | "%23")))
+        {
+            out.push_str(&text[start..at - prefix.len()]);
+            out.push_str(".REDACTED");
+            start = at;
+        }
+    }
+    out.push_str(&text[start..]);
     out
 }
 
@@ -206,7 +254,7 @@ impl DiagnosticStore {
 
 /// Create a summary line from a SIP message (first line)
 pub fn summarize_sip(msg: &str) -> String {
-    msg.lines().next().unwrap_or("(empty)").to_string()
+    redact_meetings(msg.lines().next().unwrap_or("(empty)"))
 }
 
 /// Get current timestamp in millis
@@ -317,6 +365,32 @@ mod tests {
     fn test_redact_preserves_line_endings_and_length_semantics() {
         let msg = "OPTIONS sip:example.com SIP/2.0\r\nVia: foo\r\n\r\n";
         assert_eq!(redact_sip(msg), msg);
+    }
+
+    #[test]
+    fn meeting_secrets_stay_out_of_summaries_digest_addresses_and_exports() {
+        for user in [
+            "123456789.secret..875643",
+            "123456789.secret==..875643",
+            "1234%2Esecret%2e%2e875643",
+            "%31%32%33%23secret",
+            "123456789*secret",
+        ] {
+            let uri = format!("sips:{user}@gateway.example:5061");
+            let wire=format!("INVITE {uri} SIP/2.0\r\nTo: <{uri}>\r\nAuthorization: Digest uri=\"{uri}\", response=\"abcd\"\r\n");
+            let redacted = redact_sip(&wire);
+            for result in [&redacted, &summarize_sip(&wire)] {
+                assert!(
+                    !result.contains("secret")
+                        && !result.contains("875643")
+                        && !result.contains("abcd")
+                );
+                assert!(result.contains("REDACTED@gateway.example:5061"));
+            }
+            assert_eq!(redacted.matches("REDACTED@gateway.example").count(), 3);
+        }
+        let regular = "INVITE sip:Alice.Sales@example.org SIP/2.0\r\nTo: <sip:111@example.org>\r\n";
+        assert_eq!(redact_sip(regular), regular);
     }
 
     #[test]

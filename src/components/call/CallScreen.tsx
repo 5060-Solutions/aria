@@ -1,3 +1,4 @@
+import { CallerLabel } from "./CallerLabel";
 import { Box, Typography, Avatar, alpha, useTheme, Tooltip } from "@mui/material";
 import LockIcon from "@mui/icons-material/Lock";
 import LockOpenIcon from "@mui/icons-material/LockOpen";
@@ -6,6 +7,8 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
+import { useVideoStatus, useVideoStore } from "../../video/camera";
+import { VideoView } from "../../video/VideoView";
 import { CallControls } from "./CallControls";
 import { InCallKeypad } from "./InCallKeypad";
 import { sipSendDtmf } from "../../hooks/useSip";
@@ -158,6 +161,9 @@ function EncryptionIndicator({
 export function CallScreen() {
   const { t } = useTranslation();
   const activeCall = useAppStore((s) => s.activeCall);
+  const video = useVideoStatus(activeCall?.id);
+  const notice = useVideoStore((s) => s.notice?.callId === activeCall?.id ? s.notice?.key : null);
+  const sharing = useVideoStore((s) => !!activeCall && s.owner === activeCall.id);
   const accounts = useAppStore((s) => s.accounts);
   const contacts = useAppStore((s) => s.contacts);
   const defaultCountry = useAppStore((s) => s.defaultCountry) as CountryCode;
@@ -168,21 +174,19 @@ export function CallScreen() {
   // The company directory's photo for the caller, when no personal contact
   // has the number.
   const people = useDirectoryPeople(activeCall?.accountId);
-  const entry = activeCall ? callerDisplay(activeCall, contacts, defaultCountry, undefined, people).entry : null;
-  const photo = useDirectoryPhoto(entry, 192, activeCall?.accountId);
+  const ownDomain = accounts.find((a) => a.id === activeCall?.accountId)?.domain;
+  const who = activeCall ? callerDisplay(activeCall, contacts, defaultCountry, undefined, people, ownDomain) : null;
+  const photo = useDirectoryPhoto(who?.entry, 192, activeCall?.accountId);
   // Read once a second while the call is up, for the quality indicator.
   const health = useCallHealth(
     activeCall?.id ?? null,
     activeCall?.state === "connected" || activeCall?.state === "held",
   );
 
-  if (!activeCall) return null;
+  if (!activeCall || !who) return null;
   const layout = callLayout(keypadOpen);
   const sentDigits = digitsFor(sent, activeCall.id);
 
-  // A name when one is known, the number underneath; never the SIP host,
-  // which belongs in Diagnostics, not in front of the person on the call.
-  const who = callerDisplay(activeCall, contacts, defaultCountry, undefined, people);
   const comingBack = returningLabelKey(activeCall);
   const cleaned = activeCall.remoteUri.replace(/^sips?:/i, "");
   const initials = callerInitials(who.secondary ? who.primary : null);
@@ -194,6 +198,8 @@ export function CallScreen() {
   const isRinging =
     activeCall.state === "dialing" || activeCall.state === "ringing";
   const isOnHold = activeCall.held;
+  const showVideo = !isOnHold && !video?.paused && !layout.showKeypad && (sharing || !!video?.canReceive);
+  const showAvatar = layout.showAvatar && !showVideo;
   const accountSrtpMode: SrtpMode =
     accounts.find((a) => a.id === activeCall.accountId)?.srtpMode ?? "disabled";
 
@@ -209,6 +215,7 @@ export function CallScreen() {
     <Box
       sx={{
         ...callScreenLayout,
+        ...(showVideo && { gap: 1.25, pt: 1, pb: 1.5 }),
         height: "100%",
         minHeight: 0,
         boxSizing: "border-box",
@@ -233,10 +240,11 @@ export function CallScreen() {
           alignItems: "center",
           justifyContent: "center",
           gap: 1,
-          pt: layout.showAvatar ? "var(--call-avatar-ring)" : 0,
+          pt: showAvatar ? "var(--call-avatar-ring)" : 0,
+          ...(showVideo && { gap: 0.5 }),
         }}
       >
-        {layout.showAvatar && (
+        {showAvatar && (
         <motion.div
           animate={
             isRinging
@@ -279,10 +287,15 @@ export function CallScreen() {
 
         <Typography
           variant="h5"
-          noWrap
+          noWrap={!who.primary.includes("@")}
           title={cleaned}
           sx={{
             maxWidth: "100%",
+            ...(showVideo && { fontSize: "1.05rem" }),
+            ...(who.primary.includes("@") && {
+              overflowWrap: "anywhere", overflow: "hidden", display: "-webkit-box",
+              WebkitBoxOrient: "vertical", WebkitLineClamp: 2,
+            }),
             flexShrink: 0,
             fontWeight: 400,
             color: "text.primary",
@@ -291,11 +304,12 @@ export function CallScreen() {
             "@media (max-height: 680px)": { fontSize: "1.25rem" },
           }}
         >
-          {who.primary}
+          <CallerLabel text={who.primary} />
         </Typography>
-        {who.secondary && (
+        {who.secondary && !showVideo && (
           <Typography
             variant="body2"
+            title={who.secondary}
             noWrap
             sx={{ maxWidth: "100%", flexShrink: 0, color: "text.secondary", mt: -0.5, fontVariantNumeric: "tabular-nums" }}
           >
@@ -312,6 +326,7 @@ export function CallScreen() {
             fontWeight: isConnected ? 500 : 400,
           }}
         >
+          {activeCall.directSip && <>{t("dialer.directSip")} · </>}
           {comingBack
             ? t(comingBack)
             : activeCall.state === "incoming" && activeCall.moveId
@@ -328,6 +343,12 @@ export function CallScreen() {
                 ? t(stateMessageKeys[activeCall.state])
                 : ""}
         </Typography>
+
+        {notice && isConnected && (
+          <Typography role="status" variant="caption" color="text.secondary" align="center">
+            {t(notice)}
+          </Typography>
+        )}
 
         {isConnected && (
           <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", justifyContent: "center", flexShrink: 0 }}>
@@ -357,7 +378,9 @@ export function CallScreen() {
         )}
       </Box>
 
-      {isConnected && layout.showMeter && (
+      {showVideo && <VideoView callId={activeCall.id} />}
+
+      {isConnected && layout.showMeter && !showVideo && (
         <Box sx={{ width: "100%", maxWidth: 280, px: 1, flexShrink: 0 }}>
           <AudioLevelMeter compact />
         </Box>

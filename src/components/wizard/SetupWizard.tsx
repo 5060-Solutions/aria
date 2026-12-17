@@ -584,6 +584,17 @@ export function SetupWizard() {
           >
             {t("wizard.scanQr")}
           </Button>
+          <Button
+            variant="text"
+            disabled={connecting}
+            onClick={() => {
+              useAppStore.getState().setCurrentView("settings");
+              setSetupComplete(true);
+            }}
+            sx={{ textTransform: "none" }}
+          >
+            {t("wizard.continueOffline")}
+          </Button>
         </Box>
       </motion.div>
 

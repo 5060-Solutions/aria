@@ -66,7 +66,24 @@ pub enum SipTransport {
 }
 
 impl SipTransport {
+    /// Registration can fail over after a call starts. Check the actual
+    /// connection, including on the authenticated INVITE and retransmits.
+    pub(super) fn check_target(&self, target: &[u8]) -> Result<(), String> {
+        if target
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"sips:"))
+            && !matches!(self, Self::Tls(_))
+        {
+            return Err("SIPS requires an account connected over TLS".into());
+        }
+        Ok(())
+    }
+
     pub async fn send_to(&self, data: &[u8], addr: SocketAddr) -> Result<(), String> {
+        // The second token is the Request-URI (or a numeric response code).
+        if let Some(target) = data.split(|&b| b == b' ').nth(1) {
+            self.check_target(target)?;
+        }
         // Log outbound SIP message to diagnostics before sending
         if let Some(diag) = self.diagnostic_sender() {
             if let Ok(text) = std::str::from_utf8(data) {
@@ -153,7 +170,13 @@ impl UdpTransport {
             let mut buf = vec![0u8; 65535];
             let mut consecutive_errors = 0u32;
             loop {
-                match recv_socket.recv_from(&mut buf).await {
+                // A retired dialog may never receive another packet. Release
+                // the reader's socket even when its peer stays silent.
+                let packet = tokio::select! {
+                    _ = tx.closed() => break,
+                    packet = recv_socket.recv_from(&mut buf) => packet,
+                };
+                match packet {
                     Ok((len, remote)) => {
                         consecutive_errors = 0;
                         let msg = SipMessage {
@@ -336,7 +359,11 @@ async fn stream_receive_loop<R: AsyncReadExt + Unpin>(
     let mut pending = Vec::new();
 
     loop {
-        match reader.read(&mut buf).await {
+        let read = tokio::select! {
+            _ = tx.closed() => break,
+            read = reader.read(&mut buf) => read,
+        };
+        match read {
             Ok(0) => {
                 log::info!("{} connection closed by remote {}", label, remote);
                 break;

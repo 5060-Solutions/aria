@@ -545,9 +545,7 @@ pub async fn handle_invite_with_replaces(
             .unwrap_or_default()
     };
     let offer = super::builder::request_body(text);
-    let savp_with_key =
-        super::builder::sdp_offers_savp(offer) && super::srtp::parse_sdp_crypto(offer).is_some();
-    if let Some(reason) = super::srtp_policy::refuse_unencrypted(srtp_mode, savp_with_key) {
+    if let Some(reason) = builder::refuse_incoming_offer(offer, srtp_mode) {
         log::warn!("INVITE with Replaces refused: {reason}");
         if let Some(resp) = build_simple_response(text, 488, "Not Acceptable Here") {
             let s = state.read().await;

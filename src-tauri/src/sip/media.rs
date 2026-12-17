@@ -215,10 +215,14 @@ pub fn remote_media(
     let (ip, port) = builder::parse_sdp_connection(sdp)?;
     let addr: SocketAddr = format!("{}:{}", ip, port).parse().ok()?;
     let audio = builder::negotiate_audio(sdp, prefs)?;
+    let key = builder::parse_sdp_crypto(sdp);
+    if builder::sdp_offers_savp(sdp) && key.is_none() {
+        return None;
+    }
     Some(RemoteMedia {
         addr,
         audio,
-        srtp_key: builder::parse_sdp_crypto(sdp),
+        srtp_key: key,
     })
 }
 

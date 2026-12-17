@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { publicHistory } from "../utils/meetingTarget";
 import { parseAppLockIdleMinutes } from "../utils/appLock";
 import type {
   SipAccount,
@@ -140,6 +141,10 @@ interface AppState {
   clearDialInput: () => void;
 
   // Phone number settings
+  videoEnabled: boolean;
+  setVideoEnabled: (enabled: boolean) => void;
+  directSipEnabled: boolean;
+  setDirectSipEnabled: (enabled: boolean) => void;
   defaultCountry: string;
   setDefaultCountry: (country: string) => void;
   /** The company's calling country from the PBX; the default until the person picks one. */
@@ -615,6 +620,21 @@ export const useAppStore = create<AppState>((set, get) => {
     appendDigit: (digit) => set((s) => ({ dialInput: s.dialInput + digit })),
     clearDialInput: () => set({ dialInput: "" }),
 
+    // Opting in reveals video controls. Camera consent is per call.
+    videoEnabled: localStorage.getItem("aria_video_enabled") === "true",
+    setVideoEnabled: (enabled) => {
+      localStorage.setItem("aria_video_enabled", String(enabled));
+      set({ videoEnabled: enabled });
+    },
+
+    // This preference only offers a choice. Every call still defaults to
+    // the provider and an explicit click is required to bypass it.
+    directSipEnabled: localStorage.getItem("aria_direct_sip_enabled") === "true",
+    setDirectSipEnabled: (enabled) => {
+      localStorage.setItem("aria_direct_sip_enabled", String(enabled));
+      set({ directSipEnabled: enabled });
+    },
+
     // Phone number settings
     // A country the person picked wins; else what the PBX said last time;
     // else the device's region.
@@ -637,7 +657,7 @@ export const useAppStore = create<AppState>((set, get) => {
         // backend's event, plus a local fallback when the backend could not be
         // reached), and each report used to add a row.
         const callHistory = [
-          entry,
+          publicHistory(entry),
           ...s.callHistory.filter((e) => e.id !== entry.id),
         ].slice(0, MAX_HISTORY);
         historyStore.save(callHistory);
@@ -974,6 +994,7 @@ function applyHistory(history: CallHistoryEntry[] | null): void {
   useAppStore.setState((s) => {
     const have = new Set(s.callHistory.map((e) => e.id));
     const callHistory = [...s.callHistory, ...(history ?? []).filter((e) => !have.has(e.id))]
+      .map(publicHistory)
       .sort((a, b) => b.startTime - a.startTime)
       .slice(0, MAX_HISTORY);
     return { callHistory };

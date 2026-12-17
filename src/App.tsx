@@ -1,4 +1,6 @@
 import { useMemo, useEffect } from "react";
+import { useVideoCalling } from "./video/useVideoCalling";
+import { VideoDialogs } from "./video/VideoDialogs";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -30,7 +32,8 @@ import { useHeadsetControl } from "./hooks/useHeadsetControl";
 import { useLiveCaptions } from "./hooks/useLiveCaptions";
 import { usePbxCountry } from "./hooks/usePbxCountry";
 import { provisionFlow } from "./components/provision/provisionApi";
-import "./i18n";
+import i18n from "./i18n";
+import { notifyError } from "./stores/toastStore";
 
 const isDebugWindow = getCurrentWebviewWindow().label === "debug";
 
@@ -55,6 +58,7 @@ function MainApp() {
   const setDialInput = useAppStore((s) => s.setDialInput);
   const setCurrentView = useAppStore((s) => s.setCurrentView);
   useSipEvents();
+  useVideoCalling();
   useAutoRegister();
   useNetworkMonitor();
   useAppMenu();
@@ -65,6 +69,17 @@ function MainApp() {
   useFocusDnd();
   useLiveCaptions();
   usePbxCountry();
+
+  const directSipEnabled = useAppStore((s) => s.directSipEnabled);
+  useEffect(() => {
+    let current = true;
+    void invoke("sip_set_direct_enabled", { enabled: directSipEnabled }).catch(() => {
+      if (!current || !directSipEnabled) return;
+      useAppStore.getState().setDirectSipEnabled(false);
+      notifyError(i18n.t("dialer.directUnavailable"));
+    });
+    return () => { current = false; };
+  }, [directSipEnabled]);
 
   // Call history, contacts and read marks are in the encrypted store. Read
   // them once, which also moves over anything still in plain localStorage, and
@@ -114,7 +129,7 @@ function MainApp() {
     });
   }, []);
 
-  // Handle tel:, sip: and aria://provision deep links
+  // Handle tel:, sip:, sips: and aria://provision deep links
   useEffect(() => {
     const handle = (urls: string[]) => {
       for (const url of urls) {
@@ -138,7 +153,7 @@ function MainApp() {
         if (target === null) continue;
         setDialInput(target);
         setCurrentView("dialer");
-        log.info("[DeepLink] Received link, setting dialer to:", target);
+        log.info("[DeepLink] Filled the dialer");
       }
     };
 
@@ -181,6 +196,7 @@ function MainApp() {
       {setupComplete ? <AppShell /> : <SetupWizard />}
       {/* Outside both, so a setup link works on first run too. */}
       <ProvisionLinkDialog />
+      {setupComplete && <VideoDialogs />}
       {/* Likewise: the app menu's About works before setup is done. */}
       <AboutDialog />
       <AppToast />

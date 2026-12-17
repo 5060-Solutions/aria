@@ -224,6 +224,8 @@ pub struct CallFSM {
     /// failed the call's media with "address in use" on Windows (#93).
     /// Dropped when the call ends.
     pub reserved_rtp: Option<crate::sip::media::RtpSockets>,
+    /// Kept separate from voice and never part of a recording or transcript.
+    pub(crate) video: crate::sip::video::Dialog,
     /// The connection address (`c=`) our SDP for this call carries.
     ///
     /// Decided once, when the first offer or answer is built — from a per-call
@@ -293,6 +295,8 @@ pub struct CallFSM {
     /// What the running media session was started against, to tell whether
     /// a later SDP from the far end needs a new session.
     pub remote_media: Option<crate::sip::media::RemoteMedia>,
+    /// The negotiated DTMF format to preserve on a video upgrade.
+    pub telephone_event: Option<(u8, u32)>,
     /// The `o=` session id of every SDP this side sends in the dialog.
     pub sdp_session_id: u64,
     /// The `o=` version of the last SDP this side sent.
@@ -355,6 +359,7 @@ impl CallFSM {
             cseq: 1,
             local_rtp_port,
             reserved_rtp: None,
+            video: Default::default(),
             sdp_public_ip: None,
             remote_rtp_addr: None,
             last_invite_branch: Some(invite_branch.clone()),
@@ -372,6 +377,7 @@ impl CallFSM {
             user_muted: false,
             remote_hold: false,
             remote_media: None,
+            telephone_event: None,
             sdp_session_id,
             // Our INVITE's offer went out as version 1.
             sdp_version: 1,
@@ -399,6 +405,7 @@ impl CallFSM {
             cseq: 1,
             local_rtp_port: params.local_rtp_port,
             reserved_rtp: None,
+            video: Default::default(),
             sdp_public_ip: None,
             remote_rtp_addr: None,
             last_invite_branch: None,
@@ -416,6 +423,7 @@ impl CallFSM {
             user_muted: false,
             remote_hold: false,
             remote_media: None,
+            telephone_event: None,
             sdp_session_id,
             sdp_version: 0,
             last_local_sdp: None,
@@ -609,7 +617,12 @@ impl CallFSM {
     /// The far end's offer asked us to stop sending, or to start again.
     pub fn set_remote_hold(&mut self, held: bool) {
         self.remote_hold = held;
+        self.video.pause(held || self.is_held());
         self.apply_mute();
+    }
+
+    pub(in crate::sip) fn previous_sdp(&self) -> Option<&str> {
+        self.last_local_sdp.as_deref()
     }
 
     /// Give `sdp`, about to be sent in this dialog, the dialog's `o=` session
@@ -700,6 +713,7 @@ impl CallFSM {
                 self.ended_at = Some(Instant::now());
                 // The record lingers for retransmissions; the ports need not.
                 self.reserved_rtp = None;
+                self.video.reset();
             }
         }
         result
@@ -901,6 +915,7 @@ impl CallFSM {
                 connected_at,
                 session_expires,
             } => {
+                self.video.pause(true);
                 self.state = CallState::Held {
                     media,
                     route_set,
@@ -935,6 +950,7 @@ impl CallFSM {
                     connected_at,
                     session_expires,
                 };
+                self.video.pause(self.remote_hold);
                 // Resuming opens the microphone only if the user had not
                 // muted it: hold and mute used to share one flag, so Mute,
                 // Hold, Resume put the user back on the air while the button
@@ -985,6 +1001,7 @@ impl CallFSM {
 
     /// Transition to ended state with cleanup
     pub fn end(&mut self, reason: EndReason) {
+        self.video.reset();
         self.stop_media();
         // Nothing left to retransmit for a call that is over.
         self.pending_2xx = None;

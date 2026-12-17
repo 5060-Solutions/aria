@@ -1,3 +1,4 @@
+import { CallerLabel } from "../call/CallerLabel";
 import { useEffect, useState, useMemo } from "react";
 import { useSearchUiStore, type FocusRequest } from "../../stores/searchStore";
 import {
@@ -34,6 +35,7 @@ import { useAppStore } from "../../stores/appStore";
 import { playRecording, exportCallPcap } from "../../hooks/useSip";
 import { errorText, notifyError } from "../../stores/toastStore";
 import { dialUri } from "../../utils/sipUri";
+import { reviewBeforeDialing } from "../../utils/meetingTarget";
 import { CallTranscript } from "./CallTranscript";
 import { CallerTrustBadge } from "../call/CallerTrustBadge";
 import { parseCallerTrust } from "../../utils/callerTrust";
@@ -82,7 +84,7 @@ function getFlagEmoji(countryCode: string): string {
 }
 
 function getNumberInfo(uri: string, defaultCountry: CountryCode) {
-  const number = uri.replace(/^sip:/, "").split("@")[0];
+  const number = uri.replace(/^sips?:/i, "").split("@")[0];
   // Extensions, star codes and names stay as they are; a valid number reads
   // nationally for the default country and internationally otherwise.
   const formatted = formatDisplayNumber(number, defaultCountry);
@@ -147,15 +149,14 @@ export function CallHistory() {
     });
   }, [i18n.language]);
 
-  const handleCallBack = async (uri: string, name?: string) => {
-    if (!activeAccountId || !activeAccount) {
-      const number = uri.replace(/^sip:/, "").split("@")[0];
-      setDialInput(number);
+  const handleCallBack = async (entry: CallHistoryEntry) => {
+    const { remoteUri: uri, remoteName: name } = entry;
+    if (reviewBeforeDialing(entry) || !activeAccountId || !activeAccount) {
+      setDialInput(uri.replace(/^sip:/i, ""));
       setCurrentView("dialer");
       return;
     }
 
-    const numberInfo = getNumberInfo(uri, defaultCountry);
     const fullUri = dialUri(uri, activeAccount, defaultCountry);
 
     const { placeCall } = await import("../../hooks/useSip");
@@ -164,7 +165,7 @@ export function CallHistory() {
     await placeCall({
       uri: fullUri,
       accountId: activeAccountId,
-      remoteName: name || numberInfo.formatted,
+      remoteName: name,
     }).catch(() => {});
   };
 
@@ -181,9 +182,10 @@ export function CallHistory() {
             defaultCountry,
             t("history.unknownCaller"),
             directories[selectedEntry.accountId]?.people ?? [],
+            accounts.find((a) => a.id === selectedEntry.accountId)?.domain,
           )
         : null,
-    [selectedEntry, contacts, defaultCountry, t, directories],
+    [selectedEntry, contacts, defaultCountry, t, directories, accounts],
   );
 
   return (
@@ -211,7 +213,10 @@ export function CallHistory() {
         <List sx={{ flex: 1, overflow: "auto", px: 1 }}>
           {callHistory.map((entry) => {
             const numberInfo = getNumberInfo(entry.remoteUri, defaultCountry);
-            const who = callerDisplay(entry, contacts, defaultCountry, t("history.unknownCaller"), peopleOf(entry.accountId));
+            const who = callerDisplay(
+              entry, contacts, defaultCountry, t("history.unknownCaller"), peopleOf(entry.accountId),
+              accounts.find((a) => a.id === entry.accountId)?.domain,
+            );
             const trust = parseCallerTrust(entry.callerTrust);
             return (
               <ListItemButton
@@ -244,11 +249,15 @@ export function CallHistory() {
                   </DirectoryAvatar>
                 </ListItemAvatar>
                 <ListItemText
+                  sx={{ minWidth: 0, mr: 1 }}
                   primary={
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <CallIcon_ entry={entry} />
-                      <span style={{ color: entry.missed ? theme.palette.error.main : undefined }}>
-                        {who.primary}
+                      <span
+                        title={who.primary}
+                        style={{ color: entry.missed ? theme.palette.error.main : undefined, overflowWrap: "anywhere" }}
+                      >
+                        <CallerLabel text={who.primary} />
                       </span>
                       {trust && <CallerTrustBadge trust={trust} />}
                       {entry.recordingPath && (
@@ -259,9 +268,10 @@ export function CallHistory() {
                   secondary={
                     <Box
                       component="span"
-                      sx={{ display: "flex", gap: 1, fontSize: "0.8rem" }}
+                      sx={{ display: "flex", flexWrap: "wrap", columnGap: 1, fontSize: "0.8rem" }}
                     >
                       <span>{formatTime(entry.startTime)}</span>
+                      {entry.directSip && <span>· {t("dialer.directSip")}</span>}
                       {!entry.missed && !entry.answeredElsewhere && (
                         <span>
                           &middot; {formatDuration(entry.duration)}
@@ -290,9 +300,10 @@ export function CallHistory() {
                 />
                 <IconButton
                   size="small"
+                  aria-label={reviewBeforeDialing(entry) ? t("history.openDialer") : t("history.callBack")}
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleCallBack(entry.remoteUri, entry.remoteName);
+                    handleCallBack(entry);
                   }}
                   sx={{
                     color: "primary.main",
@@ -341,7 +352,7 @@ export function CallHistory() {
               </Box>
             </DialogTitle>
             <DialogContent dividers>
-              <Box sx={{ textAlign: "center", py: 2 }}>
+              <Box sx={{ textAlign: "center", py: 2, overflowWrap: "anywhere" }}>
                 <DirectoryAvatar
                   person={selectedWho.entry}
                   accountId={selectedEntry.accountId}
@@ -364,11 +375,11 @@ export function CallHistory() {
                       : selectedWho.primary.substring(0, 2).toUpperCase()}
                 </DirectoryAvatar>
                 <Typography variant="h6" sx={{ fontWeight: 600 }}>
-                  {selectedWho.primary}
+                  <CallerLabel text={selectedWho.primary} />
                 </Typography>
                 {selectedWho.secondary && (
                   <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                    {selectedWho.secondary}
+                    <CallerLabel text={selectedWho.secondary} />
                   </Typography>
                 )}
               </Box>
@@ -385,6 +396,7 @@ export function CallHistory() {
                   <Box>
                     <Typography variant="body2" sx={{ fontWeight: 500 }}>
                       {selectedEntry.direction === "outbound" ? t("history.outgoing") : t("history.incomingCall")}
+                      {selectedEntry.directSip && <> · {t("dialer.directSip")}</>}
                       {selectedEntry.missed &&
                         (selectedEntry.missedWhileBusy
                           ? ` · ${t("history.missedWhileBusy")}`
@@ -520,7 +532,7 @@ export function CallHistory() {
               </Box>
             </DialogContent>
             <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
-              {activeAccount && (
+              {activeAccount && !reviewBeforeDialing(selectedEntry) && (
                 <CallFromDeviceMenu
                   target={dialUri(selectedEntry.remoteUri, activeAccount, defaultCountry)}
                   size="medium"
@@ -531,12 +543,12 @@ export function CallHistory() {
                 variant="contained"
                 startIcon={<CallIcon />}
                 onClick={() => {
-                  handleCallBack(selectedEntry.remoteUri, selectedEntry.remoteName);
+                  handleCallBack(selectedEntry);
                   setSelectedEntry(null);
                 }}
                 sx={{ borderRadius: "12px", py: 1.5 }}
               >
-                {t("history.callBack")}
+                {reviewBeforeDialing(selectedEntry) ? t("history.openDialer") : t("history.callBack")}
               </Button>
             </DialogActions>
           </>

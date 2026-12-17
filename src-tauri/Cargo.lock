@@ -253,7 +253,7 @@ dependencies = [
 [[package]]
 name = "aria-ai-core"
 version = "0.1.0"
-source = "git+https://github.com/5060-Solutions/aria-ai-core.git#89d95020828e96b98f3fc3ed5b5edd7744572a12"
+source = "git+https://github.com/5060-Solutions/aria-ai-core.git#0f83f921863b39e0ad993b132353544e277132c7"
 dependencies = [
  "aes-gcm",
  "encoding_rs",
@@ -938,9 +938,9 @@ dependencies = [
 
 [[package]]
 name = "chrono"
-version = "0.4.45"
+version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "js-sys",
@@ -3256,12 +3256,13 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlite-wasm-rs",
  "vcpkg",
 ]
 
@@ -4919,17 +4920,20 @@ dependencies = [
 
 [[package]]
 name = "rtp-engine"
-version = "0.1.0"
-source = "git+https://github.com/5060-Solutions/rtp-engine.git#64e1cdfa94fd60197962f619868fbbbb49494acf"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb8cbbabc6ba380320af3e6217075b67bbe1fbf8a3a4a8f6bb8883a610295c43"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",
  "base64 0.23.1",
+ "bytemuck",
  "chrono",
  "cpal",
  "ctr",
  "hmac 0.13.0",
  "log",
+ "memchr",
  "opusic-c",
  "rand 0.10.5",
  "rubato",
@@ -4959,9 +4963,9 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
  "bitflags",
  "fallible-iterator",
@@ -4969,7 +4973,6 @@ dependencies = [
  "hashlink",
  "libsqlite3-sys",
  "smallvec",
- "sqlite-wasm-rs",
 ]
 
 [[package]]
@@ -5656,9 +5659,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.6.3"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+checksum = "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
 dependencies = [
  "cc",
  "rsqlite-vfs",

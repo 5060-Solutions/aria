@@ -1,0 +1,5 @@
+# Keep the macOS bundle inputs byte-for-byte stable on Windows checkouts.
+*.plist text eol=lf
+*.provisionprofile -text
+# The release workflow runs these under Bash on all three platforms.
+*.sh text eol=lf

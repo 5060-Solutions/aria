@@ -58,6 +58,9 @@ import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
 import SyncIcon from "@mui/icons-material/Sync";
 import CloudIcon from "@mui/icons-material/Cloud";
 import PhoneIphoneIcon from "@mui/icons-material/PhoneIphone";
+import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
+import { useVideoStore } from "../../video/camera";
+import PublicIcon from "@mui/icons-material/Public";
 import LanguageIcon from "@mui/icons-material/Language";
 import SystemUpdateAltIcon from "@mui/icons-material/SystemUpdateAlt";
 import Menu from "@mui/material/Menu";
@@ -179,6 +182,11 @@ const emptyForm: AccountFormData = {
 export function Settings() {
   const { t, i18n } = useTranslation();
   const darkMode = useAppStore((s) => s.darkMode);
+  const videoEnabled = useAppStore((s) => s.videoEnabled);
+  const setVideoEnabled = useAppStore((s) => s.setVideoEnabled);
+  const videoFeature = useVideoStore((s) => s.feature);
+  const directSipEnabled = useAppStore((s) => s.directSipEnabled);
+  const setDirectSipEnabled = useAppStore((s) => s.setDirectSipEnabled);
   const toggleDarkMode = useAppStore((s) => s.toggleDarkMode);
   const accounts = useAppStore((s) => s.accounts);
   const activeAccountId = useAppStore((s) => s.activeAccountId);
@@ -1046,6 +1054,56 @@ export function Settings() {
             />
           </ListItemButton>
           
+          <ListItemButton
+            sx={{ borderRadius: "16px", mb: 0.5 }}
+            onClick={() => setDirectSipEnabled(!directSipEnabled)}
+          >
+            <ListItemIcon sx={{ minWidth: 40 }}>
+              <PublicIcon sx={{ fontSize: 20 }} />
+            </ListItemIcon>
+            <ListItemText
+              primary={t("settings.directSip")}
+              secondary={t("settings.directSipHint")}
+              slotProps={{
+                primary: { sx: { fontSize: "0.9rem" } },
+                secondary: { sx: { fontSize: "0.78rem" } },
+              }}
+            />
+            <Switch
+              edge="end"
+              size="small"
+              checked={directSipEnabled}
+              slotProps={{ input: { "aria-label": t("settings.directSip") } }}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setDirectSipEnabled(e.target.checked)}
+            />
+          </ListItemButton>
+
+          <ListItemButton
+            sx={{ borderRadius: "16px", mb: 0.5 }}
+            onClick={() => setVideoEnabled(!videoEnabled)}
+          >
+            <ListItemIcon sx={{ minWidth: 40 }}>
+              <VideocamOutlinedIcon sx={{ fontSize: 20 }} />
+            </ListItemIcon>
+            <ListItemText
+              primary={t("video.setting")}
+              secondary={t(videoEnabled && videoFeature === "unavailable" ? "video.unavailable" : "video.hint")}
+              slotProps={{
+                primary: { sx: { fontSize: "0.9rem" } },
+                secondary: { sx: { fontSize: "0.78rem" } },
+              }}
+            />
+            <Switch
+              edge="end"
+              size="small"
+              checked={videoEnabled}
+              slotProps={{ input: { "aria-label": t("video.setting") } }}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setVideoEnabled(e.target.checked)}
+            />
+          </ListItemButton>
+
           {/* Language selector */}
           <ListItemButton
             sx={{ borderRadius: "16px", mb: 0.5 }}

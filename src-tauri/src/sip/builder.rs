@@ -3,12 +3,14 @@ use crate::sip::presence::EventType;
 use rsip::headers::UntypedHeader;
 use std::net::SocketAddr;
 
+pub(super) mod sections;
+use sections::{AudioSdp, Stream};
+
 // Re-export shared utilities so existing callers keep working
 pub use rsip::generators::{generate_branch, generate_call_id, generate_tag};
 pub use rsip::sip_parser::{
     extract_all_headers, extract_from_tag, extract_header, extract_method, extract_to_tag,
-    extract_via_branch, extract_via_received, is_request, parse_sdp_connection,
-    parse_sipfrag_status, parse_status_code,
+    extract_via_branch, extract_via_received, is_request, parse_sipfrag_status, parse_status_code,
 };
 
 // ---------------------------------------------------------------------------
@@ -126,6 +128,11 @@ pub(crate) fn quoted_display_name(name: &str) -> String {
 /// Falls back to treating the whole string as a domain if parsing fails.
 fn parse_uri(s: &str) -> rsip::Uri {
     use std::convert::TryFrom;
+    if let Some(uri) = super::dial_target::parse(s) {
+        return uri;
+    }
+    // In-dialog targets from the peer may have parameters outside the
+    // dialer's subset. Keep the normal parser for those.
     rsip::Uri::try_from(s).unwrap_or_else(|_| rsip::Uri {
         scheme: Some(rsip::Scheme::Sip),
         host_with_port: rsip::Domain::from(s).into(),
@@ -306,6 +313,7 @@ pub fn build_invite_with_public_ip(
         auth,
         public_ip,
         &[],
+        None,
     )
 }
 
@@ -323,6 +331,7 @@ pub fn build_invite_with_headers(
     auth: Option<(&str, AuthHeaderType)>,
     public_ip: Option<&str>,
     extra_headers: &[(&str, &str)],
+    video: Option<&str>,
 ) -> (String, Option<String>) {
     let transport_param = account.transport.param();
     let branch = generate_branch();
@@ -354,13 +363,16 @@ pub fn build_invite_with_headers(
             None
         }
     };
-    let sdp = build_sdp_offer_with_origin(
+    let mut sdp = build_sdp_offer_with_origin(
         sdp_ip,
         rtp_port,
         crypto_key.as_deref(),
         &account.codecs,
         sdp_session_id(call_id),
     );
+    if let Some(section) = video {
+        sdp.push_str(section);
+    }
 
     let request_uri = parse_uri(target_uri);
 
@@ -612,7 +624,7 @@ pub fn build_200_ok_invite_srtp(
 
     // If the request has SDP, generate an answer; otherwise generate an offer
     let remote_sdp = request_body(request_raw);
-    let sdp = if remote_sdp.contains("m=audio") {
+    let sdp = if has_media_sections(remote_sdp) {
         build_sdp_answer_with(
             remote_sdp,
             &AnswerOptions {
@@ -696,7 +708,7 @@ struct RtpMap {
     rate: u32,
 }
 
-/// Every `a=rtpmap` line in the SDP, in order.
+/// All payload mappings within a single media section, in order.
 fn parse_rtpmaps(sdp: &str) -> Vec<RtpMap> {
     sdp.lines()
         .filter_map(|line| {
@@ -894,41 +906,39 @@ impl Direction {
 /// attribute and a `c=0.0.0.0` connection is the RFC 2543 way to put a call on
 /// hold, which is read as `sendonly`.
 pub fn offer_direction(sdp: &str) -> Direction {
-    let parse = |line: &str| match line {
-        "a=sendrecv" => Some(Direction::SendRecv),
-        "a=sendonly" => Some(Direction::SendOnly),
-        "a=recvonly" => Some(Direction::RecvOnly),
-        "a=inactive" => Some(Direction::Inactive),
-        _ => None,
-    };
-    let mut session_level = None;
-    let mut media_level = None;
-    // 0: session level, 1: the first audio stream, 2: anything after it.
-    let mut section = 0;
-    for line in sdp.lines().map(str::trim) {
-        if line.starts_with("m=") {
-            section = if section == 0 && line.starts_with("m=audio ") {
-                1
-            } else {
-                2
-            };
-            continue;
-        }
-        match section {
-            0 => session_level = parse(line).or(session_level),
-            1 => media_level = parse(line).or(media_level),
-            _ => {}
-        }
+    AudioSdp::parse(sdp).map_or(Direction::SendRecv, |offer| offer.direction())
+}
+
+/// A video-only offer still needs an answer or a refusal. It is not a
+/// request for us to generate a fresh audio offer.
+pub fn has_media_sections(sdp: &str) -> bool {
+    sdp.lines().any(|line| line.trim_start().starts_with("m="))
+}
+
+/// Refuse video-only calls and unusable secure streams before ringing or
+/// replacing an existing dialog. An offerless INVITE has no sections.
+pub fn refuse_incoming_offer(sdp: &str, mode: SrtpMode) -> Option<&'static str> {
+    let audio = AudioSdp::parse(sdp);
+    if has_media_sections(sdp) && audio.is_none() {
+        return Some("No active audio stream with a supported transport");
     }
-    if let Some(dir) = media_level.or(session_level) {
-        return dir;
+    let secure = audio
+        .as_ref()
+        .is_some_and(|offer| offer.audio().profile == "RTP/SAVP");
+    if secure
+        && audio
+            .as_ref()
+            .and_then(|offer| offer.audio().sdes())
+            .is_none()
+    {
+        return Some("No usable key on the secure audio stream");
     }
-    let held_address = parse_sdp_connection(sdp).is_some_and(|(ip, _)| ip == "0.0.0.0");
-    if held_address {
-        Direction::SendOnly
-    } else {
-        Direction::SendRecv
-    }
+    super::srtp_policy::refuse_unencrypted(mode, secure)
+}
+
+/// The selected audio stream's address, including any media-level override.
+pub fn parse_sdp_connection(sdp: &str) -> Option<(String, u16)> {
+    AudioSdp::parse(sdp)?.connection()
 }
 
 /// What goes into an SDP answer besides the offer.
@@ -942,20 +952,6 @@ pub struct AnswerOptions<'a> {
     pub codecs: Option<&'a [super::account::CodecPreference]>,
     /// The `o=` id and version; `None` for a random one.
     pub origin: Option<SdpOrigin>,
-}
-
-/// The payload types of the first audio stream in `sdp`, in order.
-fn audio_payload_types(sdp: &str) -> Vec<u8> {
-    sdp.lines()
-        .map(str::trim)
-        .find(|line| line.starts_with("m=audio "))
-        .map(|line| {
-            line.split_whitespace()
-                .skip(3)
-                .filter_map(|pt| pt.parse().ok())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// The codecs this side will carry, best first: the account's enabled
@@ -986,12 +982,12 @@ fn preferred_codecs(prefs: &[super::account::CodecPreference]) -> Vec<rtp_engine
 /// (not only 111), and telephone-event at every rate the peer offered, so
 /// DTMF can run on the clock that matches the codec.
 fn answer_payloads(
-    offer: &str,
+    audio: &Stream<'_>,
     prefs: Option<&[super::account::CodecPreference]>,
 ) -> Vec<(u8, OfferedPayload)> {
-    let rtpmaps = parse_rtpmaps(offer);
-    let offered: Vec<(u8, OfferedPayload)> = audio_payload_types(offer)
-        .into_iter()
+    let rtpmaps = parse_rtpmaps(audio.text);
+    let offered: Vec<(u8, OfferedPayload)> = audio
+        .payloads()
         .filter_map(|pt| classify_payload(pt, &rtpmaps).map(|p| (pt, p)))
         .collect();
     let mut payloads: Vec<(u8, OfferedPayload)> = offered
@@ -1030,7 +1026,7 @@ pub fn negotiate_audio(
     sdp: &str,
     prefs: Option<&[super::account::CodecPreference]>,
 ) -> Option<NegotiatedAudio> {
-    answer_payloads(sdp, prefs)
+    answer_payloads(AudioSdp::parse(sdp)?.audio(), prefs)
         .into_iter()
         .find_map(|(pt, p)| match p {
             OfferedPayload::Codec(codec) => Some(NegotiatedAudio { codec, pt }),
@@ -1069,15 +1065,27 @@ pub fn build_sdp_answer_srtp(
 /// carried: RFC 3264 §6 has that refused (488), not answered with a codec the
 /// offer never named. The direction mirrors the offer's.
 pub fn build_sdp_answer_with(remote_sdp: &str, opts: &AnswerOptions<'_>) -> Option<String> {
-    let remote_uses_savp = remote_sdp.lines().map(str::trim).any(|line| {
-        line.starts_with("m=audio ") && line.split_whitespace().nth(2) == Some("RTP/SAVP")
-    });
+    build_sdp_answer_with_video(remote_sdp, opts, None)
+}
 
-    // Use SAVP if the remote offered it and we have a crypto key
-    let use_srtp = remote_uses_savp && opts.crypto_b64_key.is_some();
-    let profile = if use_srtp { "RTP/SAVP" } else { "RTP/AVP" };
-
-    let common = answer_payloads(remote_sdp, opts.codecs);
+pub(super) fn build_sdp_answer_with_video(
+    remote_sdp: &str,
+    opts: &AnswerOptions<'_>,
+    video: Option<&(usize, String)>,
+) -> Option<String> {
+    let offer = AudioSdp::parse(remote_sdp)?;
+    let crypto = if offer.audio().profile == "RTP/SAVP" {
+        let (tag, _) = offer.audio().sdes()?;
+        opts.crypto_b64_key.map(|key| (tag, key))
+    } else {
+        None
+    };
+    let profile = if crypto.is_some() {
+        "RTP/SAVP"
+    } else {
+        "RTP/AVP"
+    };
+    let common = answer_payloads(offer.audio(), opts.codecs);
     if common.is_empty() {
         return None;
     }
@@ -1097,37 +1105,32 @@ pub fn build_sdp_answer_with(remote_sdp: &str, opts: &AnswerOptions<'_>) -> Opti
          o=aria {id} {version} IN IP4 {ip}\r\n\
          s=Aria Call\r\n\
          c=IN IP4 {ip}\r\n\
-         t=0 0\r\n\
-         m=audio {port} {profile} {pts}\r\n",
+         t=0 0\r\n",
         id = origin.id,
         version = origin.version,
         ip = opts.ip,
-        port = opts.rtp_port,
-        profile = profile,
-        pts = pt_list,
     );
+    let mut audio = format!("m=audio {} {profile} {pt_list}\r\n", opts.rtp_port);
 
     for (pt, payload) in &common {
         match payload {
-            OfferedPayload::Codec(codec) => sdp.push_str(&codec_rtpmap(*pt, *codec)),
+            OfferedPayload::Codec(codec) => audio.push_str(&codec_rtpmap(*pt, *codec)),
             OfferedPayload::TelephoneEvent(rate) => {
-                sdp.push_str(&telephone_event_rtpmap(*pt, *rate))
+                audio.push_str(&telephone_event_rtpmap(*pt, *rate))
             }
         }
     }
 
-    sdp.push_str("a=ptime:20\r\n");
-    sdp.push_str(&format!(
-        "a={}\r\n",
-        offer_direction(remote_sdp).mirror().as_str()
-    ));
+    audio.push_str("a=ptime:20\r\n");
+    audio.push_str(&format!("a={}\r\n", offer.direction().mirror().as_str()));
 
-    if use_srtp {
-        if let Some(key) = opts.crypto_b64_key {
-            sdp.push_str(&super::srtp::build_sdp_crypto_line(key));
-        }
+    if let Some((tag, key)) = crypto {
+        audio.push_str(&format!(
+            "a=crypto:{tag} AES_CM_128_HMAC_SHA1_80 inline:{key}\r\n"
+        ));
     }
 
+    offer.append_answer(&mut sdp, &audio, video);
     Some(sdp)
 }
 
@@ -1135,9 +1138,8 @@ pub fn build_sdp_answer_with(remote_sdp: &str, opts: &AnswerOptions<'_>) -> Opti
 ///
 /// Returns the base64-encoded keying material if found with
 /// the AES_CM_128_HMAC_SHA1_80 crypto suite.
-#[allow(dead_code)]
 pub fn parse_sdp_crypto(sdp: &str) -> Option<String> {
-    super::srtp::parse_sdp_crypto(sdp)
+    AudioSdp::parse(sdp)?.audio().sdes().map(|(_, key)| key)
 }
 
 /// The payload type and clock rate of the peer's `telephone-event` (DTMF,
@@ -1148,9 +1150,11 @@ pub fn parse_sdp_crypto(sdp: &str) -> Option<String> {
 /// and the two are meant to agree. A peer that offered only one rate gets
 /// that one, whatever the codec.
 pub fn parse_telephone_event(sdp: &str, audio_clock_rate: u32) -> Option<(u8, u32)> {
-    let events: Vec<(u8, u32)> = parse_rtpmaps(sdp)
+    let offer = AudioSdp::parse(sdp)?;
+    let audio = offer.audio();
+    let events: Vec<(u8, u32)> = parse_rtpmaps(audio.text)
         .into_iter()
-        .filter(|m| m.name == "telephone-event")
+        .filter(|m| m.name == "telephone-event" && audio.payloads().any(|pt| pt == m.pt))
         .map(|m| (m.pt, m.rate))
         .collect();
     events
@@ -1162,14 +1166,7 @@ pub fn parse_telephone_event(sdp: &str, audio_clock_rate: u32) -> Option<(u8, u3
 
 /// Whether an SDP offer's audio media uses an SRTP profile (RTP/SAVP).
 pub fn sdp_offers_savp(sdp: &str) -> bool {
-    sdp.lines().any(|line| {
-        let line = line.trim();
-        line.starts_with("m=audio ")
-            && line
-                .split_whitespace()
-                .nth(2)
-                .is_some_and(|p| p.contains("SAVP"))
-    })
+    AudioSdp::parse(sdp).is_some_and(|offer| offer.audio().profile == "RTP/SAVP")
 }
 
 /// Build SDP offer/answer for audio (PCMU default, PCMA, Opus, telephone-event)
@@ -1732,12 +1729,104 @@ pub fn build_simple_response(request: &str, code: u16, reason: &str) -> Option<S
     Some(format!("SIP/2.0 {} {}\r\n{}\r\n", code, reason, headers,))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+/// A video upgrade preserves the working voice stream, including dynamic
+/// payload numbers, the local SDP origin and the existing audio SDES key.
+pub(super) fn video_reinvite(
+    call: &mut super::state::CallFSM,
+    local: SocketAddr,
+    transport: &str,
+    username: &str,
+    video: &str,
+    branch: &str,
+) -> Option<String> {
+    let current = call.remote_media.as_ref()?;
+    let audio = current.audio;
+    let ip = call.sdp_public_ip.unwrap_or(local.ip());
+    let key = if call.srtp_active {
+        call.local_srtp_key.as_deref()
+    } else {
+        None
+    };
+    if call.srtp_active && key.is_none() {
+        return None;
+    }
+    let profile = if key.is_some() { "RTP/SAVP" } else { "RTP/AVP" };
+    let mut sdp = format!(
+        "v=0\r\no=aria {} {} IN IP4 {ip}\r\ns=Aria Call\r\nc=IN IP4 {ip}\r\nt=0 0\r\n",
+        call.sdp_session_id, call.sdp_version
+    );
+    let mut voice = format!("m=audio {} {profile} {}", call.local_rtp_port, audio.pt);
+    if let Some((pt, _)) = call.telephone_event {
+        voice.push_str(&format!(" {pt}"));
+    }
+    voice.push_str("\r\n");
+    voice.push_str(&codec_rtpmap(audio.pt, audio.codec));
+    if let Some((pt, rate)) = call.telephone_event {
+        voice.push_str(&telephone_event_rtpmap(pt, rate));
+    }
+    voice.push_str("a=ptime:20\r\na=sendrecv\r\n");
+    if let Some(key) = key {
+        voice.push_str(&super::srtp::build_sdp_crypto_line(key));
+    }
+    // RFC 3264 §8: reuse earlier stream positions and IDs, including
+    // declined camera and data sections. Only a new track goes at the end.
+    if let Some(previous) = call.previous_sdp().and_then(AudioSdp::parse) {
+        let camera = previous
+            .streams
+            .iter()
+            .position(|s| s.kind == "video")
+            .map(|index| (index, video.to_owned()));
+        previous.append_answer(&mut sdp, &voice, camera.as_ref());
+        if camera.is_none() {
+            sdp.push_str(video);
+        }
+    } else {
+        sdp.push_str(&voice);
+        sdp.push_str(video);
+    }
+    let sdp = call.stamp_local_sdp(&sdp);
+    let (our_tag, their_tag) = call.dialog_tags();
+    if our_tag.is_empty() || their_tag.is_empty() {
+        return None;
+    }
+    let via = via_value(transport, local, branch);
+    let from = format!("<{}>;tag={our_tag}", call.local_uri);
+    let to = format!("<{}>;tag={their_tag}", call.remote_uri);
+    let cseq = format!("{} INVITE", call.next_cseq());
+    let mut headers = base_request_headers(&via, &from, &to, &call.call_id_header, &cseq);
+    for route in call.route_set() {
+        headers.push(rsip::headers::Route::new(route.as_str()).into());
+    }
+    headers.push(
+        rsip::headers::Contact::new(format!("<sip:{username}@{local};transport={transport}>"))
+            .into(),
+    );
+    headers.push(rsip::headers::UserAgent::new(user_agent()).into());
+    headers.push(rsip::headers::ContentType::new("application/sdp").into());
+    headers.push(rsip::headers::ContentLength::new(sdp.len().to_string()).into());
+    let target = call.remote_contact.as_deref().unwrap_or(&call.remote_uri);
+    Some(request_to_string(
+        rsip::Method::Invite,
+        parse_uri(target),
+        headers,
+        sdp.into_bytes(),
+    ))
+}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn addressed_request_uri_preserves_user_host_port_and_params() {
+        for target in [
+            "sip:Alice.Sales+2@outside.example:5070",
+            "sips:sales_desk@voice.example:5061",
+            "sip:*123%23@[2001:db8::1234]:5070;transport=tcp;user=phone",
+            "sip:alice@[::1]",
+        ] {
+            assert_eq!(parse_uri(target).to_string(), target);
+        }
+    }
+
     #[test]
     fn the_user_agent_names_the_os_and_the_computer() {
         let v = env!("CARGO_PKG_VERSION");
@@ -2087,7 +2176,7 @@ mod tests {
         "v=0\r\no=- 1 1 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n\
         m=audio 20000 RTP/SAVP 0 8 96\r\na=rtpmap:0 PCMU/8000\r\n\
         a=rtpmap:96 telephone-event/8000\r\n\
-        a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:WVyS3cm9vZ3J0ZXN0aW5na2V5bWF0ZXJpYWwxMjM0\r\n";
+        a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB\r\n";
 
     #[test]
     fn savp_offer_is_recognised_and_its_crypto_key_parsed() {
@@ -2509,7 +2598,7 @@ mod tests {
             SAVP_OFFER.len(),
             SAVP_OFFER
         );
-        let key = "WVyS3cm9vZ3J0ZXN0aW5na2V5bWF0ZXJpYWwxMjM0";
+        let key = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB";
         let enc =
             build_200_ok_invite_srtp(&invite, addr(), 30000, "t", Some("1001"), None, Some(key))
                 .expect("200 OK");

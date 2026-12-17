@@ -37,6 +37,7 @@ import { contactLine } from "../../utils/callerDisplay";
 import type { CountryCode } from "libphonenumber-js";
 import type { Contact, PresenceState } from "../../types/sip";
 import { usePresenceReported } from "../../hooks/usePresence";
+import { dialTargetError } from "../../utils/dialTarget";
 import { dialUri } from "../../utils/sipUri";
 import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
 import { CompanyList } from "./CompanyList";
@@ -108,16 +109,15 @@ function ContactDialog({
   const update = (field: keyof ContactFormData, value: string | boolean) =>
     setForm((f) => ({ ...f, [field]: value }));
 
-  const canSave = form.name.trim() && (form.uri.trim() || form.phone.trim());
+  const addressError = dialTargetError(form.uri);
+  const phoneError = dialTargetError(form.phone);
+  const canSave = !addressError && !phoneError && form.name.trim() && (form.uri.trim() || form.phone.trim());
 
   const handleSave = () => {
     if (!canSave) return;
     // Auto-format URI if only a number/extension is entered
-    let uri = form.uri.trim();
-    if (!uri && form.phone.trim()) {
-      uri = `sip:${form.phone.trim()}`;
-    }
-    if (uri && !uri.startsWith("sip:")) {
+    let uri = form.uri.trim() || form.phone.trim();
+    if (uri && !/^sips?:/i.test(uri)) {
       uri = `sip:${uri}`;
     }
     onSave({ ...form, uri });
@@ -163,6 +163,8 @@ function ContactDialog({
           label={t("contacts.sipUri")}
           size="small"
           value={form.uri}
+          error={!!addressError}
+          helperText={addressError && t(addressError)}
           onChange={(e) => update("uri", e.target.value)}
           placeholder={t("contacts.sipUriPlaceholder")}
           sx={inputSx}
@@ -171,6 +173,8 @@ function ContactDialog({
           label={t("contacts.phoneNumber")}
           size="small"
           value={form.phone}
+          error={!!phoneError}
+          helperText={phoneError && t(phoneError)}
           onChange={(e) => update("phone", e.target.value)}
           placeholder={t("contacts.optional")}
           sx={inputSx}
@@ -460,13 +464,11 @@ export function ContactList() {
   const handleCall = useCallback(
     async (uri: string, name?: string) => {
       if (!activeAccountId || !activeAccount) {
-        const number = uri.replace(/^sip:/, "").split("@")[0];
-        setDialInput(number);
+        setDialInput(uri.replace(/^sip:/i, ""));
         setCurrentView("dialer");
         return;
       }
 
-      const number = uri.replace(/^sip:/, "").split("@")[0];
       const fullUri = dialUri(uri, activeAccount, useAppStore.getState().defaultCountry);
 
       const { placeCall } = await import("../../hooks/useSip");
@@ -475,7 +477,7 @@ export function ContactList() {
       await placeCall({
         uri: fullUri,
         accountId: activeAccountId,
-        remoteName: name || number,
+        remoteName: name,
       }).catch(() => {});
     },
     [activeAccountId, activeAccount, setDialInput, setCurrentView],

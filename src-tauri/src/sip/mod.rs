@@ -12,6 +12,8 @@ pub mod connection;
 #[allow(dead_code)]
 pub mod consent_tone;
 pub mod diagnostics;
+pub(crate) mod dial_target;
+pub(crate) mod direct;
 pub(crate) mod emergency;
 mod handlers;
 #[allow(dead_code)]
@@ -35,6 +37,7 @@ pub mod state;
 pub(crate) mod transaction;
 pub mod transfer;
 pub mod transport;
+pub(crate) mod video;
 #[cfg(test)]
 mod voip_stack_harness;
 
@@ -481,6 +484,12 @@ pub(crate) struct Watchdog {
 pub(crate) struct ManagerState {
     /// Per-account states, keyed by account ID
     pub(crate) accounts: HashMap<String, AccountState>,
+    // Deliberately separate from registration, subscriptions, failover
+    // and active-account selection. Each transport owns just one dialog.
+    direct_enabled: bool,
+    video_caps: video::Capabilities,
+    direct_calls: HashMap<String, AccountState>,
+    pending_direct: HashMap<String, direct::Pending>,
     /// Protocol timers. Production uses RFC 3261 values; tests shrink them.
     pub(crate) timing: Timing,
     /// How SIP server names are looked up.
@@ -551,15 +560,21 @@ pub(crate) fn save_recording(
         // The rest of a recording a media restart split: joined onto the
         // first part, which is then the call's recording.
         .map(recording_parts::join);
+    Ok(finish_recording(call_id, path))
+}
+
+fn finish_recording(call_id: &str, path: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
     if let Some(p) = path.as_ref() {
-        log::info!("Call recording saved: {}", p.display());
+        // Recording paths can include a caller-supplied ID. Keep both the path
+        // and any I/O errors that may contain it out of application logs.
+        log::info!("Call recording saved");
         // Sealed before anything else opens it; readers decrypt as needed.
         crate::at_rest::protect_new_recording(p);
         // Runs on its own thread, so a slow transcription cannot hold up
         // whatever called this.
         crate::ai::maybe_transcribe_in_background(call_id, p);
     }
-    Ok(path)
+    path
 }
 
 /// Stop a call's media and finish its recording. Returns the recording's path
@@ -577,19 +592,33 @@ pub(crate) async fn finish_call_media(
     call_id: &str,
     media: Option<media::MediaSession>,
 ) -> Option<String> {
-    let media = media?;
+    // A BYE can arrive after releasing the old RTP port but before
+    // attaching its replacement. Save and seal the first part in that case.
+    let detached = if media.is_none() {
+        Some(recording_parts::take_move(call_id)?)
+    } else {
+        None
+    };
     let call_id = call_id.to_string();
     tokio::task::spawn_blocking(move || {
-        let path = save_recording(&call_id, &media).unwrap_or_else(|e| {
-            log::warn!("{} for call {}", e, call_id);
-            None
-        });
-        media.stop();
+        let path = if let Some(media) = media {
+            let path = save_recording(&call_id, &media).unwrap_or_else(|_| {
+                log::warn!("Could not save recording at the end of a call");
+                None
+            });
+            media.stop();
+            path
+        } else {
+            finish_recording(
+                &call_id,
+                detached.map(recording_parts::join).filter(|p| p.exists()),
+            )
+        };
         path.map(|p| p.to_string_lossy().into_owned())
     })
     .await
-    .unwrap_or_else(|e| {
-        log::error!("Media teardown task failed: {}", e);
+    .unwrap_or_else(|_| {
+        log::error!("Media teardown task failed");
         None
     })
 }
@@ -614,12 +643,12 @@ pub(crate) async fn finish_replaced_media(
     .await;
     let earlier = match saved {
         Ok(Ok(path)) => path,
-        Ok(Err(e)) => {
-            log::warn!("Could not save the first part of a recording: {}", e);
+        Ok(Err(_)) => {
+            log::warn!("Could not save the first part of a recording");
             None
         }
-        Err(e) => {
-            log::error!("Media teardown task failed: {}", e);
+        Err(_) => {
+            log::error!("Media teardown task failed");
             None
         }
     };
@@ -653,21 +682,17 @@ impl ManagerState {
         // unset we would have to guess at a path, so skip recording rather
         // than write to the wrong directory.
         let Some(recordings_dir) = self.recordings_dir.as_ref() else {
-            log::warn!(
-                "Auto-record enabled but no recordings directory is configured; \
-                 skipping recording for call {}",
-                call_id
-            );
+            log::warn!("Skipping auto-recording because no directory is configured");
             return None;
         };
 
         let output_path = rtp_engine::generate_recording_filename(call_id, recordings_dir);
-        if let Err(e) = media.start_recording(output_path.clone()) {
-            log::warn!("Failed to start auto-recording: {}", e);
+        if media.start_recording(output_path.clone()).is_err() {
+            log::warn!("Failed to start auto-recording");
             return None;
         }
 
-        log::info!("Auto-recording started for call {}", call_id);
+        log::info!("Auto-recording started");
         let tone_failed = account.is_some_and(|account| {
             consent_tone::apply(
                 consent_tone::ConsentToneSetting::of(account),
@@ -695,17 +720,21 @@ impl ManagerState {
 
     /// Get an account by ID
     pub(crate) fn get_account(&self, account_id: &str) -> Option<&AccountState> {
-        self.accounts.get(account_id)
+        self.accounts
+            .get(account_id)
+            .or_else(|| self.direct_calls.get(account_id))
     }
 
     /// Get an account by ID mutably
     pub(crate) fn get_account_mut(&mut self, account_id: &str) -> Option<&mut AccountState> {
-        self.accounts.get_mut(account_id)
+        self.accounts
+            .get_mut(account_id)
+            .or_else(|| self.direct_calls.get_mut(account_id))
     }
 
     /// Find a call across all accounts
     pub(crate) fn find_call(&self, call_id: &str) -> Option<(&AccountState, &CallFSM)> {
-        for account in self.accounts.values() {
+        for account in self.accounts.values().chain(self.direct_calls.values()) {
             if let Some(call) = account.calls.iter().find(|c| c.id == call_id) {
                 return Some((account, call));
             }
@@ -715,7 +744,7 @@ impl ManagerState {
 
     /// Find a call across all accounts mutably
     pub(crate) fn find_call_mut(&mut self, call_id: &str) -> Option<(&str, &mut CallFSM)> {
-        for (account_id, account) in self.accounts.iter_mut() {
+        for (account_id, account) in self.accounts.iter_mut().chain(self.direct_calls.iter_mut()) {
             if let Some(call) = account.calls.iter_mut().find(|c| c.id == call_id) {
                 return Some((account_id.as_str(), call));
             }
@@ -728,7 +757,7 @@ impl ManagerState {
         &self,
         call_id_header: &str,
     ) -> Option<(&AccountState, &CallFSM)> {
-        for account in self.accounts.values() {
+        for account in self.accounts.values().chain(self.direct_calls.values()) {
             if let Some(call) = account
                 .calls
                 .iter()
@@ -745,7 +774,7 @@ impl ManagerState {
         &mut self,
         call_id_header: &str,
     ) -> Option<(&str, &mut CallFSM)> {
-        for (account_id, account) in self.accounts.iter_mut() {
+        for (account_id, account) in self.accounts.iter_mut().chain(self.direct_calls.iter_mut()) {
             if let Some(call) = account
                 .calls
                 .iter_mut()
@@ -761,6 +790,7 @@ impl ManagerState {
     pub(crate) fn all_active_calls(&self) -> Vec<&CallFSM> {
         self.accounts
             .values()
+            .chain(self.direct_calls.values())
             .flat_map(|a| a.calls.iter())
             .collect()
     }
@@ -894,6 +924,10 @@ impl SipManager {
         let manager = Self {
             state: Arc::new(RwLock::new(ManagerState {
                 accounts: HashMap::new(),
+                direct_enabled: false,
+                video_caps: Default::default(),
+                direct_calls: HashMap::new(),
+                pending_direct: HashMap::new(),
                 timing,
                 dns,
                 stun_servers: media::default_stun_servers().into(),
@@ -1592,8 +1626,7 @@ impl SipManager {
 
     /// Whether the account still exists on this transport generation.
     fn account_current(s: &ManagerState, account_id: &str, generation: u64) -> bool {
-        s.accounts
-            .get(account_id)
+        s.get_account(account_id)
             .is_some_and(|a| a.timer_generation == generation)
     }
 
@@ -2125,7 +2158,7 @@ impl SipManager {
     /// correctly for the current bundle identifier and platform.
     pub async fn set_recordings_dir(&self, dir: std::path::PathBuf) {
         let mut s = self.state.write().await;
-        log::info!("Recordings directory set: {}", dir.display());
+        log::info!("Recordings directory configured");
         s.recordings_dir = Some(dir);
     }
 
@@ -2156,15 +2189,27 @@ impl SipManager {
     /// events to the call it was showing and dropped them; a call answered
     /// instantly then sat on "dialing" and was filed as missed.
     pub async fn make_call_with_id(&self, uri: &str, call_id: &str) -> Result<String, String> {
+        self.make_call_with_media(uri, call_id, false).await
+    }
+
+    pub(crate) async fn make_call_with_media(
+        &self,
+        uri: &str,
+        call_id: &str,
+        video: bool,
+    ) -> Result<String, String> {
         // The id ends up in the recording's filename, so it must not be able
         // to carry a path.
         let call_id = uuid::Uuid::parse_str(call_id)
             .map_err(|_| "Call id must be a UUID".to_string())?
             .to_string();
-        if self.state.read().await.find_call(&call_id).is_some() {
-            return Err("Call id already in use".into());
+        {
+            let s = self.state.read().await;
+            if s.find_call(&call_id).is_some() || s.pending_direct.contains_key(&call_id) {
+                return Err("Call id already in use".into());
+            }
         }
-        self.make_call_on_account(uri, None, Some(call_id)).await
+        self.dial(uri, None, Some(call_id), None, video).await
     }
 
     pub async fn make_call_on_account(
@@ -2173,7 +2218,8 @@ impl SipManager {
         account_id: Option<&str>,
         call_id_override: Option<String>,
     ) -> Result<String, String> {
-        self.dial(uri, account_id, call_id_override, None).await
+        self.dial(uri, account_id, call_id_override, None, false)
+            .await
     }
 
     /// Pull call `pull_id` (the PBX's id of a call on another of the
@@ -2207,7 +2253,7 @@ impl SipManager {
             let account = s.get_account(&aid).ok_or("Account not found")?;
             format!("sip:{}@{}", call_move::PULL_TARGET, account.config.domain)
         };
-        self.dial(&uri, account_id, Some(call_id), Some(pull_id))
+        self.dial(&uri, account_id, Some(call_id), Some(pull_id), false)
             .await
     }
 
@@ -2217,6 +2263,7 @@ impl SipManager {
         account_id: Option<&str>,
         call_id_override: Option<String>,
         pull_id: Option<String>,
+        video_requested: bool,
     ) -> Result<String, String> {
         let (account_config, local_addr, server_addr, transport, aid, public_addr) = {
             let s = self.state.read().await;
@@ -2247,6 +2294,7 @@ impl SipManager {
                             public,
                             call_id_override,
                             pull_id,
+                            false,
                         )
                         .await;
                 }
@@ -2275,6 +2323,7 @@ impl SipManager {
             public_addr,
             call_id_override,
             pull_id,
+            video_requested,
         )
         .await
     }
@@ -2383,7 +2432,10 @@ impl SipManager {
         public_addr: Option<SocketAddr>,
         call_id_override: Option<String>,
         pull_id: Option<String>,
+        video_requested: bool,
     ) -> Result<String, String> {
+        transport.check_target(uri.as_bytes())?;
+
         let call_id = builder::generate_call_id();
         let from_tag = builder::generate_tag();
 
@@ -2406,6 +2458,16 @@ impl SipManager {
         );
         let public_ip = Some(sdp_ip.to_string());
         let pull_header = pull_id.as_deref().map(|id| (call_move::PULL_HEADER, id));
+        let video_offer = if video_requested && !emergency::is_emergency(uri) && pull_id.is_none() {
+            let caps = self.state.read().await.video_caps;
+            video::Offer::allocate(
+                caps,
+                account_config.srtp_mode != account::SrtpMode::Disabled,
+            )
+            .await
+        } else {
+            None
+        };
         let (invite, local_srtp_key) = builder::build_invite_with_headers(
             &account_config,
             uri,
@@ -2417,6 +2479,7 @@ impl SipManager {
             None,
             public_ip.as_deref(),
             pull_header.as_slice(),
+            video_offer.as_ref().map(video::Offer::section).as_deref(),
         );
 
         let branch = extract_via_branch(&invite).unwrap_or_default();
@@ -2425,6 +2488,7 @@ impl SipManager {
         let mut call =
             CallFSM::new_outbound(&aid, uri, call_id, from_tag, rtp_port, branch, local_uri);
         call.local_srtp_key = local_srtp_key;
+        call.video.offer = video_offer;
         // The address this offer carries; the authenticated retry reuses it.
         call.sdp_public_ip = Some(sdp_ip);
         // And the pull it names, which the retry must name too.
@@ -2442,16 +2506,30 @@ impl SipManager {
         // before it hears that it rings.
         {
             let mut s = self.state.write().await;
-            if let Some(account) = s.get_account_mut(&aid) {
-                account.calls.push(call);
+            if s.direct_calls.contains_key(&aid)
+                && (!s.direct_enabled || !s.pending_direct.contains_key(&id))
+            {
+                return Err("Direct call cancelled".into());
             }
+            if call
+                .video
+                .offer
+                .as_ref()
+                .is_some_and(|o| !o.enabled_for(s.video_caps))
+            {
+                return Err("Video disabled during setup".into());
+            }
+            s.get_account_mut(&aid)
+                .ok_or("Account no longer available")?
+                .calls
+                .push(call);
         }
         self.emit(SipEvent::CallStateChanged(
             CallEvent::new(&aid, &id, "dialing", uri, "outbound")
                 .with_sip_call_id(&sip_call_id_header),
         ));
 
-        log::info!("Sending INVITE to {}", uri);
+        log::info!("Sending INVITE");
         if let Err(e) = send_invite(
             &self.state,
             &self.event_tx,
@@ -2517,6 +2595,9 @@ impl SipManager {
             is_incoming,
         ) = {
             let mut s = self.state.write().await;
+            if self.cancel_pending_direct(&mut s, call_id) {
+                return Ok(());
+            }
             let (
                 aid,
                 cseq,
@@ -2536,6 +2617,8 @@ impl SipManager {
             ) = {
                 let (aid, call) = s.find_call_mut(call_id).ok_or("Call not found")?;
                 let aid = aid.to_string();
+                // Revoke before any network await, including a failed BYE.
+                call.video.disable();
                 // Only a BYE is a new request in the dialog. A CANCEL reuses
                 // the INVITE's CSeq and a 486 is a response, so neither may
                 // move the dialog's CSeq on: the ACK for the INVITE's final
@@ -2736,6 +2819,14 @@ impl SipManager {
     }
 
     pub async fn answer(&self, call_id: &str) -> Result<(), String> {
+        self.answer_with_media(call_id, false).await
+    }
+
+    pub(crate) async fn answer_with_media(
+        &self,
+        call_id: &str,
+        video_requested: bool,
+    ) -> Result<(), String> {
         let (
             raw_invite,
             local_addr,
@@ -2891,17 +2982,12 @@ impl SipManager {
         } else {
             None
         };
-        let answer_sdp = builder::build_sdp_answer_with(
-            sdp,
-            &builder::AnswerOptions {
-                ip: sdp_ip.to_string(),
-                rtp_port,
-                crypto_b64_key: answer_crypto,
-                codecs: Some(&codec_prefs),
-                origin: None,
-            },
-        )
-        .ok_or("Failed to build the SDP answer")?;
+        let caps = self.state.read().await.video_caps;
+        let mut video_session = if video_requested {
+            video::answer(sdp, caps, srtp_active).await
+        } else {
+            None
+        };
         // An offer that holds us (sendonly, inactive) is answered recvonly
         // or inactive, and we then must not send.
         let remote_hold = !builder::offer_direction(sdp).mirror().sends();
@@ -2912,6 +2998,21 @@ impl SipManager {
         // call is being recorded.
         let (response, recording_event) = {
             let mut s = self.state.write().await;
+            if s.video_caps != caps {
+                video_session = None;
+            }
+            let answer_sdp = builder::build_sdp_answer_with_video(
+                sdp,
+                &builder::AnswerOptions {
+                    ip: sdp_ip.to_string(),
+                    rtp_port,
+                    crypto_b64_key: answer_crypto,
+                    codecs: Some(&codec_prefs),
+                    origin: None,
+                },
+                video_session.as_ref().map(|s| s.section()).as_ref(),
+            )
+            .ok_or("Failed to build the SDP answer")?;
             let (_, call) = s.find_call_mut(call_id).ok_or("Call not found")?;
             let result = call.process(CallFSMEvent::LocalAnswer { media, remote_rtp });
             if !matches!(result, state::call::TransitionResult::Ok) {
@@ -2935,6 +3036,9 @@ impl SipManager {
                 response: response.clone(),
             });
             call.srtp_active = srtp_active;
+            call.video.session = video_session;
+            call.telephone_event =
+                builder::parse_telephone_event(sdp, plan.remote.audio.codec.clock_rate());
             call.remote_media = Some(plan.remote.clone().for_session(srtp_active));
             call.set_remote_hold(remote_hold);
             // The session went in through the FSM, not set_media: a mute
@@ -3076,7 +3180,7 @@ impl SipManager {
     }
 
     pub async fn send_dtmf(&self, call_id: &str, digit: &str) -> Result<(), String> {
-        log::info!("DTMF: {} on call {}", digit, call_id);
+        log::info!("DTMF on call {}", call_id);
         let s = self.state.read().await;
         let (_, call) = s.find_call(call_id).ok_or("Call not found")?;
         // Early media too: an IVR played in a 183 asks for digits.
@@ -3094,7 +3198,7 @@ impl SipManager {
         call_id: &str,
         recordings_dir: &std::path::Path,
     ) -> Result<String, String> {
-        log::info!("Starting recording for call {}", call_id);
+        log::info!("Starting call recording");
         let s = self.state.read().await;
         let (account, call) = s.find_call(call_id).ok_or("Call not found")?;
         if let Some(media) = call.media() {
@@ -3134,7 +3238,7 @@ impl SipManager {
     /// SIP for the length of the write. The session is lifted out of the call
     /// for the duration instead; the call stays up throughout.
     pub async fn stop_recording(&self, call_id: &str) -> Result<Option<String>, String> {
-        log::info!("Stopping recording for call {}", call_id);
+        log::info!("Stopping call recording");
         let media = {
             let mut s = self.state.write().await;
             let (_, call) = s.find_call_mut(call_id).ok_or("Call not found")?;
@@ -3178,6 +3282,9 @@ impl SipManager {
     pub async fn transfer_blind(&self, call_id: &str, target_uri: &str) -> Result<(), String> {
         let (call_info, local_addr, server_addr, transport_str, account_id, transport) = {
             let mut s = self.state.write().await;
+            if s.direct_calls.contains_key(&format!("direct:{call_id}")) {
+                return Err("Direct SIP calls cannot be transferred".into());
+            }
             let (aid, call) = s.find_call_mut(call_id).ok_or("Call not found")?;
             let aid = aid.to_string();
 
@@ -3209,6 +3316,8 @@ impl SipManager {
 
             (info, la, sa, tp, aid, transport)
         };
+
+        transport.check_target(target_uri.as_bytes())?;
 
         let (request_target, remote_uri, sip_call_id, cseq, from_tag, to_tag, route_set, local_uri) =
             call_info;
@@ -3259,6 +3368,12 @@ impl SipManager {
             transport,
         ) = {
             let mut s = self.state.write().await;
+            if [call_id_a, call_id_b]
+                .iter()
+                .any(|id| s.direct_calls.contains_key(&format!("direct:{id}")))
+            {
+                return Err("Direct SIP calls cannot be transferred".into());
+            }
 
             let (_, call_b) = s.find_call(call_id_b).ok_or("Call B not found")?;
             // Replaces names B's dialog from the transfer target's side (RFC
@@ -4103,7 +4218,7 @@ impl SipManager {
                         CallStatusInfo {
                             id: c.id.clone(),
                             account_id: account_id.clone(),
-                            remote_uri: c.remote_uri.clone(),
+                            remote_uri: diagnostics::redact_meetings(&c.remote_uri),
                             state: c.state_name().to_lowercase(),
                             direction: c.direction_str().to_lowercase(),
                             duration_secs,
@@ -4257,7 +4372,7 @@ impl SipManager {
         remote: SocketAddr,
     ) -> bool {
         let s = state.read().await;
-        match s.accounts.get(account_id).and_then(|a| a.server_addr) {
+        match s.get_account(account_id).and_then(|a| a.server_addr) {
             Some(server) => server == remote,
             // No server address resolved yet — nothing legitimate can arrive.
             None => false,
@@ -4629,6 +4744,13 @@ impl SipManager {
                     // transport. Dropping `rx` here closes the socket's
                     // reader too; replaced transports used to live on.
                     let s = state.read().await;
+                    // Retain an ended direct dialog long enough to ACK late
+                    // final responses, then close its dedicated socket.
+                    if s.direct_calls.get(&account_id).is_some_and(|a| {
+                        a.calls.iter().all(|c| c.ended_at.is_some_and(|at| at.elapsed() >= s.timing.t1 * 64))
+                    }) {
+                        return false;
+                    }
                     if !Self::account_current(&s, &account_id, generation) {
                         log::debug!("Receive loop for {} generation {} retired", account_id, generation);
                         return false;
@@ -4664,6 +4786,13 @@ impl SipManager {
                 Ok(t) => t,
                 Err(_) => continue,
             };
+
+            {
+                let s = state.read().await;
+                if !direct::accepts(&s, &account_id, &text) {
+                    continue;
+                }
+            }
 
             let redacted = diagnostics::redact_sip(&text);
             log::debug!(

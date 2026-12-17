@@ -1,15 +1,21 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { Box, IconButton, alpha, useTheme, Typography, Autocomplete, TextField, Paper, Popper, Tooltip } from "@mui/material";
+import { Box, Button, IconButton, alpha, useTheme, Typography, Autocomplete, TextField, Paper, Popper, Tooltip } from "@mui/material";
+import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
+import { openPreview, useVideoStore, videoEligible } from "../../video/camera";
+import PublicIcon from "@mui/icons-material/Public";
 import CallIcon from "@mui/icons-material/Call";
 import BackspaceOutlinedIcon from "@mui/icons-material/BackspaceOutlined";
 import CancelRoundedIcon from "@mui/icons-material/CancelRounded";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/appStore";
+import { notifyError } from "../../stores/toastStore";
 import { placeCall } from "../../hooks/useSip";
 import { CallFromDeviceMenu } from "../call/CallFromDeviceMenu";
 import { dialUri } from "../../utils/sipUri";
-import { contactForNumber, dialerMatches, formatNumber, uriUser } from "../../utils/callerDisplay";
+import { contactForAddress, contactForNumber, contactLine, dialerMatches } from "../../utils/callerDisplay";
+import { directTarget } from "../../utils/directSip";
+import { dialInputKind, dialPaste, dialTargetError } from "../../utils/dialTarget";
 import type { Contact } from "../../types/sip";
 import { DialerButton } from "./DialerButton";
 import { parsePhoneNumber, type CountryCode, getCountries, getCountryCallingCode } from "libphonenumber-js";
@@ -54,12 +60,32 @@ export function Dialer() {
   const accounts = useAppStore((s) => s.accounts);
   const activeAccountId = useAppStore((s) => s.activeAccountId);
   const contacts = useAppStore((s) => s.contacts);
-  // Letters mean a name: the box searches contacts instead of dialling.
-  const typingName = /[a-z]/i.test(dialInput);
+  const directSipEnabled = useAppStore((s) => s.directSipEnabled);
+  const directUri = directTarget(dialInput, directSipEnabled);
+  const kind = dialInputKind(dialInput);
+  const typingName = kind === "name";
   const matches = useMemo(() => dialerMatches(dialInput, contacts), [dialInput, contacts]);
   const activeAccount = accounts.find((a) => a.id === activeAccountId);
+  const error = dialTargetError(dialInput, activeAccount?.transport);
+  const canCall = !error && (kind === "number" || kind === "address" || (typingName && matches.length > 0));
+
+  const videoReady = useVideoStore((s) => s.feature === "ready");
+  const providerUri = videoReady && canCall && activeAccount && !typingName
+    ? dialUri(dialInput, activeAccount, defaultCountry) : null;
+  const videoAvailable = videoReady && (directUri || providerUri) &&
+    videoEligible(dialInput) && videoEligible(providerUri ?? directUri ?? "");
+  const previewVideo = () => {
+    const current = useAppStore.getState();
+    if (!videoAvailable || !current.videoEnabled || current.dialInput !== dialInput ||
+        current.activeAccountId !== activeAccountId) return;
+    void openPreview({
+      action: "dial", input: dialInput, accountId: activeAccountId, direct: directUri, provider: providerUri,
+      name: kind === "address" ? contactForAddress(dialInput, contacts)?.name : contactForNumber(dialInput, contacts)?.name,
+    });
+  };
 
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   
   const countryDisplayNames = useMemo(() => {
     return new Intl.DisplayNames([i18n.language], { type: "region" });
@@ -73,15 +99,25 @@ export function Dialer() {
     }
   }, [countryDisplayNames]);
 
-  // Display only: what is dialled is the digits as typed (`dialDigits`), so
-  // an extension or a star code is never changed by the formatting.
-  const formattedNumber = useMemo(() => formatAsYouType(dialInput, defaultCountry), [dialInput, defaultCountry]);
-  const hint = useMemo(() => dialHint(dialInput, defaultCountry), [dialInput, defaultCountry]);
-  const numberRef = useRef<HTMLDivElement>(null);
-  useFitFont(numberRef, formattedNumber || t("dialer.enterNumber"), 35, 16);
+  // Keep cursor positions stable when editing. Phone formatting is only a
+  // display aid and must never rewrite a SIP user or port.
+  const formattedNumber = !editing && kind === "number" ? formatAsYouType(dialInput, defaultCountry) : dialInput;
+  const hint = (() => {
+    if (directUri && error) return t("dialer.providerTls");
+    if (error) return t(error);
+    if (kind === "number") return dialHint(dialInput, defaultCountry);
+    if (kind !== "address") return null;
+    if (directSipEnabled && dialInput.includes("@[")) return t("dialer.directIpv4");
+    if (!activeAccount && !directSipEnabled && directTarget(dialInput, true)) return t("dialer.enableDirect");
+    if (directUri?.startsWith("sips:")) return t("dialer.directTls");
+    if (directUri && !activeAccount) return t("dialer.directAnonymous");
+    return null;
+  })();
+  const numberRef = useRef<HTMLInputElement>(null);
+  useFitFont(numberRef, formattedNumber || t("dialer.enterNumber"), 35, kind === "address" ? 13 : 16);
 
   const detectedCountry = useMemo(() => {
-    if (!dialInput) return null;
+    if (kind !== "number") return null;
     
     // For numbers starting with +, try to detect country from calling code
     if (dialInput.startsWith("+")) {
@@ -117,7 +153,7 @@ export function Dialer() {
     }
     
     return null;
-  }, [dialInput, defaultCountry]);
+  }, [kind, dialInput, defaultCountry]);
 
   const displayCountry = detectedCountry || defaultCountry;
   
@@ -125,15 +161,15 @@ export function Dialer() {
   const digits = dialInput.replace(/\D/g, "");
   const isInternational = dialInput.startsWith("+");
   const autoCountryCode = activeAccount?.autoCountryCode ?? false;
-  const showCountrySelector = autoCountryCode
+  const showCountrySelector = (kind === "empty" || kind === "number" || dialInput === "+") && (autoCountryCode
     ? (!dialInput || isInternational || digits.length > 6)
-    : isInternational;
+    : isInternational);
 
   const callContact = useCallback(
     async (contact: Contact) => {
       if (!activeAccountId || !activeAccount) return;
       await placeCall({
-        uri: dialUri(uriUser(contact.uri) || contact.phone || "", activeAccount, defaultCountry),
+        uri: dialUri(contact.uri.trim() || contact.phone || "", activeAccount, defaultCountry),
         accountId: activeAccountId,
         remoteName: contact.name,
       }).catch(() => {});
@@ -143,7 +179,10 @@ export function Dialer() {
   );
 
   const handleCall = useCallback(async () => {
-    if (!dialInput.trim() || !activeAccountId || !activeAccount) return;
+    if (!canCall || !activeAccountId || !activeAccount) return;
+    // A key press can follow a paste before React updates this handler.
+    // Never submit an earlier value while a replacement is pending.
+    if (useAppStore.getState().dialInput !== dialInput) return;
     // A name in the box calls the best match; no match, no call.
     if (typingName) {
       if (matches[0]) await callContact(matches[0]);
@@ -156,11 +195,23 @@ export function Dialer() {
     await placeCall({
       uri,
       accountId: activeAccountId,
-      // The contact's name when the number is one we know; otherwise the
-      // call screen formats the number itself.
-      remoteName: contactForNumber(dialInput, contacts)?.name,
+      remoteName: kind === "address"
+        ? contactForAddress(uri, contacts)?.name
+        : contactForNumber(dialInput, contacts)?.name,
     }).catch(() => {});
-  }, [dialInput, activeAccountId, activeAccount, defaultCountry, typingName, matches, callContact, contacts]);
+  }, [canCall, kind, dialInput, activeAccountId, activeAccount, defaultCountry, typingName, matches, callContact, contacts]);
+
+  // Direct or the explicit Direct choice in video preview. Enter, contacts,
+  // links and subsequent calls retain the normal provider behavior.
+  const callDirect = async () => {
+    const current = useAppStore.getState();
+    if (!directUri || current.dialInput !== dialInput || !current.directSipEnabled) return;
+    await placeCall({
+      uri: directUri,
+      accountId: activeAccount?.id ?? "direct",
+      remoteName: contactForAddress(directUri, contacts)?.name,
+    }, { direct: true }).catch(() => {});
+  };
 
   // Read the store, not the render's dialInput: two deletes before a
   // re-render must remove two characters.
@@ -196,36 +247,32 @@ export function Dialer() {
     const handlePaste = (event: ClipboardEvent) => {
       const target = event.target;
       if (
-        event.defaultPrevented ||
-        (target instanceof HTMLElement &&
+        event.defaultPrevented || useVideoStore.getState().preview ||
+        (target !== numberRef.current && target instanceof HTMLElement &&
           (target.closest("input, textarea, select") || target.isContentEditable))
       ) return;
 
       const text = event.clipboardData?.getData("text/plain").trim();
       if (!text) return;
 
-      const normalized = text.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (digit) =>
-        String(digit.charCodeAt(0) - (digit.charCodeAt(0) <= 0x0669 ? 0x0660 : 0x06f0))
-      );
-      // Reject prose, lists and multiline content rather than joining unrelated numbers.
-      if (!/^\+?[0-9*#() \u00a0\u202f.-]+$/.test(normalized)) return;
-      const number = normalized.replace(/[() \u00a0\u202f.-]/g, "");
-      if (!/[0-9*#]/.test(number)) return;
-
       event.preventDefault();
-      setDialInput(number);
+      const paste = dialPaste(text);
+      if (!paste) return;
+      setDialInput(paste.value);
+      if (paste.invalidAddress) notifyError(t("dialer.invalidSipAddress"));
     };
 
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [setDialInput]);
+  }, [setDialInput, t]);
 
   // Keyboard input support
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Leave native shortcuts and editable controls to their own handlers.
       if (
-        e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey ||
+        e.defaultPrevented || e.isComposing || e.metaKey || useVideoStore.getState().preview ||
+        ((e.ctrlKey || e.altKey) && !["@", "[", "]"].includes(e.key)) ||
         (e.target instanceof HTMLElement &&
           (e.target.closest("input, textarea, select") || e.target.isContentEditable))
       ) {
@@ -234,28 +281,11 @@ export function Dialer() {
 
       const key = e.key;
 
-      // Digits 0-9
-      if (/^[0-9]$/.test(key)) {
-        appendDigit(key);
-        return;
-      }
-
-      // Letters search contacts by name (a space between first and last).
-      if (/^[a-zA-Z]$/.test(key) || (key === " " && /[a-z]/i.test(dialInput))) {
+      // Preserve punctuation, even in a partial address. Dropping a character
+      // can silently change the destination. The dialer validates before calling.
+      if (/^[!-~]$/.test(key) || (key === " " && /[a-z]/i.test(dialInput))) {
         e.preventDefault();
         appendDigit(key);
-        return;
-      }
-
-      // Special characters
-      if (key === "*" || key === "#") {
-        appendDigit(key);
-        return;
-      }
-
-      // Plus sign (for international dialing)
-      if (key === "+" || (e.shiftKey && key === "=")) {
-        appendDigit("+");
         return;
       }
 
@@ -274,7 +304,8 @@ export function Dialer() {
 
       // Enter to call
       if (key === "Enter" && dialInput.trim()) {
-        handleCall();
+        e.preventDefault();
+        if (!e.repeat) void handleCall();
         return;
       }
     };
@@ -472,16 +503,45 @@ export function Dialer() {
               stuck and the display frozen on a stale number (#80). */}
           <Box sx={{ flex: 1, minWidth: 0, textAlign: "center" }}>
               <Box
+                component="input"
                 ref={numberRef}
                 data-testid="dial-number"
+                aria-label={t("dialer.enterNumber")}
+                aria-invalid={!!error && !directUri}
+                aria-describedby={hint ? "dial-hint" : undefined}
+                placeholder={t("dialer.enterNumber")}
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={formattedNumber}
+                onChange={(e) => setDialInput(e.target.value)}
+                onFocus={() => setEditing(true)}
+                onBlur={() => setEditing(false)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (!e.repeat) void handleCall();
+                  } else if (e.key === "Escape") {
+                    clearDialInput();
+                  }
+                }}
                 sx={{
-                  // The size is set by useFitFont: as large as fits, never
-                  // below 16px; past that the number scrolls sideways.
+                  width: "100%",
+                  boxSizing: "border-box",
+                  border: 0,
+                  background: "transparent",
+                  textAlign: "center",
+                  borderRadius: 1,
+                  "&:focus-visible": { outline: `1px solid ${alpha(theme.palette.primary.main, 0.45)}` },
+                  "&::placeholder": { color: "text.secondary", fontSize: "clamp(13px, 4.5vw, 23px)" },
+                  // Long addresses scroll once they reach the minimum size.
                   fontSize: "2.2rem",
                   fontWeight: 200,
                   fontFamily: '"Google Sans", sans-serif',
                   color: dialInput ? "text.primary" : "text.secondary",
-                  letterSpacing: dialInput ? "0.04em" : "0",
+                  letterSpacing: kind === "number" ? "0.04em" : "0",
                   px: 1,
                   whiteSpace: "nowrap",
                   overflowX: "auto",
@@ -490,9 +550,7 @@ export function Dialer() {
                   "&::-webkit-scrollbar": { display: "none" },
                   maxWidth: "100%",
                 }}
-              >
-                {formattedNumber || t("dialer.enterNumber")}
-              </Box>
+              />
           </Box>
           {matches.length > 0 && (
             <Box
@@ -561,7 +619,7 @@ export function Dialer() {
                       {contact.name}
                     </Typography>
                     <Typography variant="caption" noWrap sx={{ color: "text.secondary", display: "block" }}>
-                      {formatNumber(uriUser(contact.uri) || contact.phone || "", defaultCountry)}
+                      {contactLine(contact, activeAccount?.domain ?? "", defaultCountry)}
                     </Typography>
                   </Box>
                 </Box>
@@ -570,7 +628,7 @@ export function Dialer() {
           )}
 
           {/* A fixed slot at the end of the row, so the button sits beside the number and never over it. */}
-          <Box sx={{ width: 32, flexShrink: 0, display: "flex", justifyContent: "center", order: 2 }}>
+          <Box sx={{ width: dialInput ? 32 : 0, flexShrink: 0, display: "flex", justifyContent: "center", order: 2 }}>
             <AnimatePresence>
               {dialInput && (
                 <motion.div
@@ -602,15 +660,16 @@ export function Dialer() {
             </AnimatePresence>
           </Box>
           {/* Mirrors the slot so the number stays centred. */}
-          <Box sx={{ width: 32, flexShrink: 0, order: -1 }} />
+          <Box sx={{ width: dialInput ? 32 : 0, flexShrink: 0, order: -1 }} />
         </Box>
         {/* Under the row, not inside the number's column: with it inside, the
             clear button was centred on number plus hint and sat below the
             number's own centre line. */}
         {hint && (
           <Box
+            id="dial-hint"
             data-testid="dial-hint"
-            sx={{ mt: 0.25, fontSize: "0.8rem", color: "text.secondary", opacity: 0.8, letterSpacing: "0.02em", textAlign: "center" }}
+            sx={{ mt: 0.25, fontSize: "0.8rem", color: error && !directUri ? "error.main" : "text.secondary", opacity: 0.8, letterSpacing: "0.02em", textAlign: "center" }}
           >
             {hint}
           </Box>
@@ -643,49 +702,98 @@ export function Dialer() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: "48px 1fr 48px",
+          gridTemplateColumns: directUri
+            ? (videoAvailable ? "minmax(0, 1fr) 44px 44px" : "minmax(0, 1fr) 48px")
+            : (videoAvailable ? "48px 1fr 48px 48px" : "48px 1fr 48px"),
           alignItems: "center",
           justifyItems: "center",
-          width: 260,
+          width: directUri ? "min(100%, 352px)" : 260,
         }}
       >
-        {/* Call from another of the user's devices (needs a PBX session) */}
-        <Box>
-          {!typingName && activeAccount && dialInput.trim() && (
-            <CallFromDeviceMenu
-              target={dialUri(dialInput, activeAccount, defaultCountry)}
-              size="medium"
-            />
-          )}
-        </Box>
-
-        {/* Call FAB */}
-        <motion.div whileTap={{ scale: 0.88 }} whileHover={{ scale: 1.04 }}>
-          <IconButton
-            onClick={handleCall}
-            disabled={!dialInput.trim()}
-            aria-label={t("dialer.call")}
+        {directUri ? (
+          <Box
             sx={{
-              width: 64,
-              height: 64,
-              borderRadius: "22px",
-              bgcolor: "primary.main",
-              color: "primary.contrastText",
-              boxShadow: dialInput
-                ? `0 6px 24px ${alpha(theme.palette.primary.main, 0.4)}`
-                : "none",
-              transition: "all 0.2s ease",
-              "&:hover": { bgcolor: "primary.dark" },
-              "&.Mui-disabled": {
-                bgcolor: alpha(theme.palette.primary.main, 0.3),
-                color: alpha(theme.palette.primary.contrastText, 0.5),
-              },
+              width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1,
+              ...(videoAvailable && { "@media (max-width: 440px)": { "& .MuiButton-startIcon": { display: "none" } } }),
+            }}
+            onKeyDown={(e) => {
+              // Let an explicitly focused button handle Enter or Space once.
+              if (e.key === "Enter" || e.key === " ") e.stopPropagation();
             }}
           >
-            <CallIcon sx={{ fontSize: 28 }} />
-          </IconButton>
-        </motion.div>
+            <Button
+              variant="contained"
+              disabled={!canCall || !activeAccount}
+              onClick={() => void handleCall()}
+              startIcon={<CallIcon />}
+              sx={{ minWidth: 0, px: 0.5, height: 52, borderRadius: "16px", textTransform: "none" }}
+            >
+              {t("dialer.provider")}
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={() => void callDirect()}
+              startIcon={<PublicIcon />}
+              sx={{ minWidth: 0, px: 0.5, height: 52, borderRadius: "16px", textTransform: "none" }}
+            >
+              {t("dialer.direct")}
+            </Button>
+          </Box>
+        ) : (
+          <>
+            {/* Call from another of the user's devices (needs a PBX session) */}
+            <Box>
+              {kind === "number" && activeAccount && (
+                <CallFromDeviceMenu
+                  target={dialUri(dialInput, activeAccount, defaultCountry)}
+                  size="medium"
+                />
+              )}
+            </Box>
 
+            {/* Call FAB */}
+            <motion.div whileTap={{ scale: 0.88 }} whileHover={{ scale: 1.04 }}>
+              <IconButton
+                onClick={handleCall}
+                disabled={!canCall || !activeAccount}
+                aria-label={t("dialer.call")}
+                sx={{
+                  width: 64,
+                  height: 64,
+                  borderRadius: "22px",
+                  bgcolor: "primary.main",
+                  color: "primary.contrastText",
+                  boxShadow: canCall
+                    ? `0 6px 24px ${alpha(theme.palette.primary.main, 0.4)}`
+                    : "none",
+                  transition: "all 0.2s ease",
+                  "&:hover": { bgcolor: "primary.dark" },
+                  "&.Mui-disabled": {
+                    bgcolor: alpha(theme.palette.primary.main, 0.3),
+                    color: alpha(theme.palette.primary.contrastText, 0.5),
+                  },
+                }}
+              >
+                <CallIcon sx={{ fontSize: 28 }} />
+              </IconButton>
+            </motion.div>
+          </>
+        )}
+
+        {videoAvailable && (
+          <Tooltip title={t("video.call")}>
+            <IconButton
+              aria-label={t("video.call")} color="primary" onClick={previewVideo}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
+              sx={{
+                width: 40, height: 44, borderRadius: "14px",
+                bgcolor: alpha(theme.palette.primary.main, 0.09),
+              }}
+            >
+              <VideocamOutlinedIcon />
+            </IconButton>
+          </Tooltip>
+        )}
         {/* Backspace */}
         <motion.div
           animate={{ opacity: dialInput ? 1 : 0 }}

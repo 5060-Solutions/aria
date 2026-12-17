@@ -211,6 +211,21 @@ pub(crate) fn checked_target(uri: &str) -> Result<&str, String> {
     if uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("Address contains invalid characters".to_string());
     }
+    if uri.contains('@') {
+        if crate::sip::dial_target::parse(uri).is_none() {
+            return Err("Invalid SIP address".into());
+        }
+    } else if let Some((scheme, number)) = uri.split_once(':') {
+        // Keep legacy hostless numeric contacts, never a partial address.
+        if !scheme.eq_ignore_ascii_case("sip")
+            || number.is_empty()
+            || !number
+                .bytes()
+                .all(|c| c.is_ascii_digit() || b"+*#".contains(&c))
+        {
+            return Err("Invalid SIP address".into());
+        }
+    }
     Ok(uri)
 }
 
@@ -428,19 +443,8 @@ pub async fn sip_reregister(
     manager.reregister(account).await
 }
 
-/// The backend's view of an account from what the UI holds.
-fn account_from_config(config: SipAccountConfig) -> Result<sip::AccountConfig, String> {
-    let transport = match config.transport.as_str() {
-        "udp" => sip::TransportType::Udp,
-        "tcp" => sip::TransportType::Tcp,
-        "tls" => sip::TransportType::Tls,
-        "auto" => sip::TransportType::Auto,
-        _ => return Err("Invalid transport type".into()),
-    };
-
-    // Parse codec preferences from config
-    let codecs = config
-        .codecs
+fn codec_preferences(codecs: Option<Vec<CodecConfigEntry>>) -> Vec<sip::account::CodecPreference> {
+    codecs
         .map(|codec_list| {
             let mut prefs: Vec<sip::account::CodecPreference> = codec_list
                 .into_iter()
@@ -462,8 +466,20 @@ fn account_from_config(config: SipAccountConfig) -> Result<sip::AccountConfig, S
             prefs.sort_by_key(|p| p.priority);
             prefs
         })
-        .unwrap_or_else(sip::account::default_codec_preferences);
+        .unwrap_or_else(sip::account::default_codec_preferences)
+}
 
+/// The backend's view of an account from what the UI holds.
+fn account_from_config(config: SipAccountConfig) -> Result<sip::AccountConfig, String> {
+    let transport = match config.transport.as_str() {
+        "udp" => sip::TransportType::Udp,
+        "tcp" => sip::TransportType::Tcp,
+        "tls" => sip::TransportType::Tls,
+        "auto" => sip::TransportType::Auto,
+        _ => return Err("Invalid transport type".into()),
+    };
+
+    let codecs = codec_preferences(config.codecs);
     let srtp_mode = config
         .srtp_mode
         .as_ref()
@@ -538,6 +554,190 @@ pub async fn sip_make_call(
         Some(id) => manager.make_call_with_id(uri, &id).await,
         None => manager.make_call(uri).await,
     }
+}
+
+/// Direct calls can receive public identity and media preferences only.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectSipIdentity {
+    username: String,
+    domain: String,
+    display_name: String,
+    srtp_mode: Option<String>,
+    codecs: Option<Vec<CodecConfigEntry>>,
+}
+
+#[tauri::command]
+pub async fn sip_set_direct_enabled(
+    enabled: bool,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    manager.set_direct_enabled(enabled).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sip_make_direct_call(
+    uri: String,
+    call_id: String,
+    identity: Option<DirectSipIdentity>,
+    manager: State<'_, SipManager>,
+) -> Result<String, String> {
+    let identity = identity.map(Into::into);
+    manager
+        .make_direct_call(checked_target(&uri)?, &call_id, identity)
+        .await
+}
+
+impl From<DirectSipIdentity> for sip::direct::Identity {
+    fn from(i: DirectSipIdentity) -> Self {
+        Self {
+            username: i.username,
+            domain: i.domain,
+            display_name: i.display_name,
+            codecs: codec_preferences(i.codecs),
+            srtp_mode: i
+                .srtp_mode
+                .as_deref()
+                .map(sip::account::SrtpMode::from_str)
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// Camera commands are available only to the packaged main app. In debug
+/// builds allow the same local Vite origin configured by tauri.conf.json.
+fn video_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let url = window.url().map_err(|_| "Window unavailable")?;
+    let trusted = matches!(
+        (url.scheme(), url.host_str(), url.port()),
+        ("tauri", Some("localhost"), None) | ("http" | "https", Some("tauri.localhost"), None)
+    ) || (cfg!(debug_assertions)
+        && matches!(
+            (url.scheme(), url.host_str(), url.port()),
+            ("http", Some("localhost" | "127.0.0.1"), Some(1420))
+        ));
+    if window.label() != "main" || !trusted {
+        return Err("Video requires the main Aria window".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sip_video_configure(
+    window: tauri::WebviewWindow,
+    capabilities: sip::video::Capabilities,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    video_window(&window)?;
+    manager.set_video_capabilities(capabilities).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sip_video_call(
+    window: tauri::WebviewWindow,
+    uri: String,
+    call_id: String,
+    direct: bool,
+    identity: Option<DirectSipIdentity>,
+    manager: State<'_, SipManager>,
+) -> Result<String, String> {
+    video_window(&window)?;
+    let target = checked_target(&uri)?;
+    if !sip::dial_target::video_target(target) {
+        return Err("Use an audio call for emergency numbers or feature codes".into());
+    }
+    if direct {
+        manager
+            .make_direct_call_with_media(target, &call_id, identity.map(Into::into), true)
+            .await
+    } else {
+        manager.make_call_with_media(target, &call_id, true).await
+    }
+}
+
+#[tauri::command]
+pub async fn sip_video_answer(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    video_window(&window)?;
+    manager.answer_with_media(&call_id, true).await
+}
+
+#[tauri::command]
+pub async fn sip_video_request(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    video_window(&window)?;
+    manager.request_video(&call_id).await
+}
+
+#[tauri::command]
+pub async fn sip_video_respond(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    request_id: u32,
+    accept: bool,
+    manager: State<'_, SipManager>,
+) -> Result<(), String> {
+    video_window(&window)?;
+    manager
+        .answer_video_request(&call_id, request_id, accept)
+        .await
+}
+
+#[tauri::command]
+pub async fn sip_video_status(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    manager: State<'_, SipManager>,
+) -> Result<sip::video::Status, String> {
+    video_window(&window)?;
+    Ok(manager.video_status(&call_id).await)
+}
+
+#[tauri::command]
+pub async fn sip_video_camera(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    session: u32,
+    enabled: bool,
+    manager: State<'_, SipManager>,
+) -> Result<u32, String> {
+    video_window(&window)?;
+    manager.video_camera(&call_id, session, enabled).await
+}
+
+#[tauri::command]
+pub async fn sip_video_send(
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    manager: State<'_, SipManager>,
+) -> Result<bool, String> {
+    video_window(&window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Binary video frame required".into());
+    };
+    manager.video_send(bytes).await
+}
+
+#[tauri::command]
+pub async fn sip_video_read(
+    window: tauri::WebviewWindow,
+    call_id: String,
+    session: u32,
+    refresh: bool,
+    manager: State<'_, SipManager>,
+) -> Result<tauri::ipc::Response, String> {
+    video_window(&window)?;
+    Ok(tauri::ipc::Response::new(
+        manager.video_receive(&call_id, session, refresh).await?,
+    ))
 }
 
 /// "Move here" by pull: place call `call_id` (a UUID the frontend chose, as
@@ -1543,6 +1743,27 @@ pub struct CallHistoryEntry {
     pub recording_path: Option<String>,
 }
 
+/// The diagnostics window reads the encrypted history independently.
+/// An older store may still contain private suffixes, including a gateway
+/// echo in the display name, before the main window migrates it.
+fn public_history(mut entries: Vec<CallHistoryEntry>) -> Vec<CallHistoryEntry> {
+    for entry in &mut entries {
+        let public = sip::diagnostics::redact_meetings(&entry.remote_uri);
+        let echoed = entry.remote_name.as_deref().is_some_and(|name| {
+            name.split_whitespace().any(|word| {
+                // A display name may contain a dial string without a host.
+                let token = format!("{word}@");
+                sip::diagnostics::redact_meetings(&token) != token
+            })
+        });
+        if public != entry.remote_uri || echoed {
+            entry.remote_uri = public;
+            entry.remote_name = None;
+        }
+    }
+    entries
+}
+
 /// Export a comprehensive diagnostic report as JSON
 #[tauri::command]
 pub async fn export_diagnostic_report(
@@ -1566,6 +1787,7 @@ pub async fn export_diagnostic_report(
     let system_status = manager.get_system_status().await;
     let sip_logs = manager.get_diagnostics().await;
 
+    let call_history = public_history(call_history);
     let report = serde_json::json!({
         "exportedAt": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1656,16 +1878,16 @@ pub async fn export_call_history_csv(
     else {
         return Ok(None);
     };
-    std::fs::write(&file_path, call_history_csv(&call_history))
+    std::fs::write(&file_path, call_history_csv(call_history))
         .map_err(|e| format!("Failed to write file: {}", e))?;
     Ok(Some(file_path.to_string_lossy().into_owned()))
 }
 
-fn call_history_csv(call_history: &[CallHistoryEntry]) -> String {
+fn call_history_csv(call_history: Vec<CallHistoryEntry>) -> String {
     let mut csv = String::from(
         "ID,Remote URI,Remote Name,Direction,Start Time,Duration (s),Missed,Recording Path\n",
     );
-    for entry in call_history {
+    for entry in public_history(call_history) {
         csv.push_str(&format!(
             "{},{},{},{},{},{},{},{}\n",
             csv_field(&entry.id),
@@ -1990,6 +2212,43 @@ mod tests {
     }
 
     #[test]
+    fn history_exports_drop_legacy_meeting_credentials_and_gateway_echoes() {
+        let rows = || {
+            vec![
+                CallHistoryEntry {
+                    id: "abc".into(),
+                    remote_uri: "sips:123456789.passcode==..54321@gateway.test".into(),
+                    remote_name: Some("Meeting 123456789.passcode==..54321".into()),
+                    direction: "outbound".into(),
+                    start_time: 1,
+                    duration: 2,
+                    missed: false,
+                    recording_path: None,
+                },
+                CallHistoryEntry {
+                    id: "def".into(),
+                    remote_uri: "sip:123456789@gateway.test".into(),
+                    remote_name: Some(
+                        "Gateway <sip:123456789%2Epasscode..54321@gateway.test>".into(),
+                    ),
+                    direction: "inbound".into(),
+                    start_time: 3,
+                    duration: 4,
+                    missed: false,
+                    recording_path: None,
+                },
+            ]
+        };
+        let entries = public_history(rows());
+        let report = serde_json::to_string(&entries).unwrap();
+        assert!(!report.contains("passcode") && !report.contains("54321"));
+        assert!(entries.iter().all(|e| e.remote_name.is_none()));
+        let csv = call_history_csv(rows());
+        assert!(!csv.contains("passcode") && !csv.contains("54321"));
+        assert!(csv.contains("sips:123456789.REDACTED@gateway.test"));
+    }
+
+    #[test]
     fn call_history_csv_quotes_every_text_column() {
         let rows = vec![CallHistoryEntry {
             id: "abc".into(),
@@ -2001,12 +2260,50 @@ mod tests {
             missed: false,
             recording_path: None,
         }];
-        let csv = call_history_csv(&rows);
+        let csv = call_history_csv(rows);
         let line = csv.lines().nth(1).unwrap();
         assert_eq!(
             line,
             "\"abc\",\"sip:1001@pbx\",\"'=cmd|' /C calc'!A0\",\"inbound\",1,2,false,\"\""
         );
+    }
+
+    #[test]
+    fn validates_addressed_sip_targets_before_sending() {
+        for valid in [
+            "sip:Alice.Sales+2@pbx.example:5070",
+            "sips:someone@pbx.example",
+            "sip:101@[2001:db8::1]:5080",
+            "alice@host",
+            "sip:*123%23@host",
+            "sip:101@host;user=phone",
+            "sip:abc@host;transport=tcp",
+        ] {
+            assert_eq!(checked_target(valid), Ok(valid));
+        }
+        for invalid in [
+            "sip:alice",
+            "sips:1001",
+            "sips:alice@host;transport=udp",
+            "sip:@pbx",
+            "sip:a@",
+            "sip:alice@@host",
+            "sip:a@host:0",
+            "sip:a@host:65536",
+            "sip:a@host:abc",
+            "mailto:a@host",
+            "sip:user:secret@host",
+            "sip:user@host?Subject=test",
+            "sip:a%0D%0A@host",
+            "sip:a%00@host",
+            "sip:a%zz@host",
+            "sip:user@host;method=BYE",
+            "sip:user@host>",
+            "sip:a@host..org",
+            "sip:a@[wrong]",
+        ] {
+            assert!(checked_target(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

@@ -290,11 +290,12 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
     </td>
     <td width="44%">
       <ul>
-        <li>Dial by name or number; contacts with favorites and live presence</li>
+        <li>Dial by name, number or SIP address. Type or paste <code>alice@example.org</code> or <code>sip:alice@example.org</code> and press Enter.</li>
+        <li>Contacts with favorites and live presence</li>
         <li>Hold, swap and merge into a three-way conference</li>
         <li>Transfer to another number or extension</li>
         <li>Several accounts, switch in one click</li>
-        <li>Click <code>tel:</code> and <code>sip:</code> links anywhere to dial</li>
+        <li>Open <code>tel:</code>, <code>sip:</code> and <code>sips:</code> links to fill the dialer</li>
         <li>Keyboard-driven: ⌘D, ⌘↵, ⌘K, ⌘M, ⌘H, ⌘R</li>
         <li>Light and dark; English, Spanish, German and French</li>
         <li>Signed builds with updates that never restart mid-call</li>
@@ -303,6 +304,34 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
     </td>
   </tr>
 </table>
+
+### Choose how to call a SIP address
+
+By default, typing `alice@example.org` or `sip:alice@example.org` and pressing Enter routes the call through your active provider. Your provider may restrict which domains it can reach. An explicit address skips phone prefixes and country codes. Provider calls to `sips:` addresses require a TLS connection.
+
+To bypass the provider for one call, enable **Settings → Direct SIP calling**. This setting is off by default. Enter a full address and choose **Direct**. **Provider** and Enter in the dial field keep using your account. Opening a link or recalling a direct call from history fills the dialer so you can choose again. Phone numbers, emergency numbers and feature codes require a provider.
+
+Direct calls work without registration. Choose **Continue without an account** during setup if you have no provider. With an active account, the peer can see your display name and SIP identity. Without an account Aria uses an anonymous SIP identity. The peer can see your IP address in either case. Aria never sends the peer your provider credentials, follows redirects or retries through your provider.
+
+Aria honors an explicit port such as `sip:alice@example.org:5070` or uses SIP DNS service records where available. Use `sips:alice@example.org` for certificate-verified TLS signaling. Direct calls currently need an IPv4 destination that accepts unauthenticated SIP calls. NAT and firewall rules can block signaling or cause one-way audio when the peers cannot reach each other’s media ports. Direct calls have no PBX relay, transfer or move-to-device controls.
+
+### Make a one-to-one video call
+
+**Settings → Video calling** is off by default. Enabling it checks the desktop webview for compatible encoders and decoders. Your camera stays off. Audio remains the default for the call button, Enter, contacts and redial.
+
+1. Enter a number or SIP address and select **Video call**. Choose a camera in the local preview.
+2. Confirm **Video via provider**, or choose **Direct video call** for a full SIP address if you enabled direct calling. The camera sends only after the other endpoint accepts video.
+3. When a video call comes in, choose **Answer with audio** or **Answer with video**. During an audio call, **Add video** asks the other person to join. **Keep audio only** declines the request without ending the call.
+
+**Camera off** stops capture independently of the microphone. Hold, losing camera access, hiding the app and ending the call also stop capture. To resume, open the preview and confirm again. Recordings, transcripts and summaries contain audio only. Aria removes embedded passcodes and host keys from numeric meeting addresses in call history and SIP diagnostics. Choosing a shortened address in Recents opens the dialer for review.
+
+Both parties need compatible audio. If the peer rejects video or the webview lacks the required camera and WebCodecs support, use an audio call. Video currently targets 640 × 360 at 24 fps. Aria prefers H.264 Constrained Baseline level 3.1 with packetization mode 1 and also supports VP8. Availability depends on the OS and webview. Screen sharing, video conferencing and video recording are outside this feature.
+
+Video needs its own reachable IPv4 UDP port pair for RTP and RTCP, in addition to the audio pair. A gateway or PBX may relay media even on a directly dialed call. Remote packets must come from the address and ports the peer advertised, with RTCP one port above RTP. ICE, TURN, BUNDLE and RTCP multiplexing are unavailable. Test on a reachable network first. A firewall or NAT can let a call connect while blocking pictures.
+
+The video indicator shows RTP for unencrypted media or SRTP for encrypted media. Encrypted calls use separate SDES keys for audio and video. TLS protects the signaling that carries those keys. Confirm both the media and signaling indicators before sharing sensitive information.
+
+[Zoom’s Cloud Room Connector](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060661) requires a video endpoint and suitable service access. Interoperability with Zoom has not been verified. An ordinary meeting URL does not supply a SIP address.
 
 ### Diagnostics for whoever looks after your phones
 
@@ -437,7 +466,8 @@ Linux Secret Service), never in app storage.
 pnpm install
 pnpm tauri:dev     # dev build
 pnpm check         # eslint + tsc
-cd src-tauri && cargo test --lib
+./scripts/test-native-macos.sh --lib    # macOS with devices blocked
+(cd src-tauri && cargo test --lib)      # other hosts without audio devices
 ```
 
 `tauri:dev` enables the `dev-insecure` feature, which stores credentials in a
@@ -487,12 +517,20 @@ What the tests cover, and where to add yours:
 
 ```bash
 pnpm check && pnpm test                                   # frontend
-cd src-tauri && cargo clippy -- -D warnings && cargo test --lib   # Rust, ~1 min warm
+(cd src-tauri && cargo clippy -- -D warnings)             # Rust lint
+./scripts/test-native-macos.sh --lib                      # macOS with devices blocked
+(cd src-tauri && cargo test --lib)                        # other hosts without audio devices
 ```
+
+The SIP loopback tests use the production audio engine. Plain `cargo test` can open the default microphone and speakers even when the other party is a local fixture. The macOS runner denies camera, microphone and CoreAudio access for the test processes. It accepts the same test filters as Cargo. On other systems, use a test environment with no physical audio devices.
 
 React components have no automated tests yet; UI changes are checked by hand
 and with screenshots in the PR. Logic that needs testing is kept out of
 components, in `src/utils` or the stores, where Vitest can reach it.
+
+#### Local video verification
+
+Run `./scripts/video-loopback.sh` with FFmpeg, ffprobe, libx264 and libvpx to check real encoded pictures. It generates a 54-frame sequence at 24 fps, sends H.264 and VP8 in both directions over plain and encrypted loopback sockets, checks timestamps and RTCP sender reports, then compares every decoded pixel. It requires no camera, account or PBX. FFmpeg is test equipment only. The normal Rust suite covers SIP consent, direct and registered routing, signaling retries, hold, source checks and teardown.
 
 #### End-to-end test against a PBX
 

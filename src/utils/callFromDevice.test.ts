@@ -105,3 +105,13 @@ describe("parseOriginateDetail", () => {
     expect(parseOriginateDetail(null)).toBeNull();
   });
 });
+
+
+it("never truncates an external or secure SIP address to a local originate number", () => {
+  expect(destinationOf("sip:101@other.example", "pbx")).toBe("");
+  expect(destinationOf("sip:101@pbx@other.example", "pbx")).toBe("");
+  expect(destinationOf("sip:alice@pbx", "pbx")).toBe("");
+  expect(destinationOf("sips:101@pbx", "pbx")).toBe("");
+  expect(destinationOf("sip:101@PBX", "pbx")).toBe("101");
+  expect(destinationOf("sip:*123%23@PBX", "pbx")).toBe("*123%23");
+});
