@@ -937,7 +937,7 @@ mod tests {
         let hits = Arc::new(Mutex::new(0usize));
         let stub = Stub::start(country_pbx(me, hits.clone())).await;
         let country = VoicemailState::new()
-            .account_info(&mailbox(&stub), "pw")
+            .account_info(&mailbox(&stub), &test_password())
             .await
             .unwrap()
             .country;
