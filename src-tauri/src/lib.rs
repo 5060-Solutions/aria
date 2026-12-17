@@ -617,7 +617,7 @@ pub fn run() {
             commands::captions_start,
             commands::captions_stop,
             commands::voicemail_list,
-            commands::pbx_calling_country,
+            commands::pbx_account_info,
             commands::voicemail_mark_read,
             commands::voicemail_delete,
             commands::voicemail_audio,

@@ -19,10 +19,11 @@ export interface SettingsPage {
   content: ReactNode | ((section?: string) => ReactNode);
 }
 
-export function SettingsMenu({ pages }: { pages: SettingsPage[] }) {
+export function SettingsMenu({ pages, accountSection }: { pages: SettingsPage[]; accountSection?: string }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(accountSection ? "accounts" : null);
+  const [entrySection, setEntrySection] = useState(accountSection);
   const search = useRef<HTMLInputElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLElement>(null);
@@ -165,6 +166,7 @@ export function SettingsMenu({ pages }: { pages: SettingsPage[] }) {
                         type="button"
                         onClick={(event) => {
                           opener.current = event.currentTarget;
+                          setEntrySection(undefined);
                           setSelected(item.id);
                         }}
                         sx={{
@@ -217,7 +219,7 @@ export function SettingsMenu({ pages }: { pages: SettingsPage[] }) {
           </Box>
           <Box component="section" aria-labelledby="settings-page" sx={{ overflowY: "auto", minHeight: 0, p: 2 }}>
             {typeof page.content === "function"
-              ? page.content(results.find(result => result.page === page)?.section)
+              ? page.content(entrySection ?? results.find(result => result.page === page)?.section)
               : page.content}
           </Box>
         </>

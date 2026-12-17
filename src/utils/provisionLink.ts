@@ -82,3 +82,16 @@ export function parseProvisionLink(
 
   return { ok: true, link: { redeemUrl: url.href, serverHost: url.host } };
 }
+
+/**
+ * Older desktop builds saved the setup issuer as the API host. Restore only
+ * the exact two values one-click setup wrote. The native PBX binding still
+ * requires confirmation before an existing account changes its destination.
+ */
+export function restoredPbxApiUrl(issuer?: string, saved?: string): string | undefined {
+  if (issuer === "provision.ariaroute.com" &&
+      (saved === "https://provision.ariaroute.com" || saved === "https://provision.ariaroute.com/")) {
+    return "https://api.ariaroute.com";
+  }
+  return saved;
+}

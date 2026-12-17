@@ -564,11 +564,21 @@
     "narrowband": "This call was carried at 8 kHz, so the transcript is less accurate.",
     "close": "Close"
   },
+  "accountServices": {
+    "settings": "Open settings",
+    "signIn": "Aria couldn’t sign in. Check this account’s login details in Settings.",
+    "address": "Aria couldn’t reach the account service. Check the Aria PBX API address in Settings.",
+    "connection": "Can’t connect right now. Check your connection and try again.",
+    "busy": "Too many requests. Wait a moment and try again.",
+    "temporary": "The service is temporarily unavailable. Try again shortly.",
+    "unavailable": "This service isn’t available for this account."
+  },
   "voicemail": {
+    "unavailable": "Visual voicemail isn’t enabled for this extension.",
     "title": "Voicemail",
     "refresh": "Refresh",
     "empty": "No voicemail messages.",
-    "noMailbox": "This extension has no voicemail mailbox on the PBX.",
+    "noMailbox": "Voicemail isn’t set up for this extension.",
     "loadFailed": "Could not load voicemail.",
     "signInFailed": "The PBX did not accept this extension's password.",
     "retry": "Try again",
@@ -592,6 +602,7 @@
     "transcribedHere": "Transcribed on this device"
   },
   "messages": {
+    "unavailable": "Messaging isn’t enabled for this extension.",
     "title": "Messages",
     "newConversation": "New message",
     "refresh": "Refresh",

@@ -564,11 +564,21 @@
     "narrowband": "Cet appel a été transmis à 8 kHz ; la transcription est donc moins précise.",
     "close": "Fermer"
   },
+  "accountServices": {
+    "settings": "Ouvrir les réglages",
+    "signIn": "Aria n’a pas pu se connecter. Vérifiez vos identifiants dans les réglages du compte.",
+    "address": "Le service du compte est introuvable. Vérifiez l’adresse de l’API du PBX Aria dans les réglages.",
+    "connection": "Connexion impossible. Vérifiez votre connexion et réessayez.",
+    "busy": "Trop de demandes. Attendez un instant, puis réessayez.",
+    "temporary": "Le service est temporairement indisponible. Réessayez dans un instant.",
+    "unavailable": "Ce service est indisponible pour ce compte."
+  },
   "voicemail": {
+    "unavailable": "La messagerie vocale visuelle n’est pas activée pour ce poste.",
     "title": "Messagerie vocale",
     "refresh": "Actualiser",
     "empty": "Aucun message vocal.",
-    "noMailbox": "Cette extension n'a pas de boîte vocale sur le PBX.",
+    "noMailbox": "Aucune boîte vocale n’est configurée pour ce poste.",
     "loadFailed": "Impossible de charger la messagerie vocale.",
     "signInFailed": "Le PBX n'a pas accepté le mot de passe de cette extension.",
     "retry": "Réessayer",
@@ -592,6 +602,7 @@
     "transcribedHere": "Transcrit sur cet appareil"
   },
   "messages": {
+    "unavailable": "Les messages ne sont pas activés pour ce poste.",
     "title": "Messages",
     "newConversation": "Nouveau message",
     "refresh": "Actualiser",

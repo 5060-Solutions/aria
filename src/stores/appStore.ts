@@ -18,6 +18,7 @@ import type {
   VoicemailStatus,
   TransferStatus,
 } from "../types/sip";
+import { restoredPbxApiUrl } from "../utils/provisionLink";
 import type { ConnectionReport, RetryPlan } from "../types/connection";
 import { storeCredential, getCredential, deleteCredential } from "../utils/credentials";
 import { log } from "../utils/log";
@@ -207,6 +208,8 @@ interface AppState {
   // Navigation
   currentView: View;
   setCurrentView: (view: View) => void;
+  accountSettingsSection?: "login" | "connection";
+  openAccountSettings: (section: "login" | "connection") => void;
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -816,7 +819,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
     // Navigation
     currentView: "dialer",
-    setCurrentView: (currentView) => set({ currentView }),
+    setCurrentView: (currentView) => set({ currentView, accountSettingsSection: undefined }),
+    openAccountSettings: (accountSettingsSection) => set({ currentView: "settings", accountSettingsSection }),
   };
 });
 
@@ -844,7 +848,12 @@ function fromStoredAccount(stored: StoredAccount): SipAccount {
   } else if (srtpMode === ("dtls" as string)) {
     srtpMode = "disabled";
   }
-  return { ...stored, srtpMode, password: "" };
+  return {
+    ...stored,
+    pbxApiUrl: restoredPbxApiUrl(stored.provisionedFrom, stored.pbxApiUrl),
+    srtpMode,
+    password: "",
+  };
 }
 
 function loadAccounts(): StoredAccountData {

@@ -564,11 +564,21 @@
     "narrowband": "Esta llamada se transmitió a 8 kHz, por lo que la transcripción es menos precisa.",
     "close": "Cerrar"
   },
+  "accountServices": {
+    "settings": "Abrir ajustes",
+    "signIn": "Aria no pudo iniciar sesión. Revisa los datos de la cuenta en Ajustes.",
+    "address": "No se encontró el servicio de la cuenta. Revisa la dirección de la API de la centralita Aria en Ajustes.",
+    "connection": "No hay conexión. Revisa tu conexión e inténtalo de nuevo.",
+    "busy": "Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.",
+    "temporary": "El servicio no está disponible temporalmente. Inténtalo de nuevo en un momento.",
+    "unavailable": "Este servicio no está disponible para esta cuenta."
+  },
   "voicemail": {
+    "unavailable": "Esta extensión no tiene buzón de voz visual habilitado.",
     "title": "Buzón de voz",
     "refresh": "Actualizar",
     "empty": "No hay mensajes en el buzón de voz.",
-    "noMailbox": "Esta extensión no tiene buzón de voz en la centralita.",
+    "noMailbox": "Esta extensión no tiene buzón de voz configurado.",
     "loadFailed": "No se pudo cargar el buzón de voz.",
     "signInFailed": "La centralita no aceptó la contraseña de esta extensión.",
     "retry": "Reintentar",
@@ -592,6 +602,7 @@
     "transcribedHere": "Transcrito en este dispositivo"
   },
   "messages": {
+    "unavailable": "Esta extensión no tiene mensajería habilitada.",
     "title": "Mensajes",
     "newConversation": "Nuevo mensaje",
     "refresh": "Actualizar",

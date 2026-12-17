@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from "react";
+import { useAccountServices } from "./usePbxAccountInfo";
+import { useEffect, useEffectEvent, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "../stores/appStore";
@@ -18,6 +19,7 @@ export const POLL_MS = 15_000;
  * raises a desktop notification (see the store).
  */
 export function useMessaging(): void {
+  const { messaging } = useAccountServices();
   const accounts = useAppStore((s) => s.accounts);
   const activeAccountId = useAppStore((s) => s.activeAccountId);
   const account = accounts.find((a) => a.id === activeAccountId);
@@ -29,13 +31,19 @@ export function useMessaging(): void {
   const refresh = useMessagingStore((s) => s.refresh);
   const setLive = useMessagingStore((s) => s.setLive);
 
+  // Call and directory events share the live transport. Changing text
+  // permissions should stop inbox activity without reconnecting the stream.
+  const onText = useEffectEvent((accountId: string) => {
+    if (messaging && mailbox && mailbox.accountId === accountId) void refresh(mailbox);
+  });
+
   // Events from the backend's stream.
   useEffect(() => {
     if (!mailbox) return;
     const accountId = mailbox.accountId;
     const unlisten = [
       listen<{ accountId: string }>("messaging-sms", (e) => {
-        if (e.payload.accountId === accountId) void refresh(mailbox);
+        if (e.payload.accountId === accountId) onText(accountId);
       }),
       listen<{ accountId: string; live: boolean }>("messaging-live", (e) => {
         if (e.payload.accountId === accountId) setLive(accountId, e.payload.live);
@@ -49,7 +57,7 @@ export function useMessaging(): void {
       invoke("messaging_stop", { accountId }).catch(() => {});
       setLive(accountId, false);
     };
-  }, [mailbox, refresh, setLive]);
+  }, [mailbox, setLive]);
 
   // A notification's click brings the window forward: the desktop plugin
   // reports no click on macOS or Windows, so the window gaining focus just
@@ -57,18 +65,18 @@ export function useMessaging(): void {
   const setCurrentView = useAppStore((s) => s.setCurrentView);
   useEffect(() => {
     const onFocus = () => {
-      if (useMessagingStore.getState().openFromNotification()) setCurrentView("messages");
+      if (messaging && useMessagingStore.getState().openFromNotification()) setCurrentView("messages");
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [setCurrentView]);
+  }, [messaging, setCurrentView]);
 
   // The first load, and the fallback while there is no stream.
   useEffect(() => {
-    if (!mailbox) return;
+    if (!mailbox || !messaging) return;
     void refresh(mailbox);
     if (live) return;
     const timer = setInterval(() => void refresh(mailbox), POLL_MS);
     return () => clearInterval(timer);
-  }, [mailbox, live, refresh]);
+  }, [mailbox, messaging, live, refresh]);
 }

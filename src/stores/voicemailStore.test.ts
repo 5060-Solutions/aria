@@ -64,3 +64,59 @@ describe("voicemail local transcripts", () => {
     expect(useVoicemailStore.getState().localTranscripts[localTranscriptKey("acct-a", "m1")]).toBe("");
   });
 });
+
+describe("voicemail after reconfiguring the same account", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    useVoicemailStore.setState({ byAccount: {}, localTranscripts: {} });
+  });
+
+  it("discards a late response from the old API address", async () => {
+    let complete!: (messages: VoicemailMessage[]) => void;
+    invoke.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    const { refresh } = useVoicemailStore.getState();
+    const old = mailbox("same");
+    const stale = refresh(old);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    const updated = { ...old, apiUrl: "https://another.example" };
+    invoke.mockResolvedValueOnce([message("fresh")]);
+    await refresh(updated);
+    complete([message("stale")]);
+    await stale;
+    const current = useVoicemailStore.getState().byAccount.same;
+    expect(current.mailbox).toEqual(updated);
+    expect(current.messages.map((m) => m.id)).toEqual(["fresh"]);
+  });
+
+  it("finishes a refresh without undoing reads or deletes made while waiting", async () => {
+    const box = mailbox("same");
+    const { refresh, markRead, remove } = useVoicemailStore.getState();
+    const old = [message("kept"), message("gone")];
+    invoke.mockResolvedValueOnce(old);
+    await refresh(box);
+    let complete!: (messages: VoicemailMessage[]) => void;
+    invoke.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    const loading = refresh(box);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    await markRead(box, "kept");
+    await remove(box, "gone");
+    complete([...old, message("new")]);
+    await loading;
+    const entry = useVoicemailStore.getState().byAccount.same;
+    expect(entry.loading).toBe(false);
+    expect(entry.messages).toEqual([{ ...message("kept"), read: true }, message("new")]);
+  });
+
+  it("clears a removed mailbox but preserves messages through a brief outage", async () => {
+    const { refresh } = useVoicemailStore.getState();
+    const box = mailbox("same");
+    invoke.mockResolvedValueOnce([message("first")]);
+    await refresh(box);
+    invoke.mockRejectedValueOnce({ kind: "network", message: "Offline" });
+    await refresh(box);
+    expect(useVoicemailStore.getState().byAccount.same.messages).toHaveLength(1);
+    invoke.mockRejectedValueOnce({ kind: "noMailbox", message: "Mailbox removed" });
+    await refresh(box);
+    expect(useVoicemailStore.getState().byAccount.same.messages).toHaveLength(0);
+  });
+});

@@ -1,3 +1,4 @@
+import { sameMailbox } from "../utils/pbxServices";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { errorText } from "./toastStore";
@@ -11,6 +12,8 @@ export interface MailboxState {
   mailbox: Mailbox;
   messages: VoicemailMessage[];
   loading: boolean;
+  /** Stays with an in-flight refresh when a read or delete updates the list. */
+  refreshId?: symbol;
   /** The last failure; cleared by a refresh that succeeds. */
   error: VoicemailError | null;
   /** Whether a load has ever finished, so an empty list is not a spinner. */
@@ -57,27 +60,41 @@ export const useVoicemailStore = create<VoicemailStoreState>((set, get) => ({
 
   refresh: async (mailbox) => {
     const id = mailbox.accountId;
-    set((s) => ({
-      byAccount: {
-        ...s.byAccount,
-        [id]: { ...(s.byAccount[id] ?? { messages: [], error: null, loaded: false }), mailbox, loading: true },
-      },
-    }));
+    const cached = get().byAccount[id];
+    const refreshId = Symbol();
+    const pending: MailboxState = {
+      ...(sameMailbox(cached?.mailbox, mailbox) ? cached : { messages: [], error: null, loaded: false }),
+      mailbox,
+      loading: true,
+      refreshId,
+    };
+    set((s) => ({ byAccount: { ...s.byAccount, [id]: pending } }));
+    const finish = (result: Partial<MailboxState>) => set((s) => {
+      // Another reload, a lost permission or an account change wins.
+      const current = s.byAccount[id];
+      if (current?.refreshId !== refreshId) return s;
+      const next = { ...current, ...result, loading: false, loaded: true };
+      delete next.refreshId;
+      if (result.messages && current.messages !== pending.messages) {
+        // The server snapshot can predate successful local writes. Preserve
+        // those changes while still accepting newly arrived messages.
+        const before = new Map(pending.messages.map((m) => [m.id, m]));
+        const after = new Map(current.messages.map((m) => [m.id, m]));
+        next.messages = result.messages
+          .filter((m) => !before.has(m.id) || after.has(m.id))
+          .map((m) => before.get(m.id)?.read === false && after.get(m.id)?.read ? { ...m, read: true } : m);
+      }
+      return { byAccount: { ...s.byAccount, [id]: next } };
+    });
     try {
       await ensureBound(mailbox);
+      if (get().byAccount[id]?.refreshId !== refreshId) return;
       const messages = await invoke<VoicemailMessage[]>("voicemail_list", { mailbox });
-      set((s) => ({
-        byAccount: { ...s.byAccount, [id]: { mailbox, messages, loading: false, error: null, loaded: true } },
-      }));
+      finish({ messages, error: null });
     } catch (e) {
       const error = asVoicemailError(e);
       log.warn("[voicemail] load failed:", error.kind, error.message);
-      set((s) => ({
-        byAccount: {
-          ...s.byAccount,
-          [id]: { ...(s.byAccount[id] ?? { messages: [] }), mailbox, loading: false, error, loaded: true },
-        },
-      }));
+      finish(error.kind === "noMailbox" ? { messages: [], error } : { error });
     }
   },
 
@@ -85,7 +102,7 @@ export const useVoicemailStore = create<VoicemailStoreState>((set, get) => ({
     await invoke("voicemail_mark_read", { mailbox, messageId });
     set((s) => {
       const entry = s.byAccount[mailbox.accountId];
-      if (!entry) return s;
+      if (!entry || !sameMailbox(entry.mailbox, mailbox)) return s;
       return {
         byAccount: {
           ...s.byAccount,
@@ -108,7 +125,7 @@ export const useVoicemailStore = create<VoicemailStoreState>((set, get) => ({
         Object.entries(s.localTranscripts).filter(([key]) => key !== gone),
       );
       const entry = s.byAccount[mailbox.accountId];
-      if (!entry) return { localTranscripts };
+      if (!entry || !sameMailbox(entry.mailbox, mailbox)) return { localTranscripts };
       return {
         localTranscripts,
         byAccount: {

@@ -1,3 +1,4 @@
+import { serviceProblem } from "./pbxServices";
 import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js";
 import type { SipAccount } from "../types/sip";
 import type { Contact } from "../types/sip";
@@ -265,12 +266,13 @@ export function personLabel(
 
 /**
  * Whether the Messages item belongs in the nav: not until the PBX has
- * answered, and not once it has said there is no number to text from. A failed
- * load keeps it, so the error is somewhere to be seen.
+ * answered. Suppress an empty or explicitly unavailable inbox list, but keep
+ * sign-in and network failures recoverable. An individual thread cannot hide the service.
  */
 export function showMessagesNav(state: { loaded: boolean; error: unknown; inboxes: ReadonlyArray<unknown> } | undefined): boolean {
   if (!state || !state.loaded) return false;
-  return state.error !== null || state.inboxes.length > 0;
+  if (state.error && serviceProblem(state.error) === "unavailable") return false;
+  return state.error != null || state.inboxes.length > 0;
 }
 
 /**

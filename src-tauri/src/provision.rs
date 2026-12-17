@@ -118,6 +118,18 @@ pub fn server_host(url: &reqwest::Url) -> String {
     }
 }
 
+/// The hosted setup service accepts only /provision/*, while the account
+/// API is on a separate origin. Never infer a password destination from a
+/// suffix, a SIP domain or a field in the redeem response.
+fn account_api_origin(url: &reqwest::Url) -> String {
+    let origin = url.origin().ascii_serialization();
+    if origin == "https://provision.ariaroute.com" {
+        "https://api.ariaroute.com".into()
+    } else {
+        origin
+    }
+}
+
 fn client(timeout: Duration) -> Result<reqwest::Client, ProvisionError> {
     reqwest::Client::builder()
         // A redirect could send the request somewhere other than the host the
@@ -479,9 +491,7 @@ pub struct ProvisionedLine {
     pub mode: LineMode,
     /// The setup link's `host[:port]`, recorded on the account.
     pub provisioned_from: String,
-    /// The Aria PBX API this line can use for visual voicemail: the setup
-    /// link's origin, `scheme://host[:port]`, since the same server issues
-    /// setup links and serves the API.
+    /// The account API origin. Hosted Aria has a separate setup service.
     pub pbx_api_url: String,
     pub tenant_name: String,
     pub display_name: String,
@@ -574,7 +584,7 @@ pub async fn redeem_checked(
         ProvisionedLine {
             account_id,
             mode,
-            pbx_api_url: format!("{}://{host}", url.scheme()),
+            pbx_api_url: account_api_origin(url),
             provisioned_from: host,
             tenant_name: line.tenant_name,
             display_name: line.display_name,
