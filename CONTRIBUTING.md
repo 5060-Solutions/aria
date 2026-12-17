@@ -67,6 +67,18 @@ in the four places that carry it; pushing the `vx.y.z` tag runs
 `.github/workflows/release.yml`, which builds, signs and publishes installers
 for all platforms together with the updater manifest.
 
+Official builds also use a private AI Voice kit pinned by digest and app
+source tree in `scripts/desktop-kit.lock.json`. The release environment is
+restricted to the specific release branch and tag. The kit is prepared
+outside this repository. Its short-lived download URL is available only to
+the installation step in trusted builds. Never commit the kit or its URL.
+Ordinary builds and pull requests run without either.
+
+Before tagging, check the platform jobs and the release branch’s native
+audio and app launch probes. The release job checks both the compiled
+controls and the linked classifier before publishing. A missing, expired
+or mismatched kit fails the release.
+
 ## License
 
 Aria is free for non-commercial use and licensed for commercial use; see

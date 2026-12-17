@@ -1,6 +1,6 @@
 [package]
 name = "aria"
-version = "0.8.12"
+version = "0.8.13"
 description = "Aria - A modern SIP softphone by 5060 Solutions"
 authors = ["5060 Solutions"]
 license = "LicenseRef-Proprietary"
@@ -65,7 +65,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 rustls-pki-types = "1"
 
 # RTP media engine
-rtp-engine = { version = "=0.2.3", features = ["device", "srtp", "opus", "audio-proc", "video"] }
+rtp-engine = { version = "=0.2.4", features = ["device", "srtp", "opus", "audio-proc", "video"] }
 
 # Filesystem utilities (for recordings directory)
 dirs = "7"

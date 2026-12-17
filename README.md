@@ -182,6 +182,19 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
   </tr>
 </table>
 
+### Clean up a call with AI Voice
+
+In the [official desktop app](https://github.com/5060-Solutions/aria/releases/latest), open **AI Voice** during a connected one-to-one call. Choose your microphone, the incoming audio, or both, then select **Enable for this call**. Each call starts with AI Voice off. Direct SIP and personal accounts can use it locally. Managed accounts need a seat with AI Voice enabled.
+
+| Option | What happens |
+| --- | --- |
+| **Light** | Clean up speech immediately with the built-in filter. |
+| **DFN3** | Open **Settings → AI Voice** and download the 35 MiB low-latency model from GitHub. Aria verifies the file before using it. You can remove it in the same panel. |
+| **Sound labels** | Estimate which sounds were reduced, including typing, dogs and roosters. When enabled, Recents keeps counts and durations by direction. |
+| **Incoming music** | Detect music, including music on hold. You can leave incoming audio unchanged. Detection never changes the call’s hold state. |
+
+The filters and classifier process audio on this device. The download sends no call audio. If processing falls behind, try Light with just the microphone enabled and labels off.
+
 ### Transcripts, summaries and live captions, on your computer
 
 <table>
@@ -482,15 +495,12 @@ Content Security Policy) only shows up in a real build. Check those with
 ```bash
 pnpm tauri build                                  # current platform
 pnpm tauri build --target universal-apple-darwin  # macOS universal
-pnpm tauri build --features ai-summaries          # what releases ship (transcription + summaries)
+pnpm tauri build --features ai-summaries          # on-device transcription and summaries
 ```
 
-The published installers are built with `ai-summaries`: transcription and
-call summaries. Both stay off until you download a speech model (and, for
-summaries, a summary model) in **Settings → Transcription** and turn the
-switch on; the models are never part of the installer, and nothing leaves
-your computer. A build made without the feature shows that section as
-unavailable and points at the standard download.
+Official installers include transcription and call summaries. Download their separate models in **Settings → Transcription** to enable them.
+
+AI Voice uses a proprietary, statically linked component and compiled controls supplied to the official release build. A checkout of this repository builds the rest of Aria without private credentials. To use AI Voice, install the signed release through the normal desktop updater.
 
 Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
 
