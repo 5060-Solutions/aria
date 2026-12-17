@@ -61,7 +61,7 @@ export function Messages() {
   const account = accounts.find((a) => a.id === activeAccountId);
   const { messaging, pending } = useAccountServices();
   const mailbox = useMemo(() => messaging ? messagingMailboxFor(account) : null, [account, messaging]);
-  const showSettings = () => useAppStore.getState().setCurrentView("settings");
+  const openAccount = useAppStore((s) => s.openAccountSettings);
   const people = useDirectoryPeople(account?.id);
 
   const cached = useMessagingStore((s) => (mailbox ? s.byAccount[mailbox.accountId] : undefined));
@@ -146,7 +146,7 @@ export function Messages() {
     ? t("messages.unavailable")
     : t(`accountServices.${problem}`);
   const action = problem === "address" || problem === "signIn"
-    ? { label: t("accountServices.settings"), onClick: showSettings }
+    ? { label: t("accountServices.settings"), onClick: () => openAccount(problem === "address" ? "connection" : "login") }
     : { label: t("messages.retry"), onClick: () => void refresh(mailbox) };
 
   const row = (c: Conversation) => {

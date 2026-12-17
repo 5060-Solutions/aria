@@ -78,7 +78,7 @@ export function Voicemail() {
   const account = accounts.find((a) => a.id === activeAccountId);
   const { visualVoicemail, pending } = useAccountServices();
   const mailbox = useMemo(() => visualVoicemail ? mailboxFor(account) : null, [account, visualVoicemail]);
-  const showSettings = () => useAppStore.getState().setCurrentView("settings");
+  const openAccount = useAppStore((s) => s.openAccountSettings);
 
   const cached = useVoicemailStore((s) => (mailbox ? s.byAccount[mailbox.accountId] : undefined));
   const entry = sameMailbox(cached?.mailbox, mailbox) ? cached : undefined;
@@ -283,7 +283,7 @@ export function Voicemail() {
     if (problem === "noMailbox" || !mailbox) return notice(t("voicemail.noMailbox"));
     if (problem === "unavailable") return notice(t("voicemail.unavailable"));
     if (problem === "signIn" || problem === "address") {
-      return notice(t(`accountServices.${problem}`), { label: t("accountServices.settings"), onClick: showSettings });
+      return notice(t(`accountServices.${problem}`), { label: t("accountServices.settings"), onClick: () => openAccount(problem === "address" ? "connection" : "login") });
     }
     return notice(t(`accountServices.${problem}`), { label: t("voicemail.retry"), onClick: () => void refresh(mailbox) });
   };

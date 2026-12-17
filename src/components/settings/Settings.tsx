@@ -99,6 +99,7 @@ export function Settings() {
   const directory = useAccountDirectory();
   const googleConnected = useAppStore((s) => s.googleConnected);
 
+  const accountSection = useAppStore((s) => s.accountSettingsSection);
   const sections = accountSections(t);
   const pages: SettingsPage[] = [
     {
@@ -174,5 +175,5 @@ export function Settings() {
     },
   ];
 
-  return <SettingsMenu pages={pages} />;
+  return <SettingsMenu pages={pages} accountSection={accountSection} />;
 }
