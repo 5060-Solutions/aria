@@ -247,18 +247,37 @@ async fn direct_video_bypasses_registered_proxy_and_exchanges_binary_frames_from
     let mut message = id.as_bytes().to_vec();
     message.extend(track.to_be_bytes());
     message.extend(token.to_be_bytes());
-    message.extend(42_000u64.to_be_bytes());
-    message.extend(sample);
-    mgr.video_send(&message).await.unwrap();
-    let mut buf = [0; 1500];
-    let (n, src) = timeout(Duration::from_secs(2), media.recv_from(&mut buf))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(src.port(), video);
-    assert_eq!(buf[1] & 127, 102);
-    media.send_to(&buf[..n], src).await.unwrap();
-    let result = mgr.video_receive(&id, track, false).await.unwrap();
+    let header_len = message.len();
+    // A quiet camera returns an empty poll. The WebView keeps reading, and a
+    // live camera sends fresh frames even if a previous one aged out.
+    let result = timeout(Duration::from_secs(3), async {
+        let mut frame = mgr.video_receive(&id, track, false).await.unwrap();
+        assert!(frame.is_empty(), "no picture before the first camera frame");
+        let started = std::time::Instant::now();
+        let mut buf = [0; 1500];
+        while frame.is_empty() {
+            let pts = 42_000 + started.elapsed().as_micros() as u64;
+            message.truncate(header_len);
+            message.extend(pts.to_be_bytes());
+            message.extend(sample);
+            mgr.video_send(&message).await.unwrap();
+            let Ok(packet) = timeout(Duration::from_millis(250), media.recv_from(&mut buf)).await
+            else {
+                continue;
+            };
+            let (n, src) = packet.unwrap();
+            assert_eq!(src.port(), video);
+            assert!(n > 12, "missing RTP payload");
+            assert_eq!(buf[1] & 127, 102);
+            media.send_to(&buf[..n], src).await.unwrap();
+            frame = mgr.video_receive(&id, track, false).await.unwrap();
+        }
+        frame
+    })
+    .await
+    .expect("no H.264 picture looped back from the advertised port");
+    assert_eq!(result.len(), 5 + sample.len());
+    assert_eq!(result[0], 1, "expected an H.264 keyframe");
     assert_eq!(&result[5..], &sample);
     mgr.hold(&id, true).await.unwrap();
     assert!(mgr.video_send(&message).await.is_err());
