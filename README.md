@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Business calling on every device.</b><br/>
-  One softphone for your desk, your phone and your wrist: macOS, Windows, Linux, iPhone and Android,<br/>
-  with your extension, your business number, your texts and your voicemail on all of them.
+  One business number for your computer, phone and watch.<br/>
+  On desktop, use AI Voice to quiet either side of a call and switch to video whenever you’re ready.
 </p>
 
 <p align="center">
@@ -35,21 +35,71 @@
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> &nbsp;&nbsp;
+  <a href="#ai-voice">AI Voice</a> &nbsp;&nbsp;
+  <a href="#video-calls">Video calls</a> &nbsp;&nbsp;
+  <a href="#everyday-calling">Everyday calling</a> &nbsp;&nbsp;
   <a href="#install">Install</a> &nbsp;&nbsp;
   <a href="#for-businesses">For businesses</a> &nbsp;&nbsp;
-  <a href="#works-with-any-sip-pbx">Works with any SIP PBX</a> &nbsp;&nbsp;
+  <a href="#works-with-any-sip-pbx">PBX support</a> &nbsp;&nbsp;
   <a href="#for-developers">For developers</a>
 </p>
 
 <br/>
+
+## Features
+
+### AI Voice
+
+Filter your microphone so the other person hears less typing. If they’re in a busy café, reduce the noise coming from their side. You can do both at once.
+
+During a one-to-one desktop call, open **AI Voice**, choose what to clean and select **Enable for this call**. Aria processes audio on your computer. Each call starts with AI Voice off.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-ai-voice-controls-dark.webp" />
+    <img src="docs/images/desktop-ai-voice-controls-light.webp" alt="AI Voice controls for microphone cleanup, incoming audio, sound labels and music detection" width="348" />
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-ai-voice-live-dark.webp" />
+    <img src="docs/images/desktop-ai-voice-live-light.webp" alt="Live meters show typing reduced on your microphone and a dog on the incoming side, with separate totals and audio statistics" width="353" />
+  </picture>
+</p>
+
+- **Choose a filter.** Light is built in. For stronger cleanup, download the 35 MiB DFN3 model in **Settings → AI Voice**. It works offline and you can remove it from the same screen.
+- **See what changed.** Turn on sound labels to see when Aria reduces typing, dogs barking or roosters crowing. Recents shows estimated counts and durations for each side.
+- **Listen for music.** Aria can flag music on hold while leaving incoming audio unchanged.
+
+<sub>AI Voice comes with the <a href="https://github.com/5060-Solutions/aria/releases/latest">official desktop app</a>. Managed accounts need AI Voice enabled for their seat.</sub>
+
+### Video calls
+
+Turn on **Settings → Video calling** on desktop. Start a **Video call** from the dialer or choose **Add video** while you’re talking. Preview your camera privately, then confirm. Sharing starts once the other person accepts video.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-video-preview-dark.webp" />
+    <img src="docs/images/desktop-video-preview-light.webp" alt="Private camera preview with a camera selector, Add video and Cancel" width="315" />
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-video-call-dark.webp" />
+    <img src="docs/images/desktop-video-call-light.webp" alt="One-to-one call with Maya Patel, a picture-in-picture camera view, H.264 over SRTP, AI Voice on and a Camera off control" width="386" />
+  </picture>
+</p>
+
+When a video call comes in, choose **Answer with audio** or **Answer with video**. Select **Camera off** at any time to stop sharing and keep talking. Recordings, transcripts and summaries use audio only.
+
+Aria supports **H.264** and **VP8** on [compatible desktops](docs/desktop-calling.md#video-and-network-requirements). For [Zoom’s Cloud Room Connector](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060661), start a video call using the SIP address in the meeting invitation.
+
+### Everyday calling
 
 <table>
   <tr>
     <td width="33%" valign="top">
       <img src="docs/images/icon-devices.svg" alt="" width="36" /><br/>
       <b>Every device, one line</b><br/>
-      <sub>The desktop, iPhone, Android and watch apps are the same Aria, on the same extension and business number.</sub>
+      <sub>Use the same extension and business number on desktop, iPhone, Android and your watch.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/images/icon-move.svg" alt="" width="36" /><br/>
@@ -76,14 +126,10 @@
     <td width="33%" valign="top">
       <img src="docs/images/icon-native.svg" alt="" width="36" /><br/>
       <b>Native and light</b><br/>
-      <sub>A Rust SIP and media stack in a native shell, not Electron and WebRTC. It starts instantly.</sub>
+      <sub>A native desktop app with SIP signaling and media processing in Rust.</sub>
     </td>
   </tr>
 </table>
-
-## Features
-
-Everything below is in the current releases: desktop v0.8.6 and the iPhone and Android apps. The desktop screenshots are the real app in light and dark, following your GitHub theme.
 
 ### Move a live call between devices
 
@@ -181,19 +227,6 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
     </td>
   </tr>
 </table>
-
-### Clean up a call with AI Voice
-
-In the [official desktop app](https://github.com/5060-Solutions/aria/releases/latest), open **AI Voice** during a connected one-to-one call. Choose your microphone, the incoming audio, or both, then select **Enable for this call**. Each call starts with AI Voice off. Direct SIP and personal accounts can use it locally. Managed accounts need a seat with AI Voice enabled.
-
-| Option | What happens |
-| --- | --- |
-| **Light** | Clean up speech immediately with the built-in filter. |
-| **DFN3** | Open **Settings → AI Voice** and download the 35 MiB low-latency model from GitHub. Aria verifies the file before using it. You can remove it in the same panel. |
-| **Sound labels** | Estimate which sounds were reduced, including typing, dogs and roosters. When enabled, Recents keeps counts and durations by direction. |
-| **Incoming music** | Detect music, including music on hold. You can leave incoming audio unchanged. Detection never changes the call’s hold state. |
-
-The filters and classifier process audio on this device. The download sends no call audio. If processing falls behind, try Light with just the microphone enabled and labels off.
 
 ### Transcripts, summaries and live captions, on your computer
 
@@ -303,7 +336,7 @@ The filters and classifier process audio on this device. The download sends no c
     </td>
     <td width="44%">
       <ul>
-        <li>Dial by name, number or SIP address. Type or paste <code>alice@example.org</code> or <code>sip:alice@example.org</code> and press Enter.</li>
+        <li>Dial a name, number or SIP address. <a href="docs/desktop-calling.md#dial-a-sip-address">Direct SIP calling</a> is optional.</li>
         <li>Contacts with favorites and live presence</li>
         <li>Hold, swap and merge into a three-way conference</li>
         <li>Transfer to another number or extension</li>
@@ -317,34 +350,6 @@ The filters and classifier process audio on this device. The download sends no c
     </td>
   </tr>
 </table>
-
-### Choose how to call a SIP address
-
-By default, typing `alice@example.org` or `sip:alice@example.org` and pressing Enter routes the call through your active provider. Your provider may restrict which domains it can reach. An explicit address skips phone prefixes and country codes. Provider calls to `sips:` addresses require a TLS connection.
-
-To bypass the provider for one call, enable **Settings → Direct SIP calling**. This setting is off by default. Enter a full address and choose **Direct**. **Provider** and Enter in the dial field keep using your account. Opening a link or recalling a direct call from history fills the dialer so you can choose again. Phone numbers, emergency numbers and feature codes require a provider.
-
-Direct calls work without registration. Choose **Continue without an account** during setup if you have no provider. With an active account, the peer can see your display name and SIP identity. Without an account Aria uses an anonymous SIP identity. The peer can see your IP address in either case. Aria never sends the peer your provider credentials, follows redirects or retries through your provider.
-
-Aria honors an explicit port such as `sip:alice@example.org:5070` or uses SIP DNS service records where available. Use `sips:alice@example.org` for certificate-verified TLS signaling. Direct calls currently need an IPv4 destination that accepts unauthenticated SIP calls. NAT and firewall rules can block signaling or cause one-way audio when the peers cannot reach each other’s media ports. Direct calls have no PBX relay, transfer or move-to-device controls.
-
-### Make a one-to-one video call
-
-**Settings → Video calling** is off by default. Enabling it checks the desktop webview for compatible encoders and decoders. Your camera stays off. Audio remains the default for the call button, Enter, contacts and redial.
-
-1. Enter a number or SIP address and select **Video call**. Choose a camera in the local preview.
-2. Confirm **Video via provider**, or choose **Direct video call** for a full SIP address if you enabled direct calling. The camera sends only after the other endpoint accepts video.
-3. When a video call comes in, choose **Answer with audio** or **Answer with video**. During an audio call, **Add video** asks the other person to join. **Keep audio only** declines the request without ending the call.
-
-**Camera off** stops capture independently of the microphone. Hold, losing camera access, hiding the app and ending the call also stop capture. To resume, open the preview and confirm again. Recordings, transcripts and summaries contain audio only. Aria removes embedded passcodes and host keys from numeric meeting addresses in call history and SIP diagnostics. Choosing a shortened address in Recents opens the dialer for review.
-
-Both parties need compatible audio. If the peer rejects video or the webview lacks the required camera and WebCodecs support, use an audio call. Video currently targets 640 × 360 at 24 fps. Aria prefers H.264 Constrained Baseline level 3.1 with packetization mode 1 and also supports VP8. Availability depends on the OS and webview. Screen sharing, video conferencing and video recording are outside this feature.
-
-Video needs its own reachable IPv4 UDP port pair for RTP and RTCP, in addition to the audio pair. A gateway or PBX may relay media even on a directly dialed call. Remote packets must come from the address and ports the peer advertised, with RTCP one port above RTP. ICE, TURN, BUNDLE and RTCP multiplexing are unavailable. Test on a reachable network first. A firewall or NAT can let a call connect while blocking pictures.
-
-The video indicator shows RTP for unencrypted media or SRTP for encrypted media. Encrypted calls use separate SDES keys for audio and video. TLS protects the signaling that carries those keys. Confirm both the media and signaling indicators before sharing sensitive information.
-
-[Zoom’s Cloud Room Connector](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060661) requires a video endpoint and suitable service access. Interoperability with Zoom has not been verified. An ordinary meeting URL does not supply a SIP address.
 
 ### Diagnostics for whoever looks after your phones
 
@@ -448,10 +453,10 @@ The switches are stored in `mcp.json` in the app's data directory
 React + MUI           UI
 Tauri v2 IPC          bridge
 Rust SipManager       registration, call control, presence
-sip-5060 · rtp-engine SIP signaling · RTP/SRTP, codecs, audio I/O
+sip-5060 · rtp-engine SIP signaling · RTP/SRTP, audio and video
 ```
 
-The SIP stack is pure Rust, with no PJSIP or other C SIP library. Passwords
+Rust handles SIP signaling, call control and RTP media transport. Passwords
 are stored in the OS keychain (macOS Keychain, Windows Credential Manager,
 Linux Secret Service), never in app storage.
 
