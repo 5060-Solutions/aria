@@ -184,7 +184,8 @@ export function CallScreen() {
     activeCall.state === "dialing" || activeCall.state === "ringing";
   const isOnHold = activeCall.held;
   const showVideo = !isOnHold && !video?.paused && !layout.showKeypad && (sharing || !!video?.canReceive);
-  const compact = showVideo || layout.showKeypad || (isConnected && captions);
+  const inlineIdentity = showVideo || layout.showKeypad;
+  const compact = inlineIdentity || (isConnected && captions);
   // Leave room for the transcript, all twelve keys and verification warnings.
   const showAvatar = layout.showAvatar && !compact && !(isConnected && activeCall.callerTrust === "failed");
   const accountSrtpMode: SrtpMode =
@@ -208,7 +209,7 @@ export function CallScreen() {
       <Box sx={{
         width: "100%", minHeight: 0, flex: "1 1 auto", maxHeight: showVideo ? "none" : 500,
         overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center",
-        gap: layout.showKeypad ? 0.5 : compact ? 1 : 1.75,
+        gap: compact ? 0.5 : 1.75,
         "& > :first-child": { mt: "auto" },
         "& > :last-child": { mb: "auto" },
       }}>
@@ -217,7 +218,7 @@ export function CallScreen() {
             flexShrink: layout.showKeypad ? 1 : 0,
             overflowY: layout.showKeypad ? "auto" : "visible",
             width: "100%", display: "flex", flexDirection: "column",
-            alignItems: "center", gap: layout.showKeypad ? 0.25 : compact ? 0.5 : 0.875,
+            alignItems: "center", gap: compact ? 0.25 : 0.875,
             "& > *": { flexShrink: 0 },
             pt: showAvatar ? (isRinging ? 3 : 1) : 0,
             pb: layout.showKeypad ? 0 : 0.5,
@@ -264,69 +265,76 @@ export function CallScreen() {
             </motion.div>
           )}
 
-          <Typography
-            variant="h5"
-            noWrap={!who.primary.includes("@")}
-            title={cleaned}
-            sx={{
-              maxWidth: "100%",
-              ...(showVideo || layout.showKeypad ? { fontSize: "1.1rem" } : {}),
-              ...(who.primary.includes("@") && {
-                overflowWrap: "anywhere", overflow: "hidden", display: "-webkit-box",
-                WebkitBoxOrient: "vertical", WebkitLineClamp: 2,
-              }),
-              flexShrink: 0,
-              fontWeight: 500,
-              color: "text.primary",
-              textAlign: "center",
-              letterSpacing: "-0.01em",
-              "@media (max-height: 680px)": { fontSize: showVideo || layout.showKeypad ? "1rem" : "1.25rem" },
-            }}
-          >
-            <CallerLabel text={who.primary} />
-          </Typography>
-          {who.secondary && !showVideo && !layout.showKeypad && (
+          {/* Reserve room for the timer beside the name in compact views.
+              Allow SIP addresses to wrap so the domain stays visible. */}
+          <Box sx={inlineIdentity ? {
+            display: "flex", flexWrap: who.primary.includes("@") ? "wrap" : "nowrap",
+            alignItems: "center", justifyContent: "center", width: "100%", columnGap: 1.5, rowGap: 0.25,
+          } : { display: "contents" }}>
             <Typography
-              variant="body2"
-              title={who.secondary}
-              noWrap
-              sx={{ maxWidth: "100%", flexShrink: 0, color: "text.secondary", mt: -0.5, fontVariantNumeric: "tabular-nums" }}
-            >
-              {who.secondary}
-            </Typography>
-          )}
-
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center", justifyContent: "center" }}>
-            <Typography
-              variant="body2"
+              variant="h5"
+              noWrap={!who.primary.includes("@")}
+              title={cleaned}
               sx={{
-                flexShrink: 0,
-                color: isConnected ? "primary.main" : "text.secondary",
-                fontVariantNumeric: "tabular-nums",
-                fontWeight: isConnected ? 500 : 400,
+                maxWidth: "100%",
+                ...(inlineIdentity ? { fontSize: "1.1rem" } : {}),
+                ...(who.primary.includes("@") && {
+                  overflowWrap: "anywhere", overflow: "hidden", display: "-webkit-box",
+                  WebkitBoxOrient: "vertical", WebkitLineClamp: 2,
+                }),
+                flexShrink: inlineIdentity ? 1 : 0,
+                fontWeight: 500,
+                color: "text.primary",
+                textAlign: "center",
+                letterSpacing: "-0.01em",
+                "@media (max-height: 680px)": { fontSize: inlineIdentity ? "1rem" : "1.25rem" },
               }}
             >
-              {activeCall.directSip && <>{t("dialer.directSip")} · </>}
-              {comingBack
-                ? t(comingBack)
-                : activeCall.state === "incoming" && activeCall.moveId
-                ? activeCall.moveAuto
-                  ? t("callMove.moving")
-                  : t("callMove.movingFrom", { device: activeCall.moveFrom || t("callMove.anotherDevice") })
-                : activeCall.state === "ended" && activeCall.movedTo
-                ? t("callMove.movedTo", { device: activeCall.movedTo })
-                : isOnHold
-                ? t("call.onHold")
-                : isConnected
-                  ? elapsed
-                  : stateMessageKeys[activeCall.state]
-                    ? t(stateMessageKeys[activeCall.state])
-                    : ""}
+              <CallerLabel text={who.primary} />
             </Typography>
-            {activeCall.recording && <RecordingIndicator />}
+            {who.secondary && !inlineIdentity && (
+              <Typography
+                variant="body2"
+                title={who.secondary}
+                noWrap
+                sx={{ maxWidth: "100%", flexShrink: 0, color: "text.secondary", mt: -0.5, fontVariantNumeric: "tabular-nums" }}
+              >
+                {who.secondary}
+              </Typography>
+            )}
+
+            <Box sx={{ display: "flex", flexWrap: "wrap", flexShrink: 0, maxWidth: "100%", gap: 1, alignItems: "center", justifyContent: "center" }}>
+              <Typography
+                variant="body2"
+                sx={{
+                  flexShrink: 0,
+                  color: isConnected ? "primary.main" : "text.secondary",
+                  fontVariantNumeric: "tabular-nums",
+                  fontWeight: isConnected ? 500 : 400,
+                }}
+              >
+                {activeCall.directSip && <>{t("dialer.directSip")} · </>}
+                {comingBack
+                  ? t(comingBack)
+                  : activeCall.state === "incoming" && activeCall.moveId
+                  ? activeCall.moveAuto
+                    ? t("callMove.moving")
+                    : t("callMove.movingFrom", { device: activeCall.moveFrom || t("callMove.anotherDevice") })
+                  : activeCall.state === "ended" && activeCall.movedTo
+                  ? t("callMove.movedTo", { device: activeCall.movedTo })
+                  : isOnHold
+                  ? t("call.onHold")
+                  : isConnected
+                    ? elapsed
+                    : stateMessageKeys[activeCall.state]
+                      ? t(stateMessageKeys[activeCall.state])
+                      : ""}
+              </Typography>
+              {activeCall.recording && <RecordingIndicator />}
+            </Box>
           </Box>
 
-          {notice && isConnected && (
+          {notice && isConnected && !(layout.showKeypad && notice === "video.audioOnly") && (
             <Typography role="status" variant="caption" color="text.secondary" align="center"
               sx={{ display: "flex", alignItems: "center", gap: 0.75, lineHeight: 1.35 }}>
               <VideocamOffOutlinedIcon sx={{ fontSize: 16 }} />

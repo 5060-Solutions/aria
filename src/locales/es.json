@@ -145,7 +145,7 @@
     "endedEncryptionRequired": "Llamada terminada: esta cuenta exige cifrado y el otro extremo contestó sin él.",
     "callerVerified": "Llamante verificado",
     "callerPartial": "Verificación parcial",
-    "callerFailed": "El identificador del llamante no superó la verificación",
+    "callerFailed": "Falló la verificación del número",
     "callerUnverified": "Llamante no verificado",
     "notEncryptedRefused": "Aria ofreció cifrado, pero el servidor respondió sin él. Tu voz se envía sin cifrar.",
     "notEncryptedOff": "El cifrado de medios está desactivado para esta cuenta. Tu voz se envía sin cifrar.",

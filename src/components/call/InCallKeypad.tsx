@@ -17,7 +17,9 @@ export function InCallKeypad({ digits, onDigit }: InCallKeypadProps) {
       sx={{
         containerType: "size",
         width: "100%",
-        flex: "1 0 190px",
+        // Four 36px keys, three 6px gaps, a 4px gap and the digits line.
+        "--digits-height": "1.5rem",
+        flex: "1 0 calc(166px + var(--digits-height))",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -31,7 +33,7 @@ export function InCallKeypad({ digits, onDigit }: InCallKeypadProps) {
         aria-live="polite"
         sx={{
           flexShrink: 0,
-          minHeight: "1.5em",
+          height: "var(--digits-height)",
           maxWidth: "100%",
           overflow: "hidden",
           whiteSpace: "nowrap",
@@ -48,9 +50,9 @@ export function InCallKeypad({ digits, onDigit }: InCallKeypadProps) {
       </Typography>
       <Box
         sx={{
-          // Digit line (24px), its gap (4px) and three 6px key gaps.
+          // Use the same line height here when the system text size increases.
           "--dial-key": "36px",
-          "@supports (height: 1cqh)": { "--dial-key": "clamp(36px, calc((100cqh - 46px) / 4), 60px)" },
+          "@supports (height: 1cqh)": { "--dial-key": "clamp(36px, calc((100cqh - var(--digits-height) - 22px) / 4), 60px)" },
           display: "grid",
           gridTemplateColumns: "repeat(3, var(--dial-key))",
           gap: "6px",

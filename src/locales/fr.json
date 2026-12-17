@@ -145,7 +145,7 @@
     "endedEncryptionRequired": "Appel terminé : ce compte exige le chiffrement, et l’autre partie a répondu sans.",
     "callerVerified": "Appelant vérifié",
     "callerPartial": "Partiellement vérifié",
-    "callerFailed": "Échec de la vérification de l'identité de l'appelant",
+    "callerFailed": "Échec de vérification du numéro",
     "callerUnverified": "Appelant non vérifié",
     "notEncryptedRefused": "Aria a proposé le chiffrement, mais le serveur a répondu sans. Votre voix est transmise en clair.",
     "notEncryptedOff": "Le chiffrement des médias est désactivé pour ce compte. Votre voix est transmise en clair.",

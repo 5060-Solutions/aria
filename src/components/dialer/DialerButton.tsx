@@ -86,13 +86,13 @@ export function DialerButton({ digit, letters, onPress, onLongPress }: DialerBut
         <Box
           aria-hidden={!letters}
           sx={{
-            fontSize: "0.55rem",
+            fontSize: "min(0.55rem, calc(var(--dial-key, 76px) * 0.25))",
             fontWeight: 600,
             letterSpacing: "0.18em",
             opacity: 0.55,
             lineHeight: 1,
             mt: 0.2,
-            minHeight: "0.55rem",
+            minHeight: "1em",
           }}
         >
           {letters ?? "\u00A0"}

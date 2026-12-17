@@ -145,7 +145,7 @@
     "endedEncryptionRequired": "Gespräch beendet: Dieses Konto erfordert Verschlüsselung, und die Gegenseite hat ohne sie geantwortet.",
     "callerVerified": "Anrufer verifiziert",
     "callerPartial": "Teilweise verifiziert",
-    "callerFailed": "Anrufer-ID hat die Verifizierung nicht bestanden",
+    "callerFailed": "Anruferprüfung fehlgeschlagen",
     "callerUnverified": "Nicht verifizierter Anrufer",
     "notEncryptedRefused": "Aria hat Verschlüsselung angeboten, aber der Server hat ohne geantwortet. Ihre Sprache wird unverschlüsselt übertragen.",
     "notEncryptedOff": "Die Medienverschlüsselung ist für dieses Konto ausgeschaltet. Ihre Sprache wird unverschlüsselt übertragen.",
