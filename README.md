@@ -50,27 +50,46 @@
 
 ### AI Voice
 
-Filter your microphone so the other person hears less typing. If they’re in a busy café, reduce the noise coming from their side. You can do both at once.
+On a desktop call, open **AI Voice** to filter your microphone, incoming audio or both. Turn on sound labels to see what Aria is reducing as you talk. Processing stays on your computer.
 
-During a one-to-one desktop call, open **AI Voice**, choose what to clean and select **Enable for this call**. Aria processes audio on your computer. Each call starts with AI Voice off.
+**What gets quieter?** Here are the sounds Aria identified in a test call with prerecorded audio. Times are estimates.
+
+| Where | Sounds reduced |
+| --- | --- |
+| **Your microphone** | **Dog barking** (2.74 s) and **rooster crowing** (2 s) |
+| **Incoming audio** | **Music** (4.25 s) |
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-ai-voice-live-dark.webp" />
+    <img src="docs/images/desktop-ai-voice-live-light.webp" alt="Live AI Voice meters label a rooster on the microphone and music on incoming audio" width="362" />
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-ai-voice-recap-dark.webp" />
+    <img src="docs/images/desktop-ai-voice-recap-light.webp" alt="Sounds reduced after the call, with separate counts and durations for dog barks, rooster calls, music and other noise" width="337" />
+  </picture>
+</p>
+
+During the call, the meters show **voice in purple** and **reduced noise in gray**. Afterward, **Sounds reduced** lists the totals for each side, including other noise. Find the same breakdown in **Recents**.
+
+<details>
+<summary><b>Choose what to clean during a call</b></summary>
+
+During a one-to-one desktop call, open **AI Voice**. Choose your microphone, incoming audio or both, then select **Enable for this call**. Each call starts with AI Voice off. You can also detect music on hold while leaving incoming audio unchanged.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-ai-voice-controls-dark.webp" />
-    <img src="docs/images/desktop-ai-voice-controls-light.webp" alt="AI Voice controls for microphone cleanup, incoming audio, sound labels and music detection" width="348" />
-  </picture>
-  &nbsp;
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-ai-voice-live-dark.webp" />
-    <img src="docs/images/desktop-ai-voice-live-light.webp" alt="Live meters show typing reduced on your microphone and a dog on the incoming side, with separate totals and audio statistics" width="353" />
+    <img src="docs/images/desktop-ai-voice-controls-light.webp" alt="AI Voice switches for both audio directions, stronger microphone cleanup, sound labels and music detection" width="380" />
   </picture>
 </p>
 
-- **Choose a filter.** Light is built in. For stronger cleanup, download the 35 MiB DFN3 model in **Settings → AI Voice**. It works offline and you can remove it from the same screen.
-- **See what changed.** Turn on sound labels to see when Aria reduces typing, dogs barking or roosters crowing. Recents shows estimated counts and durations for each side.
-- **Listen for music.** Aria can flag music on hold while leaving incoming audio unchanged.
+The built-in filter works immediately. For stronger cleanup, open **Settings → AI Voice** to download the optional 35 MiB filter. You can use it offline and remove it from the same screen.
 
-<sub>AI Voice comes with the <a href="https://github.com/5060-Solutions/aria/releases/latest">official desktop app</a>. Managed accounts need AI Voice enabled for their seat.</sub>
+AI Voice comes with the [official desktop app](https://github.com/5060-Solutions/aria/releases/latest). Managed accounts need AI Voice enabled for their seat. With sound labels on, Recents saves only counts and durations by category and direction.
+
+</details>
 
 ### Video calls
 
