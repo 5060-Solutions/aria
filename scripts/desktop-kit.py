@@ -74,7 +74,7 @@ def selected(target):
 def check_host(lock):
     require(lock["format"] == 1, "Unknown kit format")
     require(
-        json.loads((ROOT / "package.json").read_text())["version"] == lock["version"],
+        json.loads((ROOT / "package.json").read_bytes())["version"] == lock["version"],
         "Release version and distribution kit differ",
     )
     require(
@@ -282,9 +282,9 @@ def check_link(kit, target, expected):
 
 
 def check_identity(stage):
-    original = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())
+    original = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())
     original["build"]["beforeBuildCommand"] = None
-    actual = json.loads((stage / "src-tauri/tauri.conf.json").read_text())
+    actual = json.loads((stage / "src-tauri/tauri.conf.json").read_bytes())
     require(
         actual == original,
         "Kit changed the app identity, updater or bundle configuration",
@@ -305,7 +305,7 @@ def check_identity(stage):
 
 
 def install(target, local=None):
-    lock = json.loads(LOCK.read_text())
+    lock = json.loads(LOCK.read_bytes())
     check_host(lock)
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)

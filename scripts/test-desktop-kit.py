@@ -17,6 +17,40 @@ SPEC.loader.exec_module(kit)
 
 
 class KitTests(unittest.TestCase):
+    def test_identity_is_independent_of_windows_code_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stage = root / "kit"
+            config = Path("src-tauri/tauri.conf.json")
+            for base in (root, stage):
+                (base / config).parent.mkdir(parents=True)
+            (stage / "dist").mkdir()
+            (stage / "dist/app.js").write_bytes(
+                b"sip_voice_ai_status sip_voice_ai_set voice_model_info"
+            )
+            data = {
+                "bundle": {"copyright": "© Aria"},
+                "build": {"beforeBuildCommand": "pnpm build"},
+                "identifier": "com.example.aria",
+            }
+            (root / config).write_bytes(json.dumps(data).encode())
+            data["build"]["beforeBuildCommand"] = None
+            (stage / config).write_bytes(json.dumps(data, ensure_ascii=False).encode())
+            read = Path.read_text
+
+            def windows_text(path, encoding=None):
+                return read(path, encoding=encoding or "cp1252")
+
+            with (
+                mock.patch.object(kit, "ROOT", root),
+                mock.patch.object(Path, "read_text", windows_text),
+            ):
+                kit.check_identity(stage)
+                data["identifier"] = "com.example.changed"
+                (stage / config).write_bytes(json.dumps(data).encode())
+                with self.assertRaisesRegex(kit.Rejected, "identity"):
+                    kit.check_identity(stage)
+
     def test_no_source_maps_scripts_or_build_config(self):
         for name in (
             "../output",
