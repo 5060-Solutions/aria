@@ -38,6 +38,7 @@
   <a href="#ai-voice">AI Voice</a> &nbsp;&nbsp;
   <a href="#video-calls">Video calls</a> &nbsp;&nbsp;
   <a href="#everyday-calling">Everyday calling</a> &nbsp;&nbsp;
+  <a href="#multiple-accounts">Multiple accounts</a> &nbsp;&nbsp;
   <a href="#install">Install</a> &nbsp;&nbsp;
   <a href="#for-businesses">For businesses</a> &nbsp;&nbsp;
   <a href="#works-with-any-sip-pbx">PBX support</a> &nbsp;&nbsp;
@@ -155,6 +156,33 @@ Aria supports **H.264** and **VP8** on [compatible desktops](docs/desktop-callin
     </td>
   </tr>
 </table>
+
+### Multiple accounts
+
+Take calls on your own extension and a support line from the same phone. **Every connected line can ring**, whichever one you choose for outgoing calls.
+
+The setup guides below show where to get **Aria 1.1.6 or later for iPhone** and **1.1.4 (48) or later for Android**.
+
+1. Open **Settings → Account → Add account** and sign in to the other extension.
+2. With two or more accounts, tap **From** above the keypad to choose a line. You can switch without retyping the number. Aria remembers your choice after you restart.
+3. Manage your lines in **Settings → Accounts**. With one account, **From** disappears and the menu returns to **Account**.
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://aria-softphone.com/help/#mobile-accounts"><img src="docs/images/iphone-from.webp" width="216" alt="iPhone keypad with From 2085 selected above the number" /></a><br/>
+      <a href="https://aria-softphone.com/help/#mobile-accounts">iPhone setup</a>
+    </td>
+    <td align="center">
+      <a href="https://aria-softphone.com/help/?phone=android#mobile-accounts"><img src="docs/images/android-outgoing.webp" width="216" alt="Android outgoing calls menu with both extensions registered" /></a><br/>
+      <a href="https://aria-softphone.com/help/?phone=android#mobile-accounts">Android setup</a>
+    </td>
+  </tr>
+</table>
+
+On mobile, voicemail, messages and your paired watch stay with the primary account. You can put one line on hold to answer the other. Merging calls and completing an attended transfer require both calls to use the same account.
+
+On desktop, click the account name in the status bar to choose your outgoing line.
 
 ### Move a live call between devices
 
@@ -332,9 +360,11 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
 <table>
   <tr>
     <td width="44%">
-      Aria for <b>Apple Watch</b> and <b>Wear OS</b>: a keypad, recents, messages, voicemail and call forwarding, and the choice to talk on the watch or the phone.
+      Use the keypad, check recent calls and voicemail, read messages and manage call forwarding from your wrist.
       <br/><br/>
-      <sub>Apple Watch is in iPhone 1.1.1, out now; Wear OS arrives with Android 1.1.1 once Google approves it. One-tap watch setup comes in the next phone updates (iPhone 1.1.2 is in review).</sub>
+      <b>Apple Watch</b> comes with the iPhone app. Calls you start on your watch use your iPhone or desk phone for audio.
+      <br/><br/>
+      On <b>Wear OS</b>, talk on your watch or take the call on your phone. <a href="https://aria-softphone.com/apps/#watch">Check watch availability</a>
     </td>
     <td width="56%" align="center">
       <img src="docs/images/watch-apple-home.webp" alt="Aria on Apple Watch: Keypad, Recents and Messages" width="150" />
@@ -365,7 +395,7 @@ A call on your iPhone shows up on your computer with **Move here**, and every ca
         <li>Contacts with favorites and live presence</li>
         <li>Hold, swap and merge into a three-way conference</li>
         <li>Transfer to another number or extension</li>
-        <li>Several accounts, switch in one click</li>
+        <li><a href="#multiple-accounts">Choose an outgoing line</a> and keep your other accounts connected</li>
         <li>Open <code>tel:</code>, <code>sip:</code> and <code>sips:</code> links to fill the dialer</li>
         <li>Keyboard-driven: ⌘D, ⌘↵, ⌘K, ⌘M, ⌘H, ⌘R</li>
         <li>Light and dark; English, Spanish, German and French</li>
@@ -406,7 +436,7 @@ Opus, G.711 (μ-law and A-law) and G.729. SIP over UDP, TCP or TLS; SRTP (SDES) 
 | **Windows** | The `.msi` or setup `.exe`; `winget install 5060Solutions.Aria` once Microsoft finishes reviewing the package |
 | **Linux** | The `.deb`, `.rpm` or `.AppImage`; `aria-softphone-bin` on the AUR (pending) |
 | **iPhone, Apple Watch** | [App Store](https://apps.apple.com/app/id6840804628) |
-| **Android, Wear OS** | [Google Play](https://play.google.com/store/apps/details?id=com.solutions5060.aria) |
+| **Android, Wear OS** | [Google Play](https://play.google.com/store/apps/details?id=com.solutions5060.aria) · [Wear OS availability](https://aria-softphone.com/android/) |
 
 Desktop installers are on [aria-softphone.com](https://aria-softphone.com) and the [latest release](https://github.com/5060-Solutions/aria/releases/latest). The phone apps sign in to an Aria PBX, such as [AriaRoute](https://ariaroute.com): your administrator gives you a setup QR code or link.
 
