@@ -30,8 +30,8 @@
     "country-flag-icons": "^1.6.20",
     "framer-motion": "^14.14.0",
     "html5-qrcode": "^2.3.9",
-    "i18next": "^27.2.12",
-    "libphonenumber-js": "^1.13.18",
+    "i18next": "^27.2.15",
+    "libphonenumber-js": "^1.13.19",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^18.0.3",
@@ -52,7 +52,7 @@
     "sharp": "^0.35.6",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.76.0",
-    "vite": "^8.4.3",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@11.15.1"
