@@ -9,6 +9,23 @@ const contacts: Contact[] = [
 ];
 
 describe("callerDisplay", () => {
+  it("keeps routing labels out of incoming calls, including names containing the SIP URI", () => {
+    const remoteUri = "SIPS:1002@test.ariaroute.com:5061;transport=tls";
+    for (const remoteName of ["1002@test.ariaroute.com", remoteUri, "test.ariaroute.com", "TEST.ARIAROUTE.COM:5061", undefined]) {
+      const call = { direction: "inbound", remoteUri, remoteName };
+      expect(callerDisplay(call, [], "US")).toEqual({ primary: "1002", secondary: null, withheld: false });
+      expect(callerDisplay(call, contacts, "US")).toEqual({ primary: "Pat Lee", secondary: "1002", withheld: false });
+    }
+    expect(callerDisplay({ remoteUri: '"Zoë" <sip:1002@office.example>;tag=3' }, [], "US").primary).toBe("Zoë");
+    expect(callerDisplay({ remoteUri: "SIP:sales@office.example", remoteName: "Service Desk" }, [], "US").primary).toBe("Service Desk");
+    expect(callerDisplay({ remoteUri: "tel:1002;phone-context=office.example" }, [], "US").primary).toBe("1002");
+  });
+
+  it("keeps a withheld caller private even with a matching number", () => {
+    expect(callerDisplay({ remoteUri: "sip:1002@office", remoteName: "Private" }, contacts, "US", "Unknown caller"))
+      .toEqual({ primary: "Unknown caller", secondary: null, withheld: true });
+  });
+
   it("keeps a dialed address separate from the same extension on a different PBX", () => {
     const call = { direction: "outbound", remoteUri: "sip:1002@other.example" };
     const who = callerDisplay(call, contacts, "US", undefined, [], "test.ariaroute.com");

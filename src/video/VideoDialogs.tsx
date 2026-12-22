@@ -3,6 +3,7 @@ import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { placeCall } from "../hooks/useSip";
+import { useCallerDisplay } from "../hooks/useCallerDisplay";
 import { useAppStore } from "../stores/appStore";
 import { useAppLockStore } from "../stores/appLockStore";
 import { notifyError } from "../stores/toastStore";
@@ -130,12 +131,13 @@ export function VideoDialogs() {
   const active = useAppStore((s) => s.activeCall);
   const locked = useAppLockStore((s) => s.locked);
   const status = useVideoStatus(active?.id);
+  const who = useCallerDisplay(active);
   const preview = useVideoStore((s) => s.preview);
   const owner = useVideoStore((s) => s.owner);
   if (locked) return null;
   if (preview) return <PreviewDialog preview={preview} />;
   const requestId = status?.requestId;
-  if (owner || !active || !status?.requested || requestId == null || active.state !== "connected" || active.held) return null;
+  if (owner || !active || !who || !status?.requested || requestId == null || active.state !== "connected" || active.held) return null;
   const callId = active.id;
   const decline = () => {
     void invoke("sip_video_respond", { callId, requestId, accept: false }).catch(() => {});
@@ -144,7 +146,8 @@ export function VideoDialogs() {
     <Dialog open fullWidth maxWidth="xs" onClose={decline} aria-labelledby="video-request-title">
       <DialogTitle id="video-request-title">{t("video.incoming")}</DialogTitle>
       <DialogContent>
-        <Typography sx={{ overflowWrap: "anywhere" }}>{active.remoteName || active.remoteUri}</Typography>
+        <Typography sx={{ overflowWrap: "anywhere" }}>{who.primary}</Typography>
+        {who.secondary && <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>{who.secondary}</Typography>}
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t("video.hint")}</Typography>
       </DialogContent>
       <DialogActions sx={{ flexWrap: "wrap", gap: 1, p: 2 }}>

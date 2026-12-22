@@ -38,6 +38,12 @@ describe("the coming-back notification", () => {
     expect(n?.body).toContain("555");
   });
 
+  it("never repeats an address as the name in a notification", () => {
+    const address = "1002@tenant.example:5061";
+    const result = returningCallNotice({ returning: true, remoteUri: "sip:" + address, remoteName: address }, [], US, t);
+    expect(result?.body).toBe("1002");
+  });
+
   it("is not sent for an ordinary call", () => {
     expect(returningCallNotice({ remoteUri: "sip:+13035550100@pbx" }, contacts, US, t)).toBeNull();
     expect(returningCallNotice({ returning: false, remoteUri: "sip:+13035550100@pbx" }, contacts, US, t)).toBeNull();
