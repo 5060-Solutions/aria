@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callerDisplay, contactForAddress, contactLine, dialerMatches } from "./callerDisplay";
+import { callerDisplay, contactForAddress, contactLine, dialerMatches, receivingLineLabel } from "./callerDisplay";
 import type { Contact } from "../types/sip";
 
 const contacts: Contact[] = [
@@ -7,6 +7,25 @@ const contacts: Contact[] = [
   { id: "c2", name: "Sam Rivera", uri: "sip:+12128402440@test.ariaroute.com", phone: "(212) 840-2440", favorite: true, source: "local" },
   { id: "c3", name: "Acme Support", uri: "sip:+14155550123@test.ariaroute.com", favorite: false, source: "google" },
 ];
+
+describe("receivingLineLabel", () => {
+  const sales = { id: "s", displayName: "Sales", username: "100", domain: "sales.example", enabled: true };
+  const support = { ...sales, id: "h", displayName: "Support", domain: "help.example" };
+
+  it("only labels a call with two or more enabled lines", () => {
+    expect(receivingLineLabel([sales], "s", "Line")).toBeNull();
+    expect(receivingLineLabel([sales, { ...support, enabled: false }], "s", "Line")).toBeNull();
+    expect(receivingLineLabel([sales, support], "missing", "Line")).toBeNull();
+    expect(receivingLineLabel([sales, support], "h", "Line")).toBe("Support");
+  });
+
+  it("falls back to a unique username or line position without exposing domains", () => {
+    expect(receivingLineLabel([sales, { ...support, displayName: "Sales", username: "211" }], "h", "Line")).toBe("211");
+    for (const displayName of ["Sales", "sip:100@help.example", "help.example", "office.ariaroute.com"]) {
+      expect(receivingLineLabel([sales, { ...support, displayName }], "h", "Línea")).toBe("Línea 2");
+    }
+  });
+});
 
 describe("callerDisplay", () => {
   it("keeps routing labels out of incoming calls, including names containing the SIP URI", () => {
@@ -21,9 +40,46 @@ describe("callerDisplay", () => {
     expect(callerDisplay({ remoteUri: "tel:1002;phone-context=office.example" }, [], "US").primary).toBe("1002");
   });
 
+  it("hides a network name even when a different host forwarded the call", () => {
+    const remoteUri = "sip:1002@192.0.2.10";
+    for (const remoteName of ["office.ariaroute.com", "phone.example.net:5061", "pbx.example.",
+      "192.0.2.9:5060", "[2001:db8::5]:5061", "trunk.example;transport=tcp"]) {
+      expect(callerDisplay({ remoteUri, remoteName }, [], "US").primary).toBe("1002");
+      expect(callerDisplay({ remoteUri, remoteName }, contacts, "US", undefined, [], "test.ariaroute.com").primary)
+        .toBe("Pat Lee");
+    }
+    expect(callerDisplay({ remoteUri: "sip:voice.tenant.example" }, [], "US", "Unknown caller").primary).toBe("Unknown caller");
+    expect(callerDisplay({ remoteUri: '"Zoë" <sip:1002@office>', remoteName: "voice.tenant.example" }, [], "US").primary).toBe("Zoë");
+    for (const remoteName of ["Dr. María Lee", "R. J.", "J.R.", "Sales 2.0", "Tech Support"]) {
+      expect(callerDisplay({ remoteUri, remoteName }, [], "US").primary).toBe(remoteName);
+    }
+  });
+
+  it("keeps the caller private when a conflicting field would disclose the identity", () => {
+    for (const call of [
+      { remoteUri: "sip:anonymous@anonymous.invalid", remoteName: "5550142" },
+      { remoteUri: "sips:Restricted@office", remoteName: "Pat Lee" },
+      { remoteUri: '"Private" <sip:1002@office>', remoteName: "Pat Lee" },
+      { remoteUri: "sip:1002@office", remoteName: "Unknown caller" },
+    ]) {
+      expect(callerDisplay(call, contacts, "US", "Unknown caller"))
+        .toEqual({ primary: "Unknown caller", secondary: null, withheld: true });
+    }
+    expect(callerDisplay({ remoteUri: "", remoteName: "Pat Lee" }, [], "US", "Unknown caller").primary).toBe("Pat Lee");
+  });
+
   it("keeps a withheld caller private even with a matching number", () => {
     expect(callerDisplay({ remoteUri: "sip:1002@office", remoteName: "Private" }, contacts, "US", "Unknown caller"))
       .toEqual({ primary: "Unknown caller", secondary: null, withheld: true });
+  });
+
+  it("names a short extension from the receiving account even if another contact comes first", () => {
+    const call = { direction: "inbound", remoteUri: "sip:1002@192.0.2.10" };
+    const same = { ...contacts[0], id: "c4", name: "Daniel", uri: "sips:1002@ACME.example:5061;transport=tls" };
+    expect(callerDisplay(call, contacts, "US", undefined, [], "acme.example").primary).toBe("1002");
+    expect(callerDisplay(call, [...contacts, same], "US", undefined, [], "acme.example").primary).toBe("Daniel");
+    expect(callerDisplay(call, [{ ...same, uri: "1002" }], "US", undefined, [], "acme.example").primary).toBe("Daniel");
+    expect(callerDisplay({ remoteUri: contacts[1].uri }, contacts, "US", undefined, [], "acme.example").primary).toBe("Sam Rivera");
   });
 
   it("keeps a dialed address separate from the same extension on a different PBX", () => {

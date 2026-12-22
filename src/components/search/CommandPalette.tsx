@@ -52,6 +52,7 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
   const listRef = useRef<HTMLUListElement>(null);
 
   const contacts = useAppStore((s) => s.contacts);
+  const accounts = useAppStore((s) => s.accounts);
   const callHistory = useAppStore((s) => s.callHistory);
   const defaultCountry = useAppStore((s) => s.defaultCountry) as CountryCode;
   const messaging = useMessagingStore((s) => s.byAccount);
@@ -62,6 +63,7 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
   const sources = useMemo(
     () =>
       searchSourcesFrom({
+        accounts,
         contacts,
         callHistory,
         messaging,
@@ -70,7 +72,7 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
         defaultCountry,
         unknownCaller,
       }),
-    [contacts, callHistory, messaging, voicemail, localTranscripts, defaultCountry, unknownCaller],
+    [accounts, contacts, callHistory, messaging, voicemail, localTranscripts, defaultCountry, unknownCaller],
   );
 
   const hits = useMemo(() => searchAll(deferred, sources), [deferred, sources]);

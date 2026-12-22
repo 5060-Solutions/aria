@@ -21,6 +21,7 @@ import { CallerTrustBadge } from "./CallerTrustBadge";
 import { CaptionPanel } from "./CaptionPanel";
 import { useCallTimer } from "../../hooks/useCallTimer";
 import type { SrtpMode } from "../../types/sip";
+import { receivingLineLabel } from "../../utils/callerDisplay";
 import { callerInitials } from "../../utils/callerAvatar";
 import { useCallerDisplay } from "../../hooks/useCallerDisplay";
 import { useDirectoryPhoto } from "../../hooks/useDirectory";
@@ -168,6 +169,9 @@ export function CallScreen() {
   const sentDigits = digitsFor(sent, activeCall.id);
 
   const comingBack = returningLabelKey(activeCall);
+  const receiving = activeCall.direction === "inbound" && activeCall.state === "incoming"
+    ? receivingLineLabel(accounts, activeCall.accountId, t("provision.line"))
+    : null;
   const initials = callerInitials(who.secondary ? who.primary : null);
 
   // `held` is the source of truth for hold; the "held" state exists but the
@@ -302,6 +306,9 @@ export function CallScreen() {
                 variant="body2"
                 sx={{
                   flexShrink: 0,
+                  maxWidth: "100%",
+                  textAlign: "center",
+                  overflowWrap: "anywhere",
                   color: isConnected ? "primary.main" : "text.secondary",
                   fontVariantNumeric: "tabular-nums",
                   fontWeight: isConnected ? 500 : 400,
@@ -323,6 +330,7 @@ export function CallScreen() {
                     : stateMessageKeys[activeCall.state]
                       ? t(stateMessageKeys[activeCall.state])
                       : ""}
+                {receiving && <> · <Box component="span" sx={{ color: "primary.main", fontWeight: 600 }}>{receiving}</Box></>}
               </Typography>
               {activeCall.recording && <RecordingIndicator />}
             </Box>

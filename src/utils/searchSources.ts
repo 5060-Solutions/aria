@@ -1,5 +1,5 @@
 import type { CountryCode } from "libphonenumber-js";
-import type { CallHistoryEntry, Contact } from "../types/sip";
+import type { CallHistoryEntry, Contact, SipAccount } from "../types/sip";
 import type { AccountMessaging } from "../stores/messagingStore";
 import { threadId } from "../stores/messagingStore";
 import type { MailboxState } from "../stores/voicemailStore";
@@ -16,6 +16,7 @@ const MAX_THREAD_TEXT = 4000;
 
 export interface SourceInputs {
   contacts: ReadonlyArray<Contact>;
+  accounts?: ReadonlyArray<Pick<SipAccount, "id" | "domain">>;
   callHistory: ReadonlyArray<CallHistoryEntry>;
   messaging: Record<string, AccountMessaging>;
   voicemail: Record<string, MailboxState>;
@@ -41,12 +42,14 @@ export function searchSourcesFrom(input: SourceInputs): SearchSources {
     .sort((a, b) => b.startTime - a.startTime)
     .slice(0, MAX_CALLS_SCANNED);
   const calls: CallSource[] = newest.map((entry) => {
-    const who = callerDisplay(entry, input.contacts, input.defaultCountry, input.unknownCaller);
-    const number = numberFromUri(entry.remoteUri) || entry.remoteUri;
+    const domain = input.accounts?.find((account) => account.id === entry.accountId)?.domain;
+    const who = callerDisplay(entry, input.contacts, input.defaultCountry, input.unknownCaller, [], domain);
+    // Search subtitles and the index must respect the same privacy decision as the ring.
+    const number = numberFromUri(entry.remoteUri) || (entry.direction === "outbound" ? entry.remoteUri : "");
     return {
       id: entry.id,
       label: who.primary,
-      number: who.secondary ?? number,
+      number: who.withheld ? "" : who.secondary ?? number,
       startTime: entry.startTime,
     };
   });

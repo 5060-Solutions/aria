@@ -241,7 +241,7 @@ export function CallHistory() {
                       fontSize: numberInfo.country ? "1.2rem" : "0.9rem",
                     }}
                   >
-                    {numberInfo.country
+                    {!who.withheld && numberInfo.country
                       ? getFlagEmoji(numberInfo.country)
                       : who.withheld
                         ? "?"
@@ -298,24 +298,26 @@ export function CallHistory() {
                     primary: { sx: { fontSize: "0.9rem", fontWeight: 500 } },
                   }}
                 />
-                <IconButton
-                  size="small"
-                  aria-label={reviewBeforeDialing(entry) ? t("history.openDialer") : t("history.callBack")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleCallBack(entry);
-                  }}
-                  sx={{
-                    color: "primary.main",
-                    borderRadius: "12px",
-                    bgcolor: alpha(theme.palette.primary.main, 0.08),
-                    "&:hover": {
-                      bgcolor: alpha(theme.palette.primary.main, 0.16),
-                    },
-                  }}
-                >
-                  <CallIcon fontSize="small" />
-                </IconButton>
+                {!who.withheld && (
+                  <IconButton
+                    size="small"
+                    aria-label={reviewBeforeDialing(entry) ? t("history.openDialer") : t("history.callBack")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCallBack(entry);
+                    }}
+                    sx={{
+                      color: "primary.main",
+                      borderRadius: "12px",
+                      bgcolor: alpha(theme.palette.primary.main, 0.08),
+                      "&:hover": {
+                        bgcolor: alpha(theme.palette.primary.main, 0.16),
+                      },
+                    }}
+                  >
+                    <CallIcon fontSize="small" />
+                  </IconButton>
+                )}
               </ListItemButton>
             );
           })}
@@ -368,7 +370,7 @@ export function CallHistory() {
                     fontSize: selectedInfo.country ? "2.5rem" : "1.5rem",
                   }}
                 >
-                  {selectedInfo.country
+                  {!selectedWho.withheld && selectedInfo.country
                     ? getFlagEmoji(selectedInfo.country)
                     : selectedWho.withheld
                       ? "?"
@@ -531,26 +533,28 @@ export function CallHistory() {
                 )}
               </Box>
             </DialogContent>
-            <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
-              {activeAccount && !reviewBeforeDialing(selectedEntry) && (
-                <CallFromDeviceMenu
-                  target={dialUri(selectedEntry.remoteUri, activeAccount, defaultCountry)}
-                  size="medium"
-                />
-              )}
-              <Button
-                fullWidth
-                variant="contained"
-                startIcon={<CallIcon />}
-                onClick={() => {
-                  handleCallBack(selectedEntry);
-                  setSelectedEntry(null);
-                }}
-                sx={{ borderRadius: "12px", py: 1.5 }}
-              >
-                {reviewBeforeDialing(selectedEntry) ? t("history.openDialer") : t("history.callBack")}
-              </Button>
-            </DialogActions>
+            {!selectedWho.withheld && (
+              <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+                {activeAccount && !reviewBeforeDialing(selectedEntry) && (
+                  <CallFromDeviceMenu
+                    target={dialUri(selectedEntry.remoteUri, activeAccount, defaultCountry)}
+                    size="medium"
+                  />
+                )}
+                <Button
+                  fullWidth
+                  variant="contained"
+                  startIcon={<CallIcon />}
+                  onClick={() => {
+                    handleCallBack(selectedEntry);
+                    setSelectedEntry(null);
+                  }}
+                  sx={{ borderRadius: "12px", py: 1.5 }}
+                >
+                  {reviewBeforeDialing(selectedEntry) ? t("history.openDialer") : t("history.callBack")}
+                </Button>
+              </DialogActions>
+            )}
           </>
         )}
       </Dialog>
