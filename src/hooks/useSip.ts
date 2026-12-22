@@ -15,6 +15,7 @@ import type {
 import { useRingtone } from "./useRingtone";
 import { useRingback } from "./useRingback";
 import { shouldPlayRingback } from "../utils/ringback";
+import { receivingLineLabel } from "../utils/callerDisplay";
 import { shownCallerTrust } from "../utils/callerTrust";
 import { filedInHistory, originateCallFields, originateOf, ringInstead, shownState } from "../utils/originateCall";
 import { log } from "../utils/log";
@@ -500,10 +501,13 @@ export function notifyIfReturning(p: CallPayload, ringsHere = true): void {
     store.defaultCountry as CountryCode,
     (k) => i18n.t(k),
     useDirectoryStore.getState().byAccount[p.accountId]?.people ?? [],
+    store.accounts.find((account) => account.id === p.accountId)?.domain,
   );
   if (!notice) return;
-  if (ringsHere) notifyRingingCall(p.callId, notice.title, notice.body);
-  else void notifyText(notice.title, notice.body);
+  const receiving = receivingLineLabel(store.accounts, p.accountId, i18n.t("provision.line"));
+  const title = receiving ? notice.title + " · " + receiving : notice.title;
+  if (ringsHere) notifyRingingCall(p.callId, title, notice.body);
+  else void notifyText(title, notice.body);
 }
 
 /**

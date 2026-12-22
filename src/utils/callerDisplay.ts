@@ -1,7 +1,7 @@
 import type { CountryCode } from "libphonenumber-js";
 import { dialInputKind, sipAddress } from "./dialTarget";
 import { formatDisplayNumber } from "./phoneFormat";
-import type { Contact } from "../types/sip";
+import type { Contact, SipAccount } from "../types/sip";
 import { directoryEntryFor, type DirectoryPerson } from "./directory";
 
 /** The user part of a SIP URI (or the whole thing when it has no `@`). */
@@ -36,10 +36,25 @@ export function contactForAddress(address: string, contacts: ReadonlyArray<Conta
 }
 
 /** The contact whose extension or number is `user`, if any. */
-export function contactForNumber(user: string, contacts: ReadonlyArray<Contact>): Contact | null {
+export function contactForNumber(user: string, contacts: ReadonlyArray<Contact>, domain?: string): Contact | null {
   const wanted = digits(user);
   if (!wanted) return null;
-  return contacts.find((c) => [uriUser(c.uri), c.phone ?? ""].some((v) => sameNumber(digits(v), wanted))) ?? null;
+  // A short extension is local to the receiving account. Prefer an exact
+  // account match, then a personal contact with no associated SIP domain.
+  const scope = wanted.length < 7 && domain ? hostOf(domain) : null;
+  let unscoped: Contact | null = null;
+  for (const contact of contacts) {
+    if (![uriUser(contact.uri), contact.phone ?? ""].some((v) => sameNumber(digits(v), wanted))) continue;
+    if (!scope) return contact;
+    const address = contact.uri.split("@")[1];
+    if (address && hostOf(address) === scope) return contact;
+    if (!address) unscoped ??= contact;
+  }
+  return unscoped;
+}
+
+function hostOf(address: string): string {
+  return address.trim().split(/[;?>]/)[0].replace(/:\d+$/, "").replace(/\.$/, "").toLowerCase();
 }
 
 /**
@@ -70,7 +85,44 @@ export interface CallerDisplay {
   entry?: DirectoryPerson;
 }
 
-const WITHHELD = new Set(["", "unknown", "anonymous", "restricted", "unavailable", "private", "withheld"]);
+const WITHHELD = new Set(["unknown", "unknown caller", "anonymous", "restricted", "unavailable", "private", "withheld"]);
+
+// A provider may send its own domain as the name while the From URI uses a proxy's IP.
+// Match the entire label so punctuation in a human name or a dotted phone number survives.
+const HOST_LABEL = /^(?:(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]{1,62}\.?|(?:\d{1,3}\.){3}\d{1,3}|\[[a-f0-9:]+\])(?::\d{1,5})?(?:[;?]\S*)?$/i;
+
+function displayPart(value?: string): string {
+  return value?.split("<")[0].trim().replace(/^"|"$/g, "").trim() ?? "";
+}
+
+type ReceivingAccount = Pick<SipAccount, "id" | "displayName" | "username" | "domain" | "enabled">;
+
+/** Name the receiving line only when there is a choice. Never use a SIP host to disambiguate. */
+export function receivingLineLabel(
+  accounts: readonly ReceivingAccount[],
+  accountId: string,
+  lineWord: string,
+): string | null {
+  const enabled = accounts.filter((a) => a.enabled);
+  const line = enabled.find((a) => a.id === accountId);
+  if (!line || enabled.length < 2) return null;
+
+  const nameFor = (a: ReceivingAccount) => {
+    const name = displayPart(a.displayName);
+    if (!name || name.includes("@") || /^(sips?|tel):/i.test(name) || HOST_LABEL.test(name) ||
+        hostOf(a.domain) === name.toLowerCase()) return "";
+    return name;
+  };
+  const userFor = (a: ReceivingAccount) => {
+    const user = uriUser(a.username).split(/[;?:>]/)[0].trim();
+    return HOST_LABEL.test(user) || WITHHELD.has(user.toLowerCase()) ? "" : user;
+  };
+  const name = nameFor(line);
+  if (name && !enabled.some((a) => a !== line && nameFor(a).toLowerCase() === name.toLowerCase())) return name;
+  const user = userFor(line);
+  if (user && !enabled.some((a) => a !== line && userFor(a) === user)) return user;
+  return lineWord + " " + (enabled.indexOf(line) + 1);
+}
 
 /**
  * Show the address for a directly dialed external destination. For incoming
@@ -92,7 +144,8 @@ export function callerDisplay(
 ): CallerDisplay {
   const raw = call.remoteUri.trim();
   const addressPart = raw.match(/<([^>]*)>/)?.[1]?.trim() ?? raw;
-  const user = uriUser(addressPart.replace(/^tel:/i, "")).split(/[;?:>]/)[0].trim();
+  const party = uriUser(addressPart.replace(/^tel:/i, ""));
+  const user = !addressPart.includes("@") && HOST_LABEL.test(party) ? "" : party.split(/[;?:>]/)[0].trim();
   const sent = call.remoteName?.trim() ?? "";
   if (call.direction === "outbound") {
     const address = sipAddress(call.remoteUri)?.replace(/^sip:/, "");
@@ -105,22 +158,21 @@ export function callerDisplay(
   }
   // An INVITE may put the whole From header or its host in the name field.
   // Keep the dialable identity for history and routing, never in an alert.
+  const embedded = raw.includes("<") ? displayPart(raw) : "";
+  const hidden = [user, displayPart(sent), embedded].find((value) => WITHHELD.has(value.toLowerCase()));
+  if (hidden) return { primary: unknownLabel ?? hidden, secondary: null, withheld: true };
   const host = addressPart.split("@")[1]?.split(/[;?]/)[0].toLowerCase();
   function cleanName(value?: string): string | null {
-    const name = value?.split("<")[0].trim().replace(/^"|"$/g, "").trim();
+    const name = displayPart(value);
     if (!name || name === user || name.includes("@") || /^(sips?|tel):/i.test(name)) return null;
     if (name.toLowerCase() === host || name.toLowerCase() === host?.replace(/:\d+$/, "")) return null;
     if (/^[+().\s\d-]+$/.test(name) && digits(name) === digits(user)) return null;
     return name;
   }
-  const sentName = cleanName(sent || (raw.includes("<") ? raw : undefined));
-  const hiddenName = !!sentName && WITHHELD.has(sentName.toLowerCase());
-  if (WITHHELD.has(user.toLowerCase()) || hiddenName) {
-    const label = hiddenName ? (unknownLabel ?? sentName) : (sentName ?? unknownLabel ?? user);
-    return { primary: label, secondary: null, withheld: true };
-  }
+  const sentName = [sent, embedded].map(cleanName).find((value) => value && !HOST_LABEL.test(value));
+  if (!user) return { primary: sentName ?? unknownLabel ?? "", secondary: null, withheld: true };
   const number = formatNumber(user, defaultCountry);
-  const contact = contactForNumber(user, contacts);
+  const contact = contactForNumber(user, contacts, ownDomain);
   const entry = contact ? null : directoryEntryFor(user, people);
   const name = contact ? (sentName ?? cleanName(contact.name)) : (cleanName(entry?.display_name) ?? sentName);
   const found = entry ? { entry } : {};

@@ -52,3 +52,17 @@ describe("voicemail transcripts in search", () => {
     expect(sources.voicemails[0].transcription).toBeNull();
   });
 });
+
+describe("incoming call search privacy", () => {
+  it("keeps private numbers and routing hosts out of results", () => {
+    const entry = { id: "a", direction: "inbound" as const, accountId: "line", startTime: 1, missed: true, duration: 0 };
+    const input = inputs({});
+    input.callHistory = [
+      { ...entry, remoteUri: "sip:1002@pbx.example", remoteName: "Private" },
+      { ...entry, id: "b", remoteUri: "sip:sales@pbx.example", remoteName: "office.example" },
+    ];
+    const calls = searchSourcesFrom(input).calls;
+    expect(calls[0]).toMatchObject({ label: "Unknown", number: "" });
+    expect(calls[1]).toMatchObject({ label: "sales", number: "" });
+  });
+});

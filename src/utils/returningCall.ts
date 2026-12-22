@@ -29,9 +29,10 @@ export function returningCallNotice(
   t: (key: string) => string,
   /** The company directory of the call's account, as the call screen uses it. */
   people: ReadonlyArray<DirectoryPerson> = [],
+  receivingDomain?: string,
 ): { title: string; body: string } | null {
   if (p.returning !== true) return null;
-  const who = callerDisplay(p, contacts, defaultCountry, t("history.unknownCaller"), people);
+  const who = callerDisplay(p, contacts, defaultCountry, t("history.unknownCaller"), people, receivingDomain);
   return { title: t(RETURNING_LABEL_KEY), body: who.secondary ? `${who.primary}\n${who.secondary}` : who.primary };
 }
 

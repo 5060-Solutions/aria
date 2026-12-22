@@ -44,6 +44,12 @@ describe("the coming-back notification", () => {
     expect(result?.body).toBe("1002");
   });
 
+  it("does not label a returned extension with the other company's contact", () => {
+    const names = [{ ...contacts[0], uri: "sip:204@company-a.example" }];
+    const call = { returning: true, remoteUri: "sip:204@proxy.example" };
+    expect(returningCallNotice(call, names, US, t, [], "company-b.example")?.body).toBe("204");
+  });
+
   it("is not sent for an ordinary call", () => {
     expect(returningCallNotice({ remoteUri: "sip:+13035550100@pbx" }, contacts, US, t)).toBeNull();
     expect(returningCallNotice({ returning: false, remoteUri: "sip:+13035550100@pbx" }, contacts, US, t)).toBeNull();
