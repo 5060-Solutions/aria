@@ -22,9 +22,8 @@ import { CaptionPanel } from "./CaptionPanel";
 import { useCallTimer } from "../../hooks/useCallTimer";
 import type { SrtpMode } from "../../types/sip";
 import { callerInitials } from "../../utils/callerAvatar";
-import { callerDisplay } from "../../utils/callerDisplay";
-import { useDirectoryPeople, useDirectoryPhoto } from "../../hooks/useDirectory";
-import type { CountryCode } from "libphonenumber-js";
+import { useCallerDisplay } from "../../hooks/useCallerDisplay";
+import { useDirectoryPhoto } from "../../hooks/useDirectory";
 import { mediaSecurity } from "../../utils/callSecurity";
 import { CallQualityIndicator } from "./CallQualityIndicator";
 import { useCallHealth } from "../../hooks/useCallHealth";
@@ -150,17 +149,13 @@ export function CallScreen() {
   const notice = useVideoStore((s) => s.notice?.callId === activeCall?.id ? s.notice?.key : null);
   const sharing = useVideoStore((s) => !!activeCall && s.owner === activeCall.id);
   const accounts = useAppStore((s) => s.accounts);
-  const contacts = useAppStore((s) => s.contacts);
-  const defaultCountry = useAppStore((s) => s.defaultCountry) as CountryCode;
   const theme = useTheme();
   const elapsed = useCallTimer(activeCall?.connectTime ?? null);
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [sent, setSent] = useState<SentDigits | null>(null);
   // The company directory's photo for the caller, when no personal contact
   // has the number.
-  const people = useDirectoryPeople(activeCall?.accountId);
-  const ownDomain = accounts.find((a) => a.id === activeCall?.accountId)?.domain;
-  const who = activeCall ? callerDisplay(activeCall, contacts, defaultCountry, undefined, people, ownDomain) : null;
+  const who = useCallerDisplay(activeCall);
   const photo = useDirectoryPhoto(who?.entry, 192, activeCall?.accountId);
   // Read once a second while the call is up, for the quality indicator.
   const health = useCallHealth(
@@ -173,7 +168,6 @@ export function CallScreen() {
   const sentDigits = digitsFor(sent, activeCall.id);
 
   const comingBack = returningLabelKey(activeCall);
-  const cleaned = activeCall.remoteUri.replace(/^sips?:/i, "");
   const initials = callerInitials(who.secondary ? who.primary : null);
 
   // `held` is the source of truth for hold; the "held" state exists but the
@@ -274,7 +268,7 @@ export function CallScreen() {
             <Typography
               variant="h5"
               noWrap={!who.primary.includes("@")}
-              title={cleaned}
+              title={who.secondary ?? who.primary}
               sx={{
                 maxWidth: "100%",
                 ...(inlineIdentity ? { fontSize: "1.1rem" } : {}),

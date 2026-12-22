@@ -31,7 +31,7 @@ export function returningCallNotice(
   people: ReadonlyArray<DirectoryPerson> = [],
 ): { title: string; body: string } | null {
   if (p.returning !== true) return null;
-  const who = callerDisplay(p, contacts, defaultCountry, undefined, people);
+  const who = callerDisplay(p, contacts, defaultCountry, t("history.unknownCaller"), people);
   return { title: t(RETURNING_LABEL_KEY), body: who.secondary ? `${who.primary}\n${who.secondary}` : who.primary };
 }
 

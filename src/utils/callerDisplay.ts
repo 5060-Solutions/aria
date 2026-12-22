@@ -90,7 +90,9 @@ export function callerDisplay(
   people: ReadonlyArray<DirectoryPerson> = [],
   ownDomain?: string,
 ): CallerDisplay {
-  const user = uriUser(call.remoteUri.trim());
+  const raw = call.remoteUri.trim();
+  const addressPart = raw.match(/<([^>]*)>/)?.[1]?.trim() ?? raw;
+  const user = uriUser(addressPart.replace(/^tel:/i, "")).split(/[;?:>]/)[0].trim();
   const sent = call.remoteName?.trim() ?? "";
   if (call.direction === "outbound") {
     const address = sipAddress(call.remoteUri)?.replace(/^sip:/, "");
@@ -101,17 +103,26 @@ export function callerDisplay(
       return { primary: name || address, secondary: name ? address : null, withheld: false };
     }
   }
-  const withheld = WITHHELD.has(user.toLowerCase());
-  if (withheld) {
-    const label = sent && !WITHHELD.has(sent.toLowerCase()) ? sent : (unknownLabel ?? user);
+  // An INVITE may put the whole From header or its host in the name field.
+  // Keep the dialable identity for history and routing, never in an alert.
+  const host = addressPart.split("@")[1]?.split(/[;?]/)[0].toLowerCase();
+  function cleanName(value?: string): string | null {
+    const name = value?.split("<")[0].trim().replace(/^"|"$/g, "").trim();
+    if (!name || name === user || name.includes("@") || /^(sips?|tel):/i.test(name)) return null;
+    if (name.toLowerCase() === host || name.toLowerCase() === host?.replace(/:\d+$/, "")) return null;
+    if (/^[+().\s\d-]+$/.test(name) && digits(name) === digits(user)) return null;
+    return name;
+  }
+  const sentName = cleanName(sent || (raw.includes("<") ? raw : undefined));
+  const hiddenName = !!sentName && WITHHELD.has(sentName.toLowerCase());
+  if (WITHHELD.has(user.toLowerCase()) || hiddenName) {
+    const label = hiddenName ? (unknownLabel ?? sentName) : (sentName ?? unknownLabel ?? user);
     return { primary: label, secondary: null, withheld: true };
   }
   const number = formatNumber(user, defaultCountry);
-  // A "name" that is the number again (what some PBXes send) is not a name.
-  const sentName = sent && digits(sent) !== digits(user) ? sent : null;
   const contact = contactForNumber(user, contacts);
   const entry = contact ? null : directoryEntryFor(user, people);
-  const name = contact ? (sentName ?? contact.name) : (entry?.display_name.trim() || sentName);
+  const name = contact ? (sentName ?? cleanName(contact.name)) : (cleanName(entry?.display_name) ?? sentName);
   const found = entry ? { entry } : {};
   if (name) return { primary: name, secondary: number, withheld: false, ...found };
   return { primary: number, secondary: null, withheld: false, ...found };
