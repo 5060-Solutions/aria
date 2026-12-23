@@ -37,19 +37,65 @@ fail() { echo "verify-macos-bundle: $1" >&2; exit 1; }
 codesign --verify --strict --deep "$APP" || fail "the signature does not verify"
 
 SIG="$(codesign -dvv "$APP" 2>&1)"
-echo "$SIG" | grep -q "Authority=Developer ID Application: .*($TEAM_ID)" \
+grep -q "^Authority=Developer ID Application: .*($TEAM_ID)$" <<<"$SIG" \
   || fail "not signed by a Developer ID Application identity of team $TEAM_ID"
-
-ENT="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
-for want in "$COMM" "com.apple.application-identifier" "com.apple.developer.team-identifier" "$APP_ID"; do
-  echo "$ENT" | grep -q "$want" || fail "the signed entitlements lack $want"
-done
 
 PROFILE="$APP/Contents/embedded.provisionprofile"
 [ -f "$PROFILE" ] || fail "restricted entitlements are signed in but $PROFILE is missing"
-DECODED="$(security cms -D -i "$PROFILE")" || fail "the embedded profile does not decode"
-for want in "$COMM" "com.apple.application-identifier" "com.apple.developer.team-identifier" "$APP_ID"; do
-  echo "$DECODED" | grep -q "$want" || fail "the embedded profile lacks $want"
-done
+
+# Read complete plists. With pipefail, a grep that exits on the first match
+# can break the writer's pipe and reject a valid profile. Checking the actual
+# values also distinguishes a granted entitlement from a disabled one.
+python3 - "$APP" "$PROFILE" "$TEAM_ID" "$APP_ID" "$COMM" <<'PY'
+import plistlib
+import subprocess
+import sys
+from xml.parsers.expat import ExpatError
+
+app, profile, team, app_id, communication = sys.argv[1:]
+required = {
+    "com.apple.developer.team-identifier": team,
+    "com.apple.application-identifier": app_id,
+    communication: True,
+}
+
+
+def fail(message):
+    sys.exit(f"verify-macos-bundle: {message}")
+
+
+def read_plist(label, *command):
+    try:
+        result = plistlib.loads(subprocess.check_output(command))
+    except (subprocess.CalledProcessError, plistlib.InvalidFileException, ExpatError, ValueError):
+        fail(f"could not decode {label}")
+    if not isinstance(result, dict):
+        fail(f"expected a dictionary in {label}")
+    return result
+
+
+def check(label, entitlements):
+    if not isinstance(entitlements, dict):
+        fail(f"{label} has no entitlement dictionary")
+    for key, expected in required.items():
+        value = entitlements.get(key)
+        if type(value) is not type(expected) or value != expected:
+            fail(f"{label} has a missing or incorrect {key}")
+
+
+decoded = read_plist("embedded profile", "security", "cms", "-D", "-i", profile)
+check("embedded profile", decoded.get("Entitlements"))
+architectures = subprocess.check_output(
+    ["lipo", "-archs", app + "/Contents/MacOS/aria"], text=True
+).split()
+if not architectures:
+    fail("no architectures found in the application")
+for arch in architectures:
+    label = f"signed entitlements for {arch}"
+    signed = read_plist(
+        label, "codesign", "-d", "--arch", arch, "--entitlements", "-", "--xml", app
+    )
+    check(label, signed)
+PY
 
 echo "ok: Developer ID signature, Focus entitlements and a matching embedded profile"
