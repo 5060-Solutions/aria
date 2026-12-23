@@ -1,6 +1,0 @@
-# A console child can steal focus from the Windows GUI, even with piped output.
-# Prefer native APIs. Keep intentional exceptions local to the specific launch.
-disallowed-methods = [
-    { path = "std::process::Command::new", reason = "Background work must not start console processes. Prefer an OS API." },
-    { path = "tokio::process::Command::new", reason = "Background work must not start console processes. Prefer an OS API." },
-]

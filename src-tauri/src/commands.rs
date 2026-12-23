@@ -844,10 +844,6 @@ pub async fn get_default_recordings_dir(app: tauri::AppHandle) -> Result<String,
 /// Only ever the app's own recordings directory. This used to accept a path
 /// from the webview and hand it to `open`, which on macOS launches whatever
 /// the path is — see `confine_to`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "The user explicitly asked to open the system file manager."
-)]
 #[tauri::command]
 pub async fn open_recordings_folder(app: tauri::AppHandle) -> Result<(), String> {
     let dir = recordings_root(&app)?;

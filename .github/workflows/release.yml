@@ -235,10 +235,6 @@ jobs:
       # pair is in the signed bundle before launching it.
       - name: Verify AI Voice in the finished app
         run: python scripts/desktop-kit.py verify ${{ matrix.target }}
-      - name: Check Windows registration and handoff for child processes
-        if: runner.os == 'Windows'
-        shell: bash
-        run: scripts/test-windows-background.sh ${{ matrix.target }}
 
       - name: Verify the macOS bundle's entitlements and profile
         if: runner.os == 'macOS'

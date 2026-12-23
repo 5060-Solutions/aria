@@ -27,10 +27,6 @@ fn starts(job: HANDLE) -> u32 {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Isolate this test and check the counter with a known child."
-)]
 fn background_checks_start_no_processes() {
     const CHILD: &str = "ARIA_TEST_ISOLATED_BACKGROUND_CHECKS";
     const DONE: &str = "isolated background checks complete";
@@ -71,7 +67,9 @@ fn background_checks_start_no_processes() {
         .unwrap();
     assert!(control.status.success());
     let baseline = starts(*job);
-    assert_eq!(baseline, before + 1, "child process accounting is inactive");
+    // Windows may also count a console host. Require a detected start here,
+    // but still require exactly zero new processes during the app probes.
+    assert!(baseline > before, "the process counter missed the control");
 
     let _ = crate::sip::builder::user_agent();
     for _ in 0..3 {

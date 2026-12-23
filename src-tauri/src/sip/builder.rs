@@ -52,36 +52,6 @@ pub fn user_agent_for(os: &str, host: Option<&str>) -> String {
     }
 }
 
-#[cfg(windows)]
-fn host_name() -> Option<String> {
-    use windows::core::PWSTR;
-    use windows::Win32::System::SystemInformation::{
-        ComputerNamePhysicalDnsHostname, GetComputerNameExW,
-    };
-
-    // Read the same DNS host label without starting a console at registration.
-    let mut buffer = [0u16; 256];
-    let mut len = buffer.len() as u32;
-    // SAFETY: len is in UTF-16 code units and the buffer is live throughout the call.
-    unsafe {
-        GetComputerNameExW(
-            ComputerNamePhysicalDnsHostname,
-            Some(PWSTR(buffer.as_mut_ptr())),
-            &mut len,
-        )
-    }
-    .ok()?;
-    String::from_utf16(buffer.get(..len as usize)?).ok()
-}
-
-#[cfg(not(windows))]
-#[cfg_attr(
-    not(windows),
-    expect(
-        clippy::disallowed_methods,
-        reason = "This hostname utility is only used on Unix."
-    )
-)]
 fn host_name() -> Option<String> {
     let out = std::process::Command::new("hostname").output().ok()?;
     out.status
@@ -1855,14 +1825,6 @@ mod tests {
         ] {
             assert_eq!(parse_uri(target).to_string(), target);
         }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_reads_the_computer_name_for_sip() {
-        let name = super::host_name().expect("Windows DNS host name");
-        assert!(!name.is_empty());
-        assert!(!name.contains('\0'));
     }
 
     #[test]

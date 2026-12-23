@@ -8,10 +8,6 @@ fn main() {
 
 /// Runs git in the crate directory and returns its trimmed stdout, or `None`
 /// if git is missing, this is not a checkout (a source tarball), or it failed.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Git is only invoked by the build script."
-)]
 fn git(args: &[&str]) -> Option<String> {
     let output = Command::new("git").args(args).output().ok()?;
     if !output.status.success() {
