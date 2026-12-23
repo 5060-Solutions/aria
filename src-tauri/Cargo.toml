@@ -170,3 +170,7 @@ webrtc-audio-processing-sys = { git = "https://github.com/5060-Solutions/webrtc-
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 md-5 = "0.11"
 hex = "0.4"
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+# Job accounting catches even short-lived console processes during background checks.
+windows = { version = "0.101", features = ["Win32_Security", "Win32_System_JobObjects"] }

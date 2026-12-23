@@ -269,6 +269,9 @@ pub fn context() -> DesktopContext {
     }
 }
 
+#[cfg(all(windows, test))]
+mod windows_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
