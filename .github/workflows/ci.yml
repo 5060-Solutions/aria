@@ -44,6 +44,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Test the macOS signing checks
+        if: runner.os == 'macOS'
+        run: python3 -B scripts/test-macos-bundle.py
+
       - name: Install meson and ninja
         run: pip install meson ninja
 
