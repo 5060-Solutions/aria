@@ -129,7 +129,8 @@ keyring = { version = "3", features = ["windows-native"] }
 # The Bluetooth LE advertisement publisher and watcher for Bluetooth proximity (ble/winrt.rs).
 # GetProcessTimes, for this process's CPU use in the call stats (sip/call_health.rs).
 # Tagged toasts that can be removed again, for call notifications (call_notification/toast.rs).
-windows = { version = "0.101", features = ["Devices_Bluetooth", "Devices_Bluetooth_Advertisement", "Foundation", "Foundation_Collections", "Security_Credentials_UI", "Storage_Streams", "Data_Xml_Dom", "UI_Notifications", "UI_Shell", "Win32_Foundation", "Win32_System_Threading", "Win32_System_WinRT"] }
+# IP Helper and the DNS computer name for handoff and registration without child processes.
+windows = { version = "0.101", features = ["Devices_Bluetooth", "Devices_Bluetooth_Advertisement", "Foundation", "Foundation_Collections", "Security_Credentials_UI", "Storage_Streams", "Data_Xml_Dom", "UI_Notifications", "UI_Shell", "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT"] }
 # IAsyncOperation and AsyncStatus live in windows-future since windows 0.61.
 windows-future = "0.101"
 

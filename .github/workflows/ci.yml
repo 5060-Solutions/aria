@@ -148,6 +148,10 @@ jobs:
         run: pnpm tauri build --ci --no-bundle --target ${{ matrix.target }} --features ai-summaries
       - name: Verify AI Voice in the finished app
         run: python scripts/desktop-kit.py verify ${{ matrix.target }}
+      - name: Check Windows registration and handoff for child processes
+        if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/test-windows-background.sh ${{ matrix.target }}
       - name: Launch the candidate
         shell: bash
         run: scripts/smoke-launch.sh ${{ matrix.target }}

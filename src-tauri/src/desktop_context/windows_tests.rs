@@ -27,6 +27,10 @@ fn starts(job: HANDLE) -> u32 {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Isolate this test and check the counter with a known child."
+)]
 fn background_checks_start_no_processes() {
     const CHILD: &str = "ARIA_TEST_ISOLATED_BACKGROUND_CHECKS";
     const DONE: &str = "isolated background checks complete";
