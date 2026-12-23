@@ -8,6 +8,21 @@ case "$target" in
   *-pc-windows-msvc) ;;
   *) echo "Expected a Windows MSVC target" >&2; exit 2 ;;
 esac
+
+# Git Bash puts its unrelated /usr/bin/link.exe ahead of Visual Studio.
+# Prefer the linker next to the compiler selected by msvc-dev-cmd, for
+# both Cargo's host build scripts and the Windows test executable.
+cl="$(command -v cl.exe)" || {
+  echo "Expected an active Visual Studio developer environment." >&2
+  exit 3
+}
+msvc_bin="$(dirname "$cl")"
+if [[ ! -x "$msvc_bin/link.exe" ]]; then
+  echo "No MSVC linker beside cl.exe." >&2
+  exit 3
+fi
+export PATH="$msvc_bin:$PATH"
+
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 cargo test --color never --locked --lib --release --target "$target" --features ai-summaries \
