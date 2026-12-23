@@ -274,6 +274,13 @@ fn platform_state() -> FocusState {
 }
 
 #[cfg(target_os = "linux")]
+#[cfg_attr(
+    not(windows),
+    expect(
+        clippy::disallowed_methods,
+        reason = "GNOME exposes banner settings through gsettings."
+    )
+)]
 fn platform_state() -> FocusState {
     std::process::Command::new("gsettings")
         .args(["get", "org.gnome.desktop.notifications", "show-banners"])

@@ -37,10 +37,12 @@ pub fn network_hash(extension_id: &str, ip: Ipv4Addr, mask: Ipv4Addr, gateway: I
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+const ROUTE_PROBE: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
+
 /// The address the OS would use to reach the internet (no packet is sent).
 fn local_ipv4() -> Option<Ipv4Addr> {
     let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.connect("203.0.113.1:9").ok()?;
+    sock.connect((ROUTE_PROBE, 9)).ok()?;
     match sock.local_addr().ok()?.ip() {
         std::net::IpAddr::V4(ip) => Some(ip),
         _ => None,
@@ -81,43 +83,63 @@ fn gateway_and_mask(ip: Ipv4Addr) -> Option<(Ipv4Addr, Ipv4Addr)> {
     Some((gateway, mask))
 }
 
-#[cfg(target_os = "windows")]
+// Handoff polls run on focus and in the background. A console process here
+// can steal focus, which asks for yet another report when Aria gets it back.
+#[cfg(windows)]
 fn gateway_and_mask(ip: Ipv4Addr) -> Option<(Ipv4Addr, Ipv4Addr)> {
-    // `route print -4 0.0.0.0`: "0.0.0.0  0.0.0.0  <gateway>  <interface ip>  <metric>"
-    let route = run("route", &["print", "-4", "0.0.0.0"])?;
-    let gateway = route.lines().find_map(|l| {
-        let w: Vec<&str> = l.split_whitespace().collect();
-        (w.len() >= 4 && w[0] == "0.0.0.0" && w[1] == "0.0.0.0" && w[3] == ip.to_string())
-            .then(|| w[2].parse().ok())
-            .flatten()
-    })?;
-    // The mask is the adapter's, from `ipconfig`; the hash must match what
-    // the phones and the Macs compute, so a guessed /24 would not do.
-    let mask = run("ipconfig", &[]).and_then(|t| parse_ipconfig_mask(&t, ip))?;
+    let route = windows_route(ip, ROUTE_PROBE)?;
+    let gateway = windows_default_gateway(route.dwForwardMask, route.dwForwardNextHop)?;
+    let mask = windows_adapter_mask(ip, route.dwForwardIfIndex)?;
     Some((gateway, mask))
 }
 
-/// The "Subnet Mask" of the `ipconfig` adapter block whose "IPv4 Address" is `ip`.
-#[cfg(any(target_os = "windows", test))]
-fn parse_ipconfig_mask(ipconfig: &str, ip: Ipv4Addr) -> Option<Ipv4Addr> {
-    let value = |l: &str| {
-        l.split(':')
-            .next_back()
-            .map(|v| v.trim().trim_end_matches("(Preferred)").trim().to_string())
+/// A more specific route (e.g. a VPN) or an on-link route with no next hop
+/// cannot provide the default gateway shared with the phone.
+#[cfg(any(windows, test))]
+fn windows_default_gateway(mask: u32, next_hop: u32) -> Option<Ipv4Addr> {
+    (mask == 0 && next_hop != 0).then(|| Ipv4Addr::from(u32::from_be(next_hop)))
+}
+
+#[cfg(windows)]
+fn windows_route(
+    ip: Ipv4Addr,
+    destination: Ipv4Addr,
+) -> Option<windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARDROW> {
+    use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute, MIB_IPFORWARDROW};
+
+    let mut route = MIB_IPFORWARDROW::default();
+    // SAFETY: GetBestRoute writes one owned row. Both IPv4 addresses are in network byte order.
+    let status = unsafe {
+        GetBestRoute(
+            u32::from(destination).to_be(),
+            Some(u32::from(ip).to_be()),
+            &mut route,
+        )
     };
-    let mut in_block = false;
-    for line in ipconfig.lines() {
-        let t = line.trim();
-        if t.starts_with("IPv4 Address") {
-            in_block = value(t).is_some_and(|v| v.parse::<Ipv4Addr>().ok() == Some(ip));
-        } else if in_block && t.starts_with("Subnet Mask") {
-            return value(t)?.parse().ok();
-        } else if !t.is_empty() && !line.starts_with(' ') {
-            // A new adapter heading.
-            in_block = false;
-        }
+    (status == 0).then_some(route)
+}
+
+#[cfg(windows)]
+fn windows_adapter_mask(ip: Ipv4Addr, index: u32) -> Option<Ipv4Addr> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetUnicastIpAddressEntry, MIB_UNICASTIPADDRESS_ROW,
+    };
+
+    if index == 0 {
+        return None;
     }
-    None
+    // Query the exact address on this interface. If it changed during the
+    // lookup, skip this report instead of mixing two adapters' information.
+    let mut row = MIB_UNICASTIPADDRESS_ROW {
+        InterfaceIndex: index,
+        Address: std::net::SocketAddrV4::new(ip, 0).into(),
+        ..Default::default()
+    };
+    // SAFETY: the address and interface identify the input. The API fills the same owned row.
+    if unsafe { GetUnicastIpAddressEntry(&mut row) } != windows::Win32::Foundation::NO_ERROR {
+        return None;
+    }
+    mask_from_prefix(u32::from(row.OnLinkPrefixLength))
 }
 
 #[cfg(target_os = "linux")]
@@ -162,7 +184,7 @@ fn parse_ip_addr_mask(out: &str, ip: Ipv4Addr) -> Option<Ipv4Addr> {
     })
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 fn mask_from_prefix(prefix: u32) -> Option<Ipv4Addr> {
     match prefix {
         0 => Some(Ipv4Addr::new(0, 0, 0, 0)),
@@ -171,6 +193,14 @@ fn mask_from_prefix(prefix: u32) -> Option<Ipv4Addr> {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg_attr(
+    not(windows),
+    expect(
+        clippy::disallowed_methods,
+        reason = "Only macOS and Linux use platform command-line tools."
+    )
+)]
 fn run(program: &str, args: &[&str]) -> Option<String> {
     let out = std::process::Command::new(program)
         .args(args)
@@ -361,20 +391,27 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_windows_subnet_mask_of_the_adapter_holding_the_address() {
-        let ipconfig = "\r\nEthernet adapter Ethernet:\r\n\r\n   IPv4 Address. . . . . . . . . . . : 10.1.4.20\r\n   Subnet Mask . . . . . . . . . . . : 255.255.252.0\r\n   Default Gateway . . . . . . . . . : 10.1.4.1\r\n\r\nWireless LAN adapter Wi-Fi:\r\n\r\n   IPv4 Address. . . . . . . . . . . : 192.168.1.20\r\n   Subnet Mask . . . . . . . . . . . : 255.255.255.0\r\n   Default Gateway . . . . . . . . . : 192.168.1.1\r\n";
+    fn windows_gateway_is_in_network_byte_order_and_requires_a_default_route() {
+        let next_hop = u32::from_ne_bytes([10, 1, 4, 1]);
+        let gateway = windows_default_gateway(0, next_hop).unwrap();
+        assert_eq!(gateway, Ipv4Addr::new(10, 1, 4, 1));
+        // The /0 route selects the interface. The adapter's /22 determines the network.
         assert_eq!(
-            parse_ipconfig_mask(ipconfig, Ipv4Addr::new(10, 1, 4, 20)),
-            Some(Ipv4Addr::new(255, 255, 252, 0))
+            subnet(Ipv4Addr::new(10, 1, 7, 20), mask_from_prefix(22).unwrap()),
+            Ipv4Addr::new(10, 1, 4, 0)
         );
-        assert_eq!(
-            parse_ipconfig_mask(ipconfig, Ipv4Addr::new(192, 168, 1, 20)),
-            Some(Ipv4Addr::new(255, 255, 255, 0))
-        );
-        assert_eq!(
-            parse_ipconfig_mask(ipconfig, Ipv4Addr::new(172, 16, 0, 9)),
-            None
-        );
+        assert_eq!(windows_default_gateway(0, 0), None);
+        assert_eq!(windows_default_gateway(u32::MAX, next_hop), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reads_the_loopback_prefix_from_the_address_row() {
+        // No physical adapter, internet access or assumption about interface numbers.
+        let ip = Ipv4Addr::LOCALHOST;
+        let route = windows_route(ip, ip).expect("local IPv4 route");
+        assert!(windows_adapter_mask(ip, route.dwForwardIfIndex).is_some());
+        assert_eq!(windows_adapter_mask(ip, 0), None);
     }
 
     #[test]
