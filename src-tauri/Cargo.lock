@@ -3105,6 +3105,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "kodecs-opus"
+version = "0.3.0"
+source = "git+https://github.com/5060-Solutions/kodecs.git?rev=5c1b353a8e58c4ed2734d9882cc9fc13a3a86eb7#5c1b353a8e58c4ed2734d9882cc9fc13a3a86eb7"
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4058,12 +4063,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
-name = "opura"
-version = "0.2.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06d03801685d383d92351626f5fa7349547776be1c6ac29a63741a9e60a4fe4c"
-
-[[package]]
 name = "ordered-multimap"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4828,7 +4827,7 @@ dependencies = [
 [[package]]
 name = "rtp-engine"
 version = "0.2.4"
-source = "git+https://github.com/5060-Solutions/rtp-engine.git?rev=41912b861cb10a56e2552a76e42a04079a1c0345#41912b861cb10a56e2552a76e42a04079a1c0345"
+source = "git+https://github.com/5060-Solutions/rtp-engine.git?rev=9f827c1fef7af645ebecfa22610d19d0570dde5f#9f827c1fef7af645ebecfa22610d19d0570dde5f"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",
@@ -4837,9 +4836,9 @@ dependencies = [
  "cpal",
  "ctr",
  "hmac 0.13.0",
+ "kodecs-opus",
  "log",
  "memchr",
- "opura",
  "rand 0.10.5",
  "rubato",
  "serde",
