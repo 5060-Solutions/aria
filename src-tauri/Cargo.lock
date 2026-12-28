@@ -3106,8 +3106,8 @@ dependencies = [
 
 [[package]]
 name = "kodecs-opus"
-version = "0.3.0"
-source = "git+https://github.com/5060-Solutions/kodecs.git?rev=5c1b353a8e58c4ed2734d9882cc9fc13a3a86eb7#5c1b353a8e58c4ed2734d9882cc9fc13a3a86eb7"
+version = "0.3.2"
+source = "git+https://github.com/5060-Solutions/kodecs.git?rev=4c05ef74b99bcf33efda8a9a8131beadabf8b0b1#4c05ef74b99bcf33efda8a9a8131beadabf8b0b1"
 
 [[package]]
 name = "lazy_static"
@@ -4827,7 +4827,7 @@ dependencies = [
 [[package]]
 name = "rtp-engine"
 version = "0.2.4"
-source = "git+https://github.com/5060-Solutions/rtp-engine.git?rev=e9a11c13038e8ab9eb3d9e5a88cc8e807c751148#e9a11c13038e8ab9eb3d9e5a88cc8e807c751148"
+source = "git+https://github.com/5060-Solutions/rtp-engine.git?rev=dc3c10efbe3d0a26e1922daf84badfe2b6fd8637#dc3c10efbe3d0a26e1922daf84badfe2b6fd8637"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",
