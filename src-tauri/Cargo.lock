@@ -208,6 +208,7 @@ dependencies = [
  "libc",
  "log",
  "md-5",
+ "memsafe",
  "notify-rust",
  "objc2",
  "objc2-contacts",
@@ -217,7 +218,6 @@ dependencies = [
  "objc2-local-authentication",
  "rand 0.10.5",
  "rcgen",
- "region",
  "reqwest",
  "rmcp",
  "rtp-engine",
@@ -3332,6 +3332,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "memsafe"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c575bd324a919007d43a1e6636be4f0927c691d64de1a5978fc731c16d1ce7ce"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4663,18 +4673,6 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
-
-[[package]]
-name = "region"
-version = "4.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c6b216748ac93b11507cf7556a279c98097527a5041d39dff106380e7be67c6"
-dependencies = [
- "bitflags",
- "libc",
- "mach2",
- "windows-sys 0.101.0",
-]
 
 [[package]]
 name = "reqwest"
