@@ -98,7 +98,7 @@ pub fn parse(value: &str) -> Option<CallerVerification> {
 
 fn letter(value: &str) -> Option<char> {
     let c = value.chars().next()?.to_ascii_uppercase();
-    (value.chars().count() == 1 && matches!(c, 'A' | 'B' | 'C')).then_some(c)
+    (value.chars().count() == 1 && matches!(c, 'A'..='C')).then_some(c)
 }
 
 /// The carrier's result in a `verstat` parameter of one header value, as a
