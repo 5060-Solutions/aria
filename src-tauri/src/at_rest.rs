@@ -11,6 +11,9 @@
 //! software running as the signed-in user, which can ask the keychain for the
 //! key exactly as Aria does, or read the memory of the running app.
 //!
+//! Only the long-lived key cache is locked out of swap. Short-lived key
+//! copies, decrypted data and hibernation images still need OS protection.
+//!
 //! Files are encrypted in 64 KiB chunks (the STREAM construction): each chunk
 //! has its own nonce built from a per-file random prefix, a counter and a
 //! last-chunk flag, so a recording is never held in memory twice, a chunk
@@ -34,7 +37,7 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// First bytes of every encrypted file. A WAV starts with `RIFF`, so this
 /// cannot be mistaken for one, which is how readers tell the two apart.
@@ -768,13 +771,54 @@ pub struct MigrationReport {
     pub failed: usize,
 }
 
+/// Reserve a full, private page inside a stable allocation. Page locks do
+/// not stack on every OS, so sharing a heap page with another lock could
+/// let that owner's unlock inadvertently make this key pageable.
+struct LockedKey {
+    // Fields drop in declaration order, after Drop wipes the key.
+    _guard: region::LockGuard,
+    storage: Box<[u8]>,
+    offset: usize,
+}
+
+impl LockedKey {
+    fn allocate() -> Option<Self> {
+        let page = region::page::size();
+        let storage = vec![0_u8; page * 2].into_boxed_slice();
+        let offset = storage.as_ptr().align_offset(page);
+        let guard = region::lock(storage[offset..].as_ptr(), page).ok()?;
+        Some(Self {
+            _guard: guard,
+            storage,
+            offset,
+        })
+    }
+
+    fn fill(mut self, key: &[u8; 32]) -> Self {
+        self.storage[self.offset..self.offset + 32].copy_from_slice(key);
+        self
+    }
+
+    fn read(&self) -> Zeroizing<[u8; 32]> {
+        let mut key = Zeroizing::new([0_u8; 32]);
+        key.copy_from_slice(&self.storage[self.offset..self.offset + 32]);
+        key
+    }
+}
+
+impl Drop for LockedKey {
+    fn drop(&mut self) {
+        self.storage[..].zeroize();
+    }
+}
+
 pub struct AtRest {
     vault: Box<dyn KeyVault>,
     /// Exists once a key has been created. See [`AtRest::key`].
     marker: PathBuf,
     store_dir: PathBuf,
     /// Wiped from memory when this goes away.
-    key: Mutex<Option<Zeroizing<[u8; 32]>>>,
+    key: Mutex<Option<LockedKey>>,
     /// One sealing or rewriting of a recording at a time, so the launch sweep
     /// and a recording that just ended cannot work on the same file at once.
     recording_lock: Mutex<()>,
@@ -809,9 +853,16 @@ impl AtRest {
     /// what the old one sealed, for good, when the old one might yet be
     /// restored. That case is an error the person is told about.
     pub fn key(&self) -> Result<Zeroizing<[u8; 32]>, AtRestError> {
+        self.key_with(LockedKey::allocate)
+    }
+
+    fn key_with(
+        &self,
+        allocate: impl FnOnce() -> Option<LockedKey>,
+    ) -> Result<Zeroizing<[u8; 32]>, AtRestError> {
         let mut cached = self.key.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(key) = cached.as_ref() {
-            return Ok(key.clone());
+            return Ok(key.read());
         }
         let unavailable = |why: String| {
             AtRestError::new(
@@ -819,7 +870,7 @@ impl AtRest {
                 format!("The system keychain is not available, so Aria cannot encrypt or open protected data right now: {why}"),
             )
         };
-        match self.vault.load().map_err(unavailable)?.map(Zeroizing::new) {
+        let key = match self.vault.load().map_err(unavailable)?.map(Zeroizing::new) {
             Some(bytes) => {
                 let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
                     AtRestError::new(
@@ -832,26 +883,22 @@ impl AtRest {
                 if !self.marker.exists() {
                     let _ = self.write_marker();
                 }
-                let key = Zeroizing::new(key);
-                *cached = Some(key.clone());
-                Ok(key)
+                Zeroizing::new(key)
             }
-            None if self.marker.exists() => Err(AtRestError::new(
+            None if self.marker.exists() => return Err(AtRestError::new(
                 Code::KeyLost,
                 "The encryption key is missing from the system keychain, so protected recordings and history cannot be opened. Nothing has been deleted; if the key is restored they will open again.",
             )),
-            None => {
-                let key = self.create_key(&mut cached)?;
-                Ok(key)
-            }
-        }
+            None => self.create_key()?,
+        };
+        // If locking fails, return this one short-lived copy and consult the
+        // vault again next time. Never retain an unlocked fallback.
+        *cached = allocate().map(|slot| slot.fill(&key));
+        Ok(key)
     }
 
     /// Make a new key, keep it in the keychain and note that one exists.
-    fn create_key(
-        &self,
-        cached: &mut Option<Zeroizing<[u8; 32]>>,
-    ) -> Result<Zeroizing<[u8; 32]>, AtRestError> {
+    fn create_key(&self) -> Result<Zeroizing<[u8; 32]>, AtRestError> {
         let mut key = Zeroizing::new([0_u8; 32]);
         fill_random(&mut *key);
         self.vault.store(&*key).map_err(|why| {
@@ -862,7 +909,6 @@ impl AtRest {
         })?;
         self.write_marker()
             .map_err(|e| AtRestError::io("recording that a key exists", &e))?;
-        *cached = Some(key.clone());
         Ok(key)
     }
 
@@ -1262,7 +1308,8 @@ impl AtRest {
 
         if usable.is_none() {
             let mut cached = self.key.lock().unwrap_or_else(|p| p.into_inner());
-            self.create_key(&mut cached)?;
+            let key = self.create_key()?;
+            *cached = LockedKey::allocate().map(|slot| slot.fill(&key));
         }
         Ok(report)
     }
@@ -1663,6 +1710,40 @@ pub(crate) mod tests {
     }
 
     // ── key handling ──
+
+    #[test]
+    fn lock_refusal_skips_cache_for_created_and_loaded_keys() {
+        let (_dir, vault, at_rest) = setup();
+        let original = at_rest.key_with(|| None).unwrap();
+        assert!(at_rest.key.lock().unwrap().is_none());
+        assert_eq!(original, at_rest.key_with(|| None).unwrap());
+        assert!(at_rest.key.lock().unwrap().is_none());
+        vault.set_down(true);
+        assert_eq!(at_rest.key().unwrap_err().code, Code::KeyUnavailable);
+        vault.set_down(false);
+        assert_eq!(original, at_rest.key().unwrap());
+    }
+
+    #[test]
+    fn a_locked_cache_owns_its_page_and_survives_a_vault_outage() {
+        let (_dir, vault, at_rest) = setup();
+        let original = at_rest.key().unwrap();
+        {
+            let cached = at_rest.key.lock().unwrap();
+            let Some(slot) = cached.as_ref() else {
+                // Sandboxed hosts can disallow page locking entirely.
+                return;
+            };
+            let page = region::page::size();
+            assert!(slot.storage[slot.offset..]
+                .as_ptr()
+                .addr()
+                .is_multiple_of(page));
+            assert!(slot.storage.len() - slot.offset >= page);
+        }
+        vault.set_down(true);
+        assert_eq!(original, at_rest.key().unwrap());
+    }
 
     #[test]
     fn the_key_is_created_once_and_reused_across_launches() {
