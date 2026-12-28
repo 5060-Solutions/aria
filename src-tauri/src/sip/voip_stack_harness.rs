@@ -65,6 +65,8 @@ struct Seen {
     invites: Vec<String>,
     /// How many ACKs arrived.
     acks: usize,
+    /// CANCELs already on the wire when the first ACK reached the PBX.
+    cancels_at_first_ack: usize,
     /// Every ACK, raw.
     ack_msgs: Vec<String>,
     /// Every CANCEL, raw.
@@ -806,6 +808,9 @@ async fn start_pbx_with_options(
                 }
                 "ACK" => {
                     let mut s = rec.lock().unwrap();
+                    if s.acks == 0 {
+                        s.cancels_at_first_ack = s.cancels.len();
+                    }
                     s.acks += 1;
                     s.ack_msgs.push(msg.clone());
                     continue;
@@ -3118,8 +3123,14 @@ async fn a_cancel_before_any_provisional_is_retransmitted_and_ends_the_call_once
 
     let s = seen.lock().unwrap();
     assert_eq!(s.dropped.len(), 1);
-    assert_eq!(s.cancels.len(), 1, "answered, so not resent again");
-    assert_eq!(via_branch(&s.cancels[0]), via_branch(&s.dropped[0]));
+    // The PBX sends 200 for CANCEL before 487 for INVITE. A loaded
+    // executor can send another retry before it processes either reply.
+    // Once the ACK arrives, no further CANCEL may follow.
+    assert!(s.cancels_at_first_ack >= 1);
+    assert_eq!(s.cancels.len(), s.cancels_at_first_ack, "CANCEL after ACK");
+    for cancel in &s.cancels {
+        assert_eq!(cancel, &s.dropped[0], "retry changed the CANCEL");
+    }
     assert_eq!(via_branch(&s.cancels[0]), via_branch(&s.invites[0]));
     assert_eq!(header(&s.ack_msgs[0], "CSeq"), Some("1 ACK"));
     assert_eq!(

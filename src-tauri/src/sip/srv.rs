@@ -1635,8 +1635,14 @@ mod system_resolver_tests {
     /// captive portal can change what is reachable without changing the list.
     #[tokio::test]
     async fn a_failed_lookup_drops_the_resolver() {
-        // TEST-NET-1 never answers (and the name is not one hickory settles locally).
-        let resolver = SystemResolver::with_config_source(|| Ok(conf("192.0.2.1")));
+        // Keep a silent listener alive. A VPN can intercept even TEST-NET DNS.
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let resolver = SystemResolver::with_config_source(move || {
+            let (config, mut opts) = stub_conf(addr);
+            opts.timeout = Duration::from_millis(50);
+            Ok((config, opts))
+        });
         assert!(resolver
             .srv("_sip._udp.pbx.aria-dns-test.net")
             .await

@@ -3106,6 +3106,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "kodecs-opus"
+version = "0.3.2"
+source = "git+https://github.com/5060-Solutions/kodecs.git?rev=4c05ef74b99bcf33efda8a9a8131beadabf8b0b1#4c05ef74b99bcf33efda8a9a8131beadabf8b0b1"
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4059,25 +4064,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
-name = "opusic-c"
-version = "1.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89f8e9c909466f15e60277212cc4fec082c68a5e1c9f6e373eee716fec2fed47"
-dependencies = [
- "opusic-sys",
-]
-
-[[package]]
-name = "opusic-sys"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
-dependencies = [
- "cmake",
- "pkg-config",
-]
-
-[[package]]
 name = "ordered-multimap"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4854,20 +4840,18 @@ dependencies = [
 [[package]]
 name = "rtp-engine"
 version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e16b9afa7ad5ccbd141cf77f50974b02eebc115c1b2d49fee811fc8e4e25b2cf"
+source = "git+https://github.com/5060-Solutions/rtp-engine.git?rev=dc3c10efbe3d0a26e1922daf84badfe2b6fd8637#dc3c10efbe3d0a26e1922daf84badfe2b6fd8637"
 dependencies = [
  "aes 0.9.4",
  "audioadapter-buffers",
  "base64 0.23.1",
- "bytemuck",
  "chrono",
  "cpal",
  "ctr",
  "hmac 0.13.0",
+ "kodecs-opus",
  "log",
  "memchr",
- "opusic-c",
  "rand 0.10.5",
  "rubato",
  "serde",

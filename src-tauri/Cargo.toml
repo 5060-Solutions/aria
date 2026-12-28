@@ -65,7 +65,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 rustls-pki-types = "1"
 
 # RTP media engine
-rtp-engine = { version = "=0.2.4", features = ["device", "srtp", "opus", "audio-proc", "video"] }
+rtp-engine = { git = "https://github.com/5060-Solutions/rtp-engine.git", rev = "dc3c10efbe3d0a26e1922daf84badfe2b6fd8637", features = ["device", "srtp", "opus", "audio-proc", "video"] }
 
 # Filesystem utilities (for recordings directory)
 dirs = "7"

@@ -29,6 +29,7 @@
     }
   },
   "bundle": {
+    "resources": ["OPUS-NOTICES.txt"],
     "active": true,
     "targets": "all",
     "publisher": "5060 Solutions",
