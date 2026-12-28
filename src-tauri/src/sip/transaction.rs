@@ -221,6 +221,9 @@ async fn retransmit(
             next_send.min(deadline)
         };
         tokio::select! {
+            // After a scheduling delay both branches can be ready. Process
+            // a received response before deciding whether to send again.
+            biased;
             changed = seen.changed() => {
                 if changed.is_err() {
                     // The registry entry went away: nothing can answer now.
@@ -295,6 +298,34 @@ mod tests {
             n += 1;
         }
         n
+    }
+
+    #[tokio::test]
+    async fn an_answer_already_received_wins_over_a_due_retry() {
+        let (transport, peer, dest) = pair().await;
+        let msg = request("z9hG4bKlate", "CANCEL");
+        let (tx, rx) = watch::channel(0);
+        let retry = retransmit(
+            &transport,
+            dest,
+            &msg,
+            Kind::NonInvite,
+            Duration::from_millis(10),
+            Duration::from_secs(5),
+            rx,
+        );
+        tokio::pin!(retry);
+        // Poll once to arm the timer. Keep the future off the executor
+        // until both the retry and the final response are ready.
+        tokio::select! {
+            biased;
+            result = &mut retry => panic!("premature completion: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        tx.send(200).unwrap();
+        assert_eq!(retry.await, Outcome::Answered(200));
+        assert_eq!(count_received(&peer, Duration::from_millis(30)).await, 0);
     }
 
     #[tokio::test]
