@@ -30,6 +30,7 @@
 use aes_gcm::aead::array::typenum::U12;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
+use memsafe::type_state::{MemSafe, ReadOnly};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -37,7 +38,7 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 /// First bytes of every encrypted file. A WAV starts with `RIFF`, so this
 /// cannot be mistaken for one, which is how readers tell the two apart.
@@ -771,45 +772,16 @@ pub struct MigrationReport {
     pub failed: usize,
 }
 
-/// Reserve a full, private page inside a stable allocation. Page locks do
-/// not stack on every OS, so sharing a heap page with another lock could
-/// let that owner's unlock inadvertently make this key pageable.
-struct LockedKey {
-    // Fields drop in declaration order, after Drop wipes the key.
-    _guard: region::LockGuard,
-    storage: Box<[u8]>,
-    offset: usize,
-}
+/// Only inline bytes belong here. A heap-backed container would lock the
+/// pointer while leaving the key itself pageable.
+type LockedKey = MemSafe<[u8; 32], ReadOnly>;
 
-impl LockedKey {
-    fn allocate() -> Option<Self> {
-        let page = region::page::size();
-        let storage = vec![0_u8; page * 2].into_boxed_slice();
-        let offset = storage.as_ptr().align_offset(page);
-        let guard = region::lock(storage[offset..].as_ptr(), page).ok()?;
-        Some(Self {
-            _guard: guard,
-            storage,
-            offset,
-        })
-    }
-
-    fn fill(mut self, key: &[u8; 32]) -> Self {
-        self.storage[self.offset..self.offset + 32].copy_from_slice(key);
-        self
-    }
-
-    fn read(&self) -> Zeroizing<[u8; 32]> {
-        let mut key = Zeroizing::new([0_u8; 32]);
-        key.copy_from_slice(&self.storage[self.offset..self.offset + 32]);
-        key
-    }
-}
-
-impl Drop for LockedKey {
-    fn drop(&mut self) {
-        self.storage[..].zeroize();
-    }
+/// Fill a locked page once. Reads require no permission changes, so a
+/// read guard can never abort a call while restoring page permissions.
+fn lock_key(key: &[u8; 32]) -> Option<LockedKey> {
+    let mut slot = MemSafe::new([0_u8; 32]).ok()?.read_write().ok()?;
+    slot.copy_from_slice(key);
+    slot.read_only().ok()
 }
 
 pub struct AtRest {
@@ -853,16 +825,16 @@ impl AtRest {
     /// what the old one sealed, for good, when the old one might yet be
     /// restored. That case is an error the person is told about.
     pub fn key(&self) -> Result<Zeroizing<[u8; 32]>, AtRestError> {
-        self.key_with(LockedKey::allocate)
+        self.key_with(lock_key)
     }
 
     fn key_with(
         &self,
-        allocate: impl FnOnce() -> Option<LockedKey>,
+        protect: impl FnOnce(&[u8; 32]) -> Option<LockedKey>,
     ) -> Result<Zeroizing<[u8; 32]>, AtRestError> {
         let mut cached = self.key.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(key) = cached.as_ref() {
-            return Ok(key.read());
+            return Ok(Zeroizing::new(**key));
         }
         let unavailable = |why: String| {
             AtRestError::new(
@@ -893,7 +865,7 @@ impl AtRest {
         };
         // If locking fails, return this one short-lived copy and consult the
         // vault again next time. Never retain an unlocked fallback.
-        *cached = allocate().map(|slot| slot.fill(&key));
+        *cached = protect(&key);
         Ok(key)
     }
 
@@ -1309,7 +1281,7 @@ impl AtRest {
         if usable.is_none() {
             let mut cached = self.key.lock().unwrap_or_else(|p| p.into_inner());
             let key = self.create_key()?;
-            *cached = LockedKey::allocate().map(|slot| slot.fill(&key));
+            *cached = lock_key(&key);
         }
         Ok(report)
     }
@@ -1714,9 +1686,9 @@ pub(crate) mod tests {
     #[test]
     fn lock_refusal_skips_cache_for_created_and_loaded_keys() {
         let (_dir, vault, at_rest) = setup();
-        let original = at_rest.key_with(|| None).unwrap();
+        let original = at_rest.key_with(|_| None).unwrap();
         assert!(at_rest.key.lock().unwrap().is_none());
-        assert_eq!(original, at_rest.key_with(|| None).unwrap());
+        assert_eq!(original, at_rest.key_with(|_| None).unwrap());
         assert!(at_rest.key.lock().unwrap().is_none());
         vault.set_down(true);
         assert_eq!(at_rest.key().unwrap_err().code, Code::KeyUnavailable);
@@ -1725,24 +1697,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_locked_cache_owns_its_page_and_survives_a_vault_outage() {
+    fn a_locked_cache_survives_a_vault_outage_without_relocking() {
         let (_dir, vault, at_rest) = setup();
         let original = at_rest.key().unwrap();
-        {
-            let cached = at_rest.key.lock().unwrap();
-            let Some(slot) = cached.as_ref() else {
-                // Sandboxed hosts can disallow page locking entirely.
-                return;
-            };
-            let page = region::page::size();
-            assert!(slot.storage[slot.offset..]
-                .as_ptr()
-                .addr()
-                .is_multiple_of(page));
-            assert!(slot.storage.len() - slot.offset >= page);
+        if at_rest.key.lock().unwrap().is_none() {
+            // Sandboxed hosts can disallow page locking entirely.
+            return;
         }
         vault.set_down(true);
-        assert_eq!(original, at_rest.key().unwrap());
+        for _ in 0..2 {
+            let copy = at_rest
+                .key_with(|_| panic!("cache hit must not relock"))
+                .unwrap();
+            assert_eq!(original, copy);
+        }
     }
 
     #[test]
