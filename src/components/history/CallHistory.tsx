@@ -25,6 +25,7 @@ import CallIcon from "@mui/icons-material/Call";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import TimerIcon from "@mui/icons-material/Timer";
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlineOutlined";
 import PhoneIcon from "@mui/icons-material/Phone";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
@@ -48,6 +49,7 @@ import type { CallHistoryEntry } from "../../types/sip";
 import { parsePhoneNumber, type CountryCode } from "libphonenumber-js";
 import { formatDisplayNumber } from "../../utils/phoneFormat";
 import { missedLabelKey } from "../../utils/historyOutcome";
+import { callFailureText } from "../../utils/callFailure";
 
 function formatDuration(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -272,9 +274,14 @@ export function CallHistory() {
                     >
                       <span>{formatTime(entry.startTime)}</span>
                       {entry.directSip && <span>· {t("dialer.directSip")}</span>}
-                      {!entry.missed && !entry.answeredElsewhere && (
+                      {!entry.missed && !entry.answeredElsewhere && !entry.failure && (
                         <span>
                           &middot; {formatDuration(entry.duration)}
+                        </span>
+                      )}
+                      {entry.failure && (
+                        <span style={{ color: theme.palette.error.main }}>
+                          &middot; {t("history.failed")}
                         </span>
                       )}
                       {entry.answeredElsewhere && (
@@ -423,7 +430,26 @@ export function CallHistory() {
                   </Box>
                 </Box>
 
-                {!selectedEntry.missed && !selectedEntry.answeredElsewhere && (
+                {selectedEntry.failure && (
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                    <ErrorOutlineIcon sx={{ color: "error.main" }} />
+                    <Box>
+                      <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                        {callFailureText(
+                          selectedEntry.failure,
+                          selectedEntry.remoteUri,
+                          accounts.find((a) => a.id === selectedEntry.accountId),
+                          (key, values) => (values ? t(key, values) : t(key)),
+                        )}
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                        {t("callFailure.label")}
+                      </Typography>
+                    </Box>
+                  </Box>
+                )}
+
+                {!selectedEntry.missed && !selectedEntry.answeredElsewhere && !selectedEntry.failure && (
                   <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
                     <TimerIcon sx={{ color: "text.secondary" }} />
                     <Box>

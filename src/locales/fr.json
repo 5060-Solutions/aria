@@ -157,6 +157,20 @@
     "keysExposed": "Clé non protégée",
     "keysExposedTooltip": "Votre voix est chiffrée (SRTP), mais la clé a été envoyée lors de l'établissement de l'appel sans chiffrement (sans TLS). Toute personne qui voit le trafic réseau peut lire la clé et déchiffrer l'appel. Passez ce compte en TLS pour une vraie protection."
   },
+  "callFailure": {
+    "addressIncomplete": "Votre système téléphonique ne peut pas appeler cette adresse.",
+    "addressIncompleteForeign": "Votre système téléphonique ne peut pas encore appeler des adresses SIP d’autres entreprises.",
+    "notFound": "Ce numéro ou cette adresse est introuvable.",
+    "unavailable": "La personne que vous appelez n’est pas disponible pour le moment.",
+    "busy": "La ligne est occupée.",
+    "declined": "L’appel a été refusé.",
+    "forbidden": "Votre système téléphonique n’autorise pas cet appel.",
+    "serviceUnavailable": "Votre système téléphonique est temporairement indisponible. Réessayez dans un instant.",
+    "timeout": "L’appel a expiré sans réponse.",
+    "generic": "Échec de l’appel ({{status}})",
+    "genericWithReason": "Échec de l’appel ({{status}} {{reason}})",
+    "label": "Cause de l’échec"
+  },
   "history": {
     "title": "Récents",
     "noRecent": "Aucun appel récent",
@@ -166,6 +180,7 @@
     "missed": "(manqué)",
     "answeredElsewhere": "Répondu ailleurs",
     "missedWhileBusy": "Manqué pendant un autre appel",
+    "failed": "Échec",
     "direction": "Direction",
     "dateTime": "Date et heure",
     "duration": "Durée",
