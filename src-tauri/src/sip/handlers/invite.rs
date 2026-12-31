@@ -683,7 +683,7 @@ pub async fn handle_invite_response(
                 ) {
                     let _ = event_tx.send(SipEvent::CallStateChanged(
                         CallEvent::new(&account_id, &call_id, "ended", &remote_uri, "outbound")
-                            .with_sip_status(status),
+                            .with_sip_response(status, text),
                     ));
                 }
             }
@@ -938,6 +938,15 @@ pub async fn handle_invite_response(
                 let account_id = account_id.to_string();
                 let call_id = call.id.clone();
                 let remote_uri = call.remote_uri.clone();
+                // Where the call was addressed, without the number or user:
+                // a 484 or 404 usually means the PBX does not route that host.
+                log::info!(
+                    "Call failed ({}) for a call addressed to host {}",
+                    status,
+                    crate::sip::originate::uri_host(&remote_uri)
+                        .as_deref()
+                        .unwrap_or("(none)")
+                );
                 let result = call.process(CallFSMEvent::Fail {
                     reason: format!("Call failed: {}", status),
                 });
@@ -946,7 +955,7 @@ pub async fn handle_invite_response(
                     // 491...) tells the app what to do next.
                     let _ = event_tx.send(SipEvent::CallStateChanged(
                         CallEvent::new(&account_id, &call_id, "ended", &remote_uri, "outbound")
-                            .with_sip_status(status),
+                            .with_sip_response(status, text),
                     ));
                 }
             }

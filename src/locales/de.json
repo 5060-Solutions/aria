@@ -157,6 +157,20 @@
     "keysExposed": "Schlüssel ungeschützt",
     "keysExposedTooltip": "Ihre Sprache wird verschlüsselt (SRTP), aber der Schlüssel wurde im unverschlüsselten Verbindungsaufbau (ohne TLS) übertragen. Wer den Netzwerkverkehr mitlesen kann, kann den Schlüssel lesen und das Gespräch entschlüsseln. Stellen Sie dieses Konto für echten Schutz auf TLS um."
   },
+  "callFailure": {
+    "addressIncomplete": "Ihre Telefonanlage kann diese Adresse nicht anrufen.",
+    "addressIncompleteForeign": "Ihre Telefonanlage kann SIP-Adressen anderer Unternehmen noch nicht anrufen.",
+    "notFound": "Diese Nummer oder Adresse wurde nicht gefunden.",
+    "unavailable": "Die angerufene Person ist gerade nicht erreichbar.",
+    "busy": "Die Leitung ist besetzt.",
+    "declined": "Der Anruf wurde abgelehnt.",
+    "forbidden": "Ihre Telefonanlage lässt diesen Anruf nicht zu.",
+    "serviceUnavailable": "Ihre Telefonanlage ist vorübergehend nicht erreichbar. Versuchen Sie es gleich noch einmal.",
+    "timeout": "Zeitüberschreitung: Der Anruf wurde nicht angenommen.",
+    "generic": "Anruf fehlgeschlagen ({{status}})",
+    "genericWithReason": "Anruf fehlgeschlagen ({{status}} {{reason}})",
+    "label": "Grund des Fehlschlags"
+  },
   "history": {
     "title": "Letzte",
     "noRecent": "Keine letzten Anrufe",
@@ -166,6 +180,7 @@
     "missed": "(verpasst)",
     "answeredElsewhere": "Anderswo angenommen",
     "missedWhileBusy": "Verpasst während eines anderen Anrufs",
+    "failed": "Fehlgeschlagen",
     "direction": "Richtung",
     "dateTime": "Datum & Uhrzeit",
     "duration": "Dauer",

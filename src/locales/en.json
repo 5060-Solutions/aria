@@ -157,6 +157,20 @@
     "keysExposed": "Key not protected",
     "keysExposedTooltip": "Your voice is encrypted (SRTP), but the key was sent in call setup that is not encrypted (no TLS). Anyone who can see the network traffic can read the key and decrypt the call. Switch this account to TLS for real protection."
   },
+  "callFailure": {
+    "addressIncomplete": "Your phone system can’t call this address.",
+    "addressIncompleteForeign": "Your phone system can’t call SIP addresses at other companies yet.",
+    "notFound": "That number or address wasn’t found.",
+    "unavailable": "The person you called is unavailable right now.",
+    "busy": "The line is busy.",
+    "declined": "The call was declined.",
+    "forbidden": "Your phone system doesn’t allow this call.",
+    "serviceUnavailable": "Your phone system is temporarily unavailable. Try again shortly.",
+    "timeout": "The call timed out with no answer.",
+    "generic": "Call failed ({{status}})",
+    "genericWithReason": "Call failed ({{status}} {{reason}})",
+    "label": "Why it failed"
+  },
   "history": {
     "title": "Recent",
     "noRecent": "No recent calls",
@@ -166,6 +180,7 @@
     "missed": "(missed)",
     "answeredElsewhere": "Answered elsewhere",
     "missedWhileBusy": "Missed while on another call",
+    "failed": "Failed",
     "direction": "Direction",
     "dateTime": "Date & Time",
     "duration": "Duration",

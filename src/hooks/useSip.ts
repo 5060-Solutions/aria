@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useAppStore, getAccountWithPassword } from "../stores/appStore";
 import type {
   ActiveCall,
+  CallFailure,
   CallState,
   SipAccount,
   RegistrationState,
@@ -34,6 +35,7 @@ import type { CountryCode } from "libphonenumber-js";
 import { notifyText } from "../utils/messageNotification";
 import { dismissStoppedRinging, notifyRingingCall } from "../utils/callNotification";
 import { useDirectoryStore } from "../stores/directoryStore";
+import { isReportableFailure } from "../utils/callFailure";
 
 interface ConnectionPayload {
   accountId: string;
@@ -81,6 +83,8 @@ interface CallPayload {
   reason?: string;
   /** On "ended" for an outgoing call the far end refused: the final SIP status. */
   sipStatus?: number;
+  /** With sipStatus: the response's reason phrase ("Address Incomplete"). */
+  sipReason?: string;
   /** On "incoming": what the PBX said about the caller (passed, failed or none), and the attestation letter of a pass. */
   callerResult?: string;
   callerAttest?: string;
@@ -347,6 +351,8 @@ export function useAutoRegister() {
 
 /** How long an ended call stays on screen before it is removed. */
 const ENDED_DISPLAY_MS = 1200;
+/** How long a call the phone system refused stays on screen, so the reason can be read. */
+export const FAILED_DISPLAY_MS = 6000;
 /** How long "Moved to" waits for the `call_moved` event that names the device, when the BYE came first. */
 export const MOVED_LABEL_WAIT_MS = 400;
 
@@ -382,6 +388,8 @@ export function finishCall(
     sipCallId?: string;
     /** Why the backend ended the call, when the user should be told. */
     reason?: string;
+    /** The final SIP response that refused an outgoing call. */
+    failure?: CallFailure;
   } = {},
 ) {
   const store = useAppStore.getState();
@@ -396,6 +404,12 @@ export function finishCall(
   // no_media`) stayed on the device it came from: it is that device's call,
   // not this one's, so it is not filed here.
   const stayed = details.reason === NO_MEDIA_REASON;
+  // Only an outgoing call that never connected was refused; the call screen
+  // and the history row say why.
+  const failure =
+    details.failure && call.direction === "outbound" && !call.connectTime && !call.directSip
+      ? details.failure
+      : undefined;
   // Rang here, then the PBX sent CANCEL because another device or person
   // answered: filed, but not as missed.
   const unanswered = call.direction === "inbound" && !call.connectTime;
@@ -427,6 +441,7 @@ export function finishCall(
     // ended, because it is the one that finishes the recording.
     recordingPath: details.recordingPath ?? call.recordingPath,
     sipCallId: details.sipCallId ?? call.sipCallId,
+    ...(failure ? { failure } : {}),
   });
   // The PBX BYEs this leg after swapping the call to another device; if it
   // said so, the call did not end, it moved.
@@ -436,7 +451,13 @@ export function finishCall(
   const away = movedAway(useCallMoveStore.getState().movedTo, endTime, sipCallId);
   const movedTo =
     away !== null || details.reason === "moved" ? away || i18n.t("callMove.anotherDevice") : undefined;
-  store.updateCall(callId, { state: "ended", endTime, recording: false, ...(movedTo ? { movedTo } : {}) });
+  store.updateCall(callId, {
+    state: "ended",
+    endTime,
+    recording: false,
+    ...(movedTo ? { movedTo } : {}),
+    ...(failure ? { failure } : {}),
+  });
   // The backend sends a code for the reasons it ends a call itself.
   if (details.reason === "encryption-required") {
     useToastStore.getState().show(i18n.t("call.endedEncryptionRequired"), "warning");
@@ -476,7 +497,7 @@ export function finishCall(
     store.removeCall(callId);
     return;
   }
-  setTimeout(() => useAppStore.getState().removeCall(callId), ENDED_DISPLAY_MS);
+  setTimeout(() => useAppStore.getState().removeCall(callId), failure ? FAILED_DISPLAY_MS : ENDED_DISPLAY_MS);
 }
 
 /** Whether any call is still in progress. */
@@ -823,6 +844,9 @@ export function useSipEvents() {
           recordingPath: p.recordingPath,
           sipCallId: p.sipCallId,
           reason: p.reason,
+          ...(isReportableFailure(p.sipStatus)
+            ? { failure: { status: p.sipStatus, ...(p.sipReason ? { reason: p.sipReason } : {}) } }
+            : {}),
         });
         return;
       }

@@ -47,10 +47,11 @@ export function AppShell() {
   // Contacts or History, or one that comes in while the user is in Settings,
   // has to be visible and hangupable wherever they are. The exception is the
   // diagnostics panel, which exists to watch a call's signalling.
+  // A call the phone system refused stays up for a few seconds to say why.
   const showCallScreen =
     activeCall &&
     activeCall.state !== "idle" &&
-    activeCall.state !== "ended";
+    (activeCall.state !== "ended" || activeCall.failure !== undefined);
 
   return (
     <Box

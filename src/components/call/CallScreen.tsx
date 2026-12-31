@@ -29,6 +29,7 @@ import { mediaSecurity } from "../../utils/callSecurity";
 import { CallQualityIndicator } from "./CallQualityIndicator";
 import { useCallHealth } from "../../hooks/useCallHealth";
 import { returningLabelKey } from "../../utils/returningCall";
+import { callFailureText } from "../../utils/callFailure";
 
 const stateMessageKeys: Record<string, string> = {
   dialing: "call.calling",
@@ -169,6 +170,16 @@ export function CallScreen() {
   const sentDigits = digitsFor(sent, activeCall.id);
 
   const comingBack = returningLabelKey(activeCall);
+  // An outgoing call the phone system refused: why, instead of "Call ended".
+  const failureText =
+    activeCall.state === "ended" && activeCall.failure
+      ? callFailureText(
+          activeCall.failure,
+          activeCall.remoteUri,
+          accounts.find((a) => a.id === activeCall.accountId),
+          (key, values) => (values ? t(key, values) : t(key)),
+        )
+      : null;
   const receiving = activeCall.direction === "inbound" && activeCall.state === "incoming"
     ? receivingLineLabel(accounts, activeCall.accountId, t("provision.line"))
     : null;
@@ -323,6 +334,8 @@ export function CallScreen() {
                     : t("callMove.movingFrom", { device: activeCall.moveFrom || t("callMove.anotherDevice") })
                   : activeCall.state === "ended" && activeCall.movedTo
                   ? t("callMove.movedTo", { device: activeCall.movedTo })
+                  : failureText
+                  ? <Box component="span" role="alert" sx={{ color: "error.main", fontWeight: 500 }}>{failureText}</Box>
                   : isOnHold
                   ? t("call.onHold")
                   : isConnected

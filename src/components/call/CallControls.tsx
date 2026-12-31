@@ -181,6 +181,7 @@ export function CallControls({ keypadOpen, onToggleKeypad, compact = keypadOpen 
   const toggleHold = useAppStore((s) => s.toggleHold);
   const setCallRecording = useAppStore((s) => s.setCallRecording);
   const updateCall = useAppStore((s) => s.updateCall);
+  const removeCall = useAppStore((s) => s.removeCall);
   const setPrimaryCall = useAppStore((s) => s.setPrimaryCall);
   const endConference = useAppStore((s) => s.endConference);
   const accounts = useAppStore((s) => s.accounts);
@@ -226,6 +227,21 @@ export function CallControls({ keypadOpen, onToggleKeypad, compact = keypadOpen 
   const handleDecline = async () => {
     await hangupCall(activeCall);
   };
+
+  // A call the phone system refused stays on screen to say why; there is
+  // nothing to hang up, only the screen to close.
+  if (activeCall.state === "ended") {
+    return (
+      <Button
+        onClick={() => removeCall(activeCall.id)}
+        variant="outlined"
+        disableElevation
+        sx={{ alignSelf: "center", minWidth: "56%", borderRadius: "30px", minHeight: 46, fontWeight: 600 }}
+      >
+        {t("common.close")}
+      </Button>
+    );
+  }
 
   // A move this app asked for is answered by the backend path at once; there
   // is nothing to choose, so no answer and decline buttons flash up.

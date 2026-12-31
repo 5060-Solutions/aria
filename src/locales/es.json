@@ -157,6 +157,20 @@
     "keysExposed": "Clave sin proteger",
     "keysExposedTooltip": "Tu voz va cifrada (SRTP), pero la clave se envió en el establecimiento de la llamada sin cifrar (sin TLS). Cualquiera que vea el tráfico de red puede leer la clave y descifrar la llamada. Cambia esta cuenta a TLS para una protección real."
   },
+  "callFailure": {
+    "addressIncomplete": "Tu sistema telefónico no puede llamar a esta dirección.",
+    "addressIncompleteForeign": "Tu sistema telefónico aún no puede llamar a direcciones SIP de otras empresas.",
+    "notFound": "No se encontró ese número o dirección.",
+    "unavailable": "La persona a la que llamas no está disponible en este momento.",
+    "busy": "La línea está ocupada.",
+    "declined": "La llamada fue rechazada.",
+    "forbidden": "Tu sistema telefónico no permite esta llamada.",
+    "serviceUnavailable": "Tu sistema telefónico no está disponible temporalmente. Inténtalo de nuevo en breve.",
+    "timeout": "La llamada agotó el tiempo de espera sin respuesta.",
+    "generic": "La llamada falló ({{status}})",
+    "genericWithReason": "La llamada falló ({{status}} {{reason}})",
+    "label": "Motivo del fallo"
+  },
   "history": {
     "title": "Recientes",
     "noRecent": "Sin llamadas recientes",
@@ -166,6 +180,7 @@
     "missed": "(perdida)",
     "answeredElsewhere": "Contestada en otro dispositivo",
     "missedWhileBusy": "Perdida durante otra llamada",
+    "failed": "Fallida",
     "direction": "Dirección",
     "dateTime": "Fecha y hora",
     "duration": "Duración",

@@ -83,6 +83,26 @@ fn extract_display_name(uri: &str) -> Option<String> {
     None
 }
 
+/// The reason phrase of a SIP response (`SIP/2.0 484 Address Incomplete`
+/// gives "Address Incomplete"), trimmed to printable text the app can show.
+/// `None` when the status line has none.
+fn reason_phrase(response: &str) -> Option<String> {
+    let line = response.lines().next()?;
+    let mut parts = line.splitn(3, ' ');
+    if !parts.next()?.starts_with("SIP/") {
+        return None;
+    }
+    parts.next()?;
+    let phrase: String = parts
+        .next()?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
+    let phrase = phrase.trim();
+    (!phrase.is_empty()).then(|| phrase.to_string())
+}
+
 /// This install's `+sip.instance` id (the UUID inside `urn:uuid:`).
 pub fn instance_id() -> &'static str {
     instance::get()
@@ -116,6 +136,7 @@ impl CallEventPayload {
             originate_id: None,
             originate_to: None,
             sip_status: None,
+            sip_reason: None,
             returning: None,
         }
     }
@@ -148,6 +169,7 @@ impl CallEventPayload {
             originate_id: None,
             originate_to: None,
             sip_status: None,
+            sip_reason: None,
             returning: None,
         }
     }
@@ -182,6 +204,14 @@ impl CallEventPayload {
     pub fn with_sip_status(mut self, status: u16) -> Self {
         self.sip_status = Some(status);
         self
+    }
+
+    /// The final response's status and reason phrase, read from its status
+    /// line, for an outgoing call it refused.
+    pub fn with_sip_response(self, status: u16, response: &str) -> Self {
+        let mut event = self.with_sip_status(status);
+        event.sip_reason = reason_phrase(response);
+        event
     }
 
     /// Why the call ended, on the event that ends it.
@@ -285,6 +315,10 @@ pub struct CallEventPayload {
     /// status (a pull's 404, 491, 488...), so the app can act on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sip_status: Option<u16>,
+    /// With `sip_status`: the response's reason phrase ("Address
+    /// Incomplete"), shown when the app has no words of its own for the code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sip_reason: Option<String>,
     /// On "incoming": the PBX is ringing a call back to the person after a
     /// move failed (`X-Aria-Returning: move`). See `call_move::is_returning`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5480,13 +5514,12 @@ pub(crate) async fn send_invite(
         let remote_uri = call.remote_uri.clone();
         call.end(EndReason::Failed("Request timeout".to_string()));
         drop(s);
-        let _ = event_tx.send(SipEvent::CallStateChanged(CallEvent::new(
-            &account_id,
-            &call_id,
-            "ended",
-            &remote_uri,
-            "outbound",
-        )));
+        // Timer B counts as a 408 (RFC 3261 §8.1.3.1), so the app says the
+        // call timed out.
+        let _ = event_tx.send(SipEvent::CallStateChanged(
+            CallEvent::new(&account_id, &call_id, "ended", &remote_uri, "outbound")
+                .with_sip_status(408),
+        ));
     });
     Ok(())
 }
@@ -5995,6 +6028,42 @@ fn connection_changed(existing: &AccountState, next: &AccountConfig) -> bool {
         )
     };
     key(current) != key(next)
+}
+
+#[cfg(test)]
+mod reason_phrase_tests {
+    use super::{reason_phrase, CallEvent};
+
+    #[test]
+    fn reads_the_phrase_from_the_status_line() {
+        let msg = "SIP/2.0 484 Address Incomplete\r\nCall-ID: x\r\n\r\n";
+        assert_eq!(reason_phrase(msg).as_deref(), Some("Address Incomplete"));
+    }
+
+    #[test]
+    fn has_none_without_a_phrase_or_status_line() {
+        assert_eq!(reason_phrase("SIP/2.0 484\r\n"), None);
+        assert_eq!(reason_phrase("SIP/2.0 484 \r\n"), None);
+        assert_eq!(reason_phrase("INVITE sip:a@b SIP/2.0\r\n"), None);
+        assert_eq!(reason_phrase(""), None);
+    }
+
+    #[test]
+    fn keeps_the_phrase_short_and_printable() {
+        let long = format!("SIP/2.0 500 {}\x07\r\n", "x".repeat(200));
+        let phrase = reason_phrase(&long).unwrap();
+        assert_eq!(phrase.len(), 80);
+        assert!(phrase.chars().all(|c| c == 'x'));
+    }
+
+    #[test]
+    fn the_ended_event_carries_status_and_phrase() {
+        let event = CallEvent::new("acct", "call", "ended", "sip:1@example.com", "outbound")
+            .with_sip_response(484, "SIP/2.0 484 Address Incomplete\r\n\r\n");
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["sipStatus"], 484);
+        assert_eq!(json["sipReason"], "Address Incomplete");
+    }
 }
 
 #[cfg(test)]

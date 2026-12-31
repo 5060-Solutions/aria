@@ -277,6 +277,15 @@ export interface ActiveCall {
    * It rings as usual; the call screen says it is coming back.
    */
   returning?: boolean;
+  /** An outgoing call the phone system refused: its final SIP status and reason phrase. */
+  failure?: CallFailure;
+}
+
+/** The final SIP response that refused an outgoing call. */
+export interface CallFailure {
+  status: number;
+  /** The response's reason phrase ("Address Incomplete"), when it had one. */
+  reason?: string;
 }
 
 export interface CallHistoryEntry {
@@ -310,6 +319,8 @@ export interface CallHistoryEntry {
   missedWhileBusy?: boolean;
   /** An inbound call the PBX rang back after a failed move (`X-Aria-Returning`). */
   returning?: boolean;
+  /** An outgoing call the phone system refused, and how (see `utils/callFailure`). */
+  failure?: CallFailure;
 }
 
 export type ContactSource = "local" | "google" | "system";
